@@ -11,8 +11,8 @@ function viewMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
   // độ sâu nén mạnh (kz ≪ s): mặt/đường vẫn che nhau đúng theo depth test nhưng nằm gần như phẳng — camera bản vẽ là phối cảnh nên
   // nếu để z' = −s·Y thì tấm địa hình dài vài chục ft lệch hẳn ra ngoài khung khi nhìn xiên.
   const kz = s * 0.02;
-  if (v.plan) return new THREE.Matrix4().set(s, 0, 0, a,  0, s, 0, b,  0, 0, kz, -kz * y0,  0, 0, 0, 1).multiply(M);   // mặt bằng: X,Y → giấy, Z cao = gần camera
-  return new THREE.Matrix4().set(s, 0, 0, a,  0, 0, s, b,  0, -kz, 0, kz * y0,  0, 0, 0, 1).multiply(M);
+  if (v.plan) return new THREE.Matrix4().set(s, 0, 0, a, 0, s, 0, b, 0, 0, kz, -kz * y0, 0, 0, 0, 1).multiply(M);   // mặt bằng: X,Y → giấy, Z cao = gần camera
+  return new THREE.Matrix4().set(s, 0, 0, a, 0, 0, s, b, 0, -kz, 0, kz * y0, 0, 0, 0, 1).multiply(M);
 }
 
 /** Chú thích của view (đầu level, vòng tròn lưới, chữ…) có kích thước tính theo TỈ LỆ IN (cao chữ 0.0098 ft = 3 mm giấy): chỉ VỊ TRÍ được chiếu và
@@ -20,8 +20,8 @@ function viewMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
 function annMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
   const { s, a, b, y0 } = v, kz = s * 0.02, e = M.elements;
   const lin = M.clone(); lin.setPosition(0, 0, 0);
-  if (v.plan) return new THREE.Matrix4().set(1, 0, 0, 0,  0, 1, 0, 0,  0, 0, kz / s, 0,  0, 0, 0, 1).multiply(lin).setPosition(a + s * e[12], b + s * e[13], kz * (e[14] - y0));
-  const A = new THREE.Matrix4().set(1, 0, 0, 0,  0, 0, 1, 0,  0, -kz / s, 0, 0,  0, 0, 0, 1).multiply(lin);
+  if (v.plan) return new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, kz / s, 0, 0, 0, 0, 1).multiply(lin).setPosition(a + s * e[12], b + s * e[13], kz * (e[14] - y0));
+  const A = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -kz / s, 0, 0, 0, 0, 0, 1).multiply(lin);
   return A.setPosition(a + s * e[12], b + s * e[14], -kz * (e[13] - y0));
 }
 
@@ -316,6 +316,26 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   const base = slice?.base ?? 0;
   const texts: TextItem[] = [];
 
+  // Ước tính chiều cao mô hình (Z span) để scale độ lệch dz cho IfcSite một cách chính xác trên mọi đơn vị file
+  let zMin = Infinity, zMax = -Infinity;
+  for (const ins of instances) {
+    if (ins.paper) continue;
+    const me = ins.M.elements;
+    for (const part of ins.parts) {
+      for (const sh of part.shells) {
+        if (sh.line || sh.text) continue;
+        const v = sh.verts;
+        const step = Math.max(3, Math.floor(v.length / 30) * 3);
+        for (let k = 0; k < v.length; k += step) {
+          const z = me[2] * v[k] + me[6] * v[k + 1] + me[10] * v[k + 2] + me[14];
+          if (z < zMin) zMin = z;
+          if (z > zMax) zMax = z;
+        }
+      }
+    }
+  }
+  const modelHeight = (zMax > zMin && isFinite(zMax) && isFinite(zMin)) ? (zMax - zMin) : 0;
+
   // vùng XY của mô hình (shell lưới, không tính chú thích) — dùng để nhận ra đường lưới mang ma trận bậy trong mặt bằng
   let planBounds: number[] | null = null;
   const gridCols: { x: number; lo: number; hi: number }[] = [];
@@ -526,8 +546,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             // khung chạy thang (đường mô hình liền quanh thang, lớn hơn bậc ~ 2 ft mỗi bên): ảnh gốc vẽ nét đứt mảnh (file không lưu kiểu nét)
             const mat = Ml.elements, X = (k: number) => mat[0] * vv[k] + mat[4] * vv[k + 1] + mat[8] * vv[k + 2] + mat[12], Y = (k: number) => mat[1] * vv[k] + mat[5] * vv[k + 1] + mat[9] * vv[k + 2] + mat[13];
             const x0 = (X(0) - view.a) / view.s, y0 = (Y(0) - view.b) / view.s, x1 = (X(3) - view.a) / view.s, y1 = (Y(3) - view.b) / view.s;
-            if (stairBoxes.some(q => Math.min(x0, x1) >= q[0] - 2.6 && Math.max(x0, x1) <= q[2] + 2.6 && Math.min(y0, y1) >= q[1] - 2.6 && Math.max(y0, y1) <= q[3] + 2.6 && Math.hypot(x1 - x0, y1 - y0) > 3 && (Math.abs(x1 - x0) < 1e-3 || Math.abs(y1 - y0) < 1e-3)))
-              { for (let k = 0; k + 5 < vv.length; k += 3) { const q0 = [X(k), Y(k), 0], q1 = [X(k + 3), Y(k + 3), 0], sg = clipSeg(q0, q1, view.crop); if (sg) dashSeg(sg[0], sg[1], 0.012, 0.009, w); } continue; }
+            if (stairBoxes.some(q => Math.min(x0, x1) >= q[0] - 2.6 && Math.max(x0, x1) <= q[2] + 2.6 && Math.min(y0, y1) >= q[1] - 2.6 && Math.max(y0, y1) <= q[3] + 2.6 && Math.hypot(x1 - x0, y1 - y0) > 3 && (Math.abs(x1 - x0) < 1e-3 || Math.abs(y1 - y0) < 1e-3))) { for (let k = 0; k + 5 < vv.length; k += 3) { const q0 = [X(k), Y(k), 0], q1 = [X(k + 3), Y(k + 3), 0], sg = clipSeg(q0, q1, view.crop); if (sg) dashSeg(sg[0], sg[1], 0.012, 0.009, w); } continue; }
           }
           if (view && !view.plan && !sh.circle) {
             let lo = Infinity, hi = -Infinity, len = 0;
@@ -620,9 +639,15 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           }
           continue;
         }
-        // IfcSite (mặt đất) thường CÙNG độ cao với mặt trên sàn nhà (file_13: ground z = 0, IfcSlab sàn z −300…0) -> hai mặt đồng phẳng, depth test z-fight: khi xoay/zoom sàn lẫn màu xanh của đất.
-        // Hạ mặt đất xuống 20 mm (đổi ra đơn vị file) — dưới ngưỡng nhìn thấy nhưng đủ để vượt sai số độ sâu.
-        const dz = ins.name.endsWith('::IfcSite') ? 20 / unitMM : 0;
+        // IfcSite (mặt đất) thường CÙNG độ cao với mặt trên sàn nhà -> hai mặt đồng phẳng, depth test z-fight.
+        // Hạ mặt đất xuống một khoảng vi mô: tối đa 2mm quy đổi theo đơn vị, nhưng KHÔNG ĐƯỢC vượt quá 0.05% chiều cao mô hình
+        // để tránh file có đơn vị nhỏ (như file_10.vsfx) bị nền tụt xuống quá sâu làm nhà bay lơ lửng.
+        let dz = 0;
+        if (ins.name.endsWith('::IfcSite')) {
+          const offsetUnit = 5 / unitMM;
+          const maxOffset = modelHeight > 0 ? modelHeight * 0.0005 : offsetUnit;
+          dz = Math.min(offsetUnit, maxOffset);
+        }
         const me = M.elements;
         tri.forEach((vi, k) => {
           const x = sh.verts[vi * 3], y = sh.verts[vi * 3 + 1], z = sh.verts[vi * 3 + 2];

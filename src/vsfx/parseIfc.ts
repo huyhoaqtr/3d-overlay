@@ -83,7 +83,7 @@ export function scanEntities(raw: Uint8Array): Entity[] {
     const ent: Entity = { p, name, color, glass };
     const q = p - 115;
     if (q >= 0 && (raw[q] === 0x18 || raw[q] === 0x00) && raw[q + 1] === 0 && raw[q + 2] === 0x1d && raw[q + 8] === 1 &&
-        ((raw[q + 110] === 0x0d && (raw[q + 111] === 0x06 || raw[q + 111] === 0x04)) || (raw[q + 110] === 0x0c && raw[q + 111] === 0x01))) {   // 0C 01 = biến thể của file_13 (85 INSERT; trước đó chỉ nhận 0D 04|06 nên ghế/bàn lặp lại biến mất)
+        (raw[q + 110] === 0x0d || raw[q + 110] === 0x0c)) {   // 0D (04|06) & 0C (01: file_13, 08: dont_2/file_12, 0C: file_10)
       const d = (i: number) => f64(q + 21 + i * 8);
       ent.insert = { P: [d(0), d(1), d(2)], S: [d(3), d(4), d(5)], ang: d(6), N: [d(7), d(8), d(9)], h: u32(q + 101) };
     }
