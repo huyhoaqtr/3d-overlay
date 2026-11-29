@@ -1,189 +1,1289 @@
 :root {
-  --panel-bg: rgba(0, 0, 0, 0.66);
-  --panel-fg: #d8dde6;
-  --muted: #9aa3b2;
-  --error: #ff8a80;
+  --bg-app: #f1f5f9;
+  --surface-header: #ffffff;
+  --surface-drawer: #ffffff;
+  --surface-toolbar: #ffffff;
+  --border-color: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-main: #1e293b;
+  --text-muted: #64748b;
+  --autodesk-blue: #0099e5;
+  --autodesk-blue-active: #00b0f0;
+  --autodesk-blue-light: #e0f2fe;
+  --autodesk-blue-border: #bae6fd;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --shadow-drawer: 4px 0 16px rgba(0, 0, 0, 0.06);
+  --shadow-subbar: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.theme-dark {
+  --bg-app: #12151b;
+  --surface-header: #1c2128;
+  --surface-drawer: #1a1e24;
+  --surface-toolbar: #1c2128;
+  --border-color: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --autodesk-blue-light: rgba(0, 176, 240, 0.15);
+  --autodesk-blue-border: rgba(0, 176, 240, 0.35);
+  --shadow-drawer: 4px 0 20px rgba(0, 0, 0, 0.35);
+  --shadow-subbar: 0 4px 20px rgba(0, 0, 0, 0.4);
 }
 
 html,
 body,
 #root {
   margin: 0;
-  height: 100%;
-  background: #1b1e24;
-  color: var(--panel-fg);
-  font: 13px/1.4 system-ui, sans-serif;
-  overflow: hidden;
-}
-
-.app,
-.viewer {
-  position: relative;
+  padding: 0;
   width: 100%;
   height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  background: var(--bg-app);
+  color: var(--text-main);
+  user-select: none;
 }
 
-.viewer canvas {
-  display: block;
+.app-container {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-app);
 }
 
-.panel {
-  position: fixed;
-  left: 12px;
-  top: 12px;
-  max-width: 360px;
-  max-height: calc(100% - 24px);
-  overflow: auto;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--panel-bg);
+/* ==================== AUTODESK HEADER ==================== */
+.autodesk-header {
+  height: 44px;
+  min-height: 44px;
+  background: var(--surface-header);
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  z-index: 30;
 }
 
-.panel-toggle {
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.autodesk-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+  user-select: none;
+  padding-right: 14px;
+  border-right: 1px solid var(--border-color);
+  margin-right: 8px;
+}
+
+.brand-logo {
+  color: var(--autodesk-blue-active);
+  filter: drop-shadow(0 1px 2px rgba(2, 132, 199, 0.2));
+}
+
+.brand-text {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+  color: var(--text-main);
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.brand-text span {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.breadcrumb-separator {
+  color: var(--text-muted);
+  font-size: 13px;
+  margin: 0 4px;
+}
+
+.breadcrumb-model-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  padding: 2px 6px;
+  border-radius: 4px;
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* Header Tabs */
+.header-nav-tabs {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
-  margin: 0 0 6px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #fff;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
+  margin-left: 8px;
 }
 
-.panel.collapsed {
-  padding: 8px 12px;
-}
-
-.panel.collapsed .panel-toggle {
-  margin: 0;
-}
-
-.panel .chev {
-  display: inline-block;
-  width: 1em;
-  color: var(--muted);
-}
-
-.panel h1 {
-  margin: 0 0 6px;
-  font-size: 14px;
-  color: #fff;
-}
-
-.panel .row {
-  display: block;
-  margin-top: 6px;
-  cursor: pointer;
-}
-
-.panel fieldset {
-  margin: 8px 0 0;
-  padding: 0;
-  border: 0;
-}
-
-.info {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 8px;
-  margin: 8px 0 0;
-}
-
-.info dt {
-  color: var(--muted);
-}
-
-.info dd {
-  margin: 0;
-}
-
-.muted,
-.hint {
-  color: var(--muted);
-}
-
-.hint {
-  margin: 8px 0 0;
+.nav-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
   font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
-.status {
-  margin: 8px 0 0;
+.nav-tab-btn:hover {
+  color: var(--text-main);
+  background: rgba(0, 0, 0, 0.04);
 }
 
-.status.error {
-  color: var(--error);
+.theme-dark .nav-tab-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
 }
 
-.drop {
-  position: fixed;
-  inset: 0;
+.nav-tab-btn.active {
+  background: var(--autodesk-blue-light);
+  border-color: var(--autodesk-blue-border);
+  color: var(--autodesk-blue-active);
+  font-weight: 600;
+}
+
+/* Header Right Actions */
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.header-action-btn:hover {
+  color: var(--text-main);
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.theme-dark .header-action-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.header-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-color);
+  margin: 0 4px;
+}
+
+.header-icon-circle-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.66);
-  font-size: 20px;
-  pointer-events: none;
-}
-
-.panel .actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-}
-.panel .actions button {
-  font: inherit;
-  padding: 3px 8px;
-  color: var(--panel-fg);
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 4px;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
   cursor: pointer;
 }
-.panel .actions button:hover { background: rgba(255, 255, 255, 0.22); }
-.panel .selection legend { padding: 0 4px; }
 
-/* Overlay: danh sách file đang mở */
-.panel .overlay legend { padding: 0 4px; }
-.panel .layers { list-style: none; margin: 4px 0 8px; padding: 0; }
-.panel .layers li {
+.header-icon-circle-btn:hover {
+  color: var(--text-main);
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.user-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #3b82f6;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 4px;
-  border-radius: 4px;
+  justify-content: center;
+  cursor: pointer;
 }
-.panel .layers li.active { background: rgba(255, 152, 0, 0.25); outline: 1px solid rgba(255, 152, 0, 0.7); }
-.panel .layers .name {
-  font: inherit;
-  color: var(--panel-fg);
+
+/* ==================== WORKSPACE & CANVAS ==================== */
+.viewer-workspace {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: calc(100vh - 44px);
+  overflow: hidden;
+}
+
+.viewer {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+
+.viewer canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+/* ==================== VIEWCUBE OVERLAY CONTROLS ==================== */
+.viewcube-overlay-container {
+  position: absolute;
+  top: 60px;
+  right: 20px;
+  width: 130px;
+  height: 130px;
+  pointer-events: none;
+  z-index: 25;
+}
+
+/* Home Button */
+.viewcube-home-btn {
+  position: absolute;
+  top: -4px;
+  left: -26px;
+  width: 24px;
+  height: 24px;
+  background: var(--surface-header);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  transition: all 0.15s ease;
+}
+
+.viewcube-home-btn:hover {
+  color: var(--autodesk-blue-active);
+  border-color: var(--autodesk-blue-active);
+  transform: scale(1.08);
+}
+
+/* 4 Step Arrow Triangles (outward-pointing, visible ONLY on main orthographic faces) */
+.cube-arrow-btn {
+  position: absolute;
   background: none;
   border: none;
   padding: 0;
   cursor: pointer;
+  pointer-events: none;
+  color: #64748b;
+  opacity: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.12));
+  transition: opacity 0.2s ease, transform 0.15s ease, color 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cube-arrow-btn.is-visible {
+  opacity: 0.8;
+  pointer-events: auto;
+}
+
+.cube-arrow-btn.is-visible:hover {
+  opacity: 1;
+  color: var(--autodesk-blue-active);
+}
+
+.cube-arrow-btn.up {
+  top: 27px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.cube-arrow-btn.up.is-visible:hover {
+  transform: translateX(-50%) scale(1.25);
+}
+
+.cube-arrow-btn.down {
+  bottom: 27px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.cube-arrow-btn.down.is-visible:hover {
+  transform: translateX(-50%) scale(1.25);
+}
+
+.cube-arrow-btn.left {
+  left: 27px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.cube-arrow-btn.left.is-visible:hover {
+  transform: translateY(-50%) scale(1.25);
+}
+
+.cube-arrow-btn.right {
+  right: 27px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.cube-arrow-btn.right.is-visible:hover {
+  transform: translateY(-50%) scale(1.25);
+}
+
+/* Curved Roll Arrows in top-right */
+.cube-roll-group {
+  position: absolute;
+  top: -10px;
+  right: -6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.cube-roll-group.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cube-roll-btn {
+  width: 24px;
+  height: 24px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: #64748b;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.8;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.08));
+  transition: all 0.15s ease;
+}
+
+.cube-roll-btn:hover {
+  opacity: 1;
+  color: var(--autodesk-blue-active);
+  transform: scale(1.2);
+}
+
+/* Context Menu Button at bottom-right */
+.cube-menu-btn {
+  position: absolute;
+  bottom: -4px;
+  right: -4px;
+  width: 19px;
+  height: 19px;
+  background: var(--surface-header);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  color: #64748b;
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  transition: all 0.15s ease;
+}
+
+.cube-menu-btn:hover,
+.cube-menu-btn.active {
+  color: var(--autodesk-blue-active);
+  border-color: var(--autodesk-blue-active);
+  transform: scale(1.1);
+}
+
+/* Context Menu Popup */
+.cube-context-menu {
+  position: absolute;
+  top: 134px;
+  right: -4px;
+  min-width: 150px;
+  background: var(--surface-drawer);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  padding: 4px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  z-index: 50;
+  animation: fadeIn 0.12s ease;
+}
+
+.cube-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  background: none;
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 4px;
+  cursor: pointer;
   text-align: left;
-  text-decoration: underline dotted;
+  transition: background 0.12s ease;
+}
+
+.cube-menu-item:hover {
+  background: var(--autodesk-blue-light);
+  color: var(--autodesk-blue-active);
+}
+
+.cube-menu-divider {
+  height: 1px;
+  background: var(--border-color);
+  margin: 4px 0;
+}
+
+.autodesk-unhide-all-btn {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--surface-toolbar);
+  border: 1px solid var(--border-color);
+  color: var(--autodesk-blue-active);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border-radius: 20px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+  z-index: 50;
+  transition: all 0.15s ease;
+}
+
+.autodesk-unhide-all-btn:hover {
+  background: var(--autodesk-blue-light);
+  border-color: var(--autodesk-blue-active);
+}
+
+/* ==================== AUTODESK SIDE DRAWER (LEFT DOCKED) ==================== */
+.autodesk-side-drawer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 56px;
+  width: 260px;
+  background: var(--surface-drawer);
+  border-right: 1px solid var(--border-color);
+  box-shadow: var(--shadow-drawer);
+  display: flex;
+  flex-direction: column;
+  z-index: 25;
+  animation: slideInDrawer 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slideInDrawer {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.drawer-top-bar {
+  height: 40px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.drawer-heading-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-main);
+}
+
+.drawer-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.drawer-action-icon {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+}
+
+.drawer-action-icon:hover {
+  color: var(--text-main);
+}
+
+.drawer-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background: rgba(0, 0, 0, 0.015);
+}
+
+.theme-dark .drawer-search-bar {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.drawer-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--surface-drawer);
+  color: var(--text-main);
+  outline: none;
+}
+
+.drawer-search-input:focus {
+  border-color: var(--autodesk-blue-active);
+}
+
+.drawer-upload-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--surface-drawer);
+  color: var(--text-main);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.drawer-upload-btn:hover {
+  background: var(--autodesk-blue-light);
+  border-color: var(--autodesk-blue-active);
+  color: var(--autodesk-blue-active);
+}
+
+.drawer-scroll-area {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.drawer-empty-state {
+  padding: 16px 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+  font-style: italic;
+}
+
+.active-badge {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  padding: 2px 6px;
+  border-radius: 10px;
+}
+
+/* Active Model Section (Pinned at Top) */
+.active-model-section {
+  padding: 10px 10px 4px;
+}
+
+.active-model-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 6px;
+}
+
+.active-model-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--autodesk-blue-active);
+}
+
+.active-model-card {
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.active-model-card .view-item-row.selected {
+  border-radius: 6px;
+}
+
+/* Divider separating Active model from remaining models */
+.models-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 8px;
+}
+
+.models-divider-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border-color);
+}
+
+.models-divider-text {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Views Accordion */
+.accordion-section {
+  border-bottom: 1px solid var(--border-color);
+}
+
+.accordion-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+  background: rgba(0, 0, 0, 0.02);
+}
+
+.theme-dark .accordion-header {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.accordion-arrow {
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+}
+
+.accordion-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.view-item-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.view-item-row:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.theme-dark .view-item-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Active {3D} view matching Autodesk vibrant cyan row */
+.view-item-row.selected {
+  background: var(--autodesk-blue-active);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.view-item-row.selected .item-icon {
+  color: #ffffff;
+}
+
+.item-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.item-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==================== AUTODESK BOTTOM TOOLBAR ==================== */
+.autodesk-bottom-bar-wrapper {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.autodesk-main-toolbar {
+  height: 52px;
+  background: var(--surface-toolbar);
+  border-top: 1px solid var(--border-color);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+  pointer-events: auto;
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
+}
+
+.tool-cmd-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 58px;
+  height: 44px;
+  padding: 2px 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tool-cmd-btn:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.theme-dark .tool-cmd-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Autodesk Active Pill Highlight */
+.tool-cmd-btn.active {
+  border: 1.5px solid var(--autodesk-blue-active);
+  border-radius: 20px;
+  background: var(--autodesk-blue-light);
+  color: var(--autodesk-blue-active);
+}
+
+.cmd-label {
+  font-size: 10px;
+  font-weight: 500;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+/* Section Sub-toolbar (Image 2) */
+.section-sub-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-toolbar);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  box-shadow: var(--shadow-subbar);
+  pointer-events: auto;
+  animation: fadeIn 0.15s ease;
+}
+
+.sub-tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.sub-tool-btn:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.sub-tool-btn.active {
+  background: var(--autodesk-blue-light);
+  border-color: var(--autodesk-blue-active);
+  color: var(--autodesk-blue-active);
+}
+
+.sub-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-color);
+  margin: 0 4px;
+}
+
+.sub-clear-btn {
+  padding: 5px 14px;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.sub-clear-btn:hover {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+/* ==================== SELECTION HUD ==================== */
+.selection-hud-pill {
+  position: absolute;
+  bottom: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.95);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 152, 0, 0.5);
+  padding: 6px 12px;
+  border-radius: 9999px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  z-index: 30;
+  animation: fadeIn 0.15s ease;
+  color: #ffffff;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.hud-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.hud-badge {
+  font-family: monospace;
+  font-size: 11px;
+  background: rgba(255, 152, 0, 0.25);
+  color: #fbbf24;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.hud-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: #ffffff !important;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 14em;
 }
-.panel .layers .name:disabled { cursor: default; text-decoration: none; opacity: 0.7; }
-.panel .layers .remove {
-  margin-left: auto;
-  font: inherit;
-  color: var(--panel-fg);
-  background: none;
+
+.hud-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.12);
+  border: none;
+  color: #f1f5f9 !important;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.hud-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff !important;
+}
+
+.hud-btn-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.hud-btn-close:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+/* ==================== PANELS CONTENT ==================== */
+.panel-content {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.property-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.property-table tr {
+  border-bottom: 1px solid var(--border-color);
+}
+
+.property-table td {
+  padding: 7px 4px;
+  vertical-align: top;
+}
+
+.prop-name {
+  color: var(--text-muted);
+  width: 45%;
+}
+
+.prop-value {
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+.code-badge {
+  font-family: monospace;
+  background: rgba(255, 152, 0, 0.12);
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #d97706;
+}
+
+.panel-actions-wrapper {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.action-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-main);
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.theme-dark .action-btn {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Tree Panel */
+.search-box-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--text-muted);
+}
+
+.panel-search-input {
+  width: 100%;
+  padding: 6px 26px 6px 28px;
+  background: rgba(0, 0, 0, 0.03);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-main);
+  outline: none;
+}
+
+.theme-dark .panel-search-input {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.entity-tree-list {
+  max-height: 380px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+
+.tree-node-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11px;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.tree-node-item:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.theme-dark .tree-node-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tree-node-item.selected {
+  background: var(--autodesk-blue-light);
+  color: var(--autodesk-blue-active);
+  font-weight: 600;
+}
+
+.node-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-handle {
+  font-family: monospace;
+  color: var(--text-muted);
+}
+
+/* Settings toggles */
+.setting-rows-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setting-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.setting-label {
+  font-weight: 500;
+}
+
+.setting-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  display: block;
+}
+
+/* Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.modal-card {
+  width: 480px;
+  max-width: 90vw;
+  background: var(--surface-drawer);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.modal-close-btn {
+  background: transparent;
   border: none;
   cursor: pointer;
-  opacity: 0.7;
+  color: var(--text-muted);
 }
-.panel .layers .remove:hover { opacity: 1; }
-.panel .layers .error { color: #ff8a80; }
+
+.modal-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.modal-section h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--autodesk-blue-active);
+  text-transform: uppercase;
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  font-size: 12px;
+}
+
+.key-combo {
+  font-family: monospace;
+  background: rgba(0, 0, 0, 0.06);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  border: 1px solid var(--border-color);
+}
+
+.theme-dark .key-combo {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.modal-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.modal-btn-primary {
+  padding: 6px 16px;
+  background: var(--autodesk-blue-active);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Drag overlay */
+.drag-drop-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 99;
+}
+
+.drag-drop-card {
+  background: var(--surface-drawer);
+  border: 2px dashed var(--autodesk-blue-active);
+  padding: 32px 48px;
+  border-radius: 8px;
+  text-align: center;
+}

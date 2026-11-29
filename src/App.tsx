@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Viewer, { type ViewLayer, type ViewerHandle } from './components/Viewer';
-import ControlPanel, { type LayerView } from './components/ControlPanel';
 import { AbortedError, VsfxWorkerClient } from './vsfx';
 import type { MeshData, ModelSummary, SelectionInfo, Vec3, ViewOptions } from './vsfx';
-import type { LoadStatus } from './components/ControlPanel';
+
+import { Header } from './components/layout/Header';
+import { BottomToolbar } from './components/layout/BottomToolbar';
+import { SidePanelContainer } from './components/panels/SidePanelContainer';
+import { ViewsPanel } from './components/panels/ViewsPanel';
+import { PropertiesPanel } from './components/panels/PropertiesPanel';
+import { ModelTreePanel } from './components/panels/ModelTreePanel';
+import { SettingsPanel } from './components/panels/SettingsPanel';
+import { SelectionHUD } from './components/viewport/SelectionHUD';
+import { ViewCubeControls } from './components/viewport/ViewCubeControls';
+import { HelpModal } from './components/modals/HelpModal';
+import type { ActiveTab, NavCommand, SectionType } from './types/ui';
+import type { LayerView, LoadStatus } from './components/panels/OverlayPanel';
 
 // Các file mẫu đặt trong public/ (Vite phục vụ ở gốc site)
-// const SAMPLES = ['revit.vsfx', 'mp.vsfx', 'dont.vsfx', 'school.vsfx'] as const;
 const SAMPLES = Object.keys(
   import.meta.glob('/public/*.vsfx', {
     eager: true,
@@ -15,23 +25,21 @@ const SAMPLES = Object.keys(
   })
 ).map(path => path.split('/').pop()!);
 
-/** Một file đang mở. Overlay = nhiều layer chồng lên nhau; mỗi layer có Web Worker riêng giữ model đầy đủ. */
+const DEFAULT_SAMPLE = SAMPLES.includes('revit.vsfx') ? 'revit.vsfx' : (SAMPLES[0] ?? null);
+
 interface Layer {
   key: number;
   name: string;
   status: LoadStatus;
   summary: ModelSummary | null;
   data: MeshData | null;
-  /** worker đang dựng lại lưới (vd sau khi đổi tùy chọn kính) */
   building: boolean;
   visible: boolean;
-  /** kích thước (m), Viewer báo sau khi dựng */
   size: Vec3 | null;
 }
 
 declare global {
   interface Window {
-    /** Hook gỡ lỗi (chỉ ở chế độ dev) */
     __vsfx?: () => { layers: Layer[] };
   }
 }
@@ -44,13 +52,22 @@ const fetchSample = (name: string) => async () => {
 };
 
 export default function App() {
-  const [source, setSource] = useState<string | null>(SAMPLES[0]);   // file mẫu đang làm nền; null = file tự chọn
+  const [source, setSource] = useState<string | null>(DEFAULT_SAMPLE);
   const [layers, setLayers] = useState<Layer[]>([]);
   const [highlightKey, setHighlightKey] = useState<number | null>(null);
   const [options, setOptions] = useState<ViewOptions>({ edges: true, light: true, glass: true, debugColors: false, contrast: 1.15 });
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
   const [hasHidden, setHasHidden] = useState(false);
   const [dragging, setDragging] = useState(false);
+
+  // Autodesk UI State
+  const [activeTab, setActiveTab] = useState<ActiveTab>('views'); // Mặc định mở Views như Autodesk
+  const [navCommand, setNavCommand] = useState<NavCommand>('orbit'); // Mặc định Orbit như Autodesk
+  const [sectionType, setSectionType] = useState<SectionType>(null);
+  const [activeTreeLayerKey, setActiveTreeLayerKey] = useState<number | null>(null);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [alignedFace, setAlignedFace] = useState<string | null>(null);
+
   const viewerRef = useRef<ViewerHandle>(null);
   const clients = useRef(new Map<number, VsfxWorkerClient>());
   const nextKey = useRef(0);
@@ -64,7 +81,6 @@ export default function App() {
     setLayers(ls => ls.map(l => (l.key === key ? { ...l, ...(typeof p === 'function' ? p(l) : p) } : l)));
   }, []);
 
-  // Dựng lưới cho một layer; bỏ kết quả nếu đã có yêu cầu build mới hơn hoặc layer đã bị gỡ.
   const buildLayer = useCallback((key: number) => {
     const client = clients.current.get(key);
     if (!client) return;
@@ -84,13 +100,13 @@ export default function App() {
       });
   }, [patch]);
 
-  /** Mở một file: `replace` = thay toàn bộ (mở file mới), không thì chồng thêm (overlay). */
   const addLayer = useCallback(async (getBuffer: () => Promise<ArrayBuffer>, name: string, replace: boolean) => {
     const key = ++nextKey.current;
     if (replace) {
       for (const c of clients.current.values()) c.terminate();
       clients.current.clear();
       setHighlightKey(null);
+      setSelection(null);
     }
     const client = new VsfxWorkerClient();
     clients.current.set(key, client);
@@ -113,22 +129,12 @@ export default function App() {
     }
   }, [patch, buildLayer]);
 
-  const removeLayer = useCallback((key: number) => {
-    clients.current.get(key)?.terminate();
-    clients.current.delete(key);
-    setLayers(ls => ls.filter(l => l.key !== key));
-    setHighlightKey(h => (h === key ? null : h));
-  }, []);
-
-  // Worker của mọi layer dừng khi App unmount
   useEffect(() => () => { for (const c of clients.current.values()) c.terminate(); clients.current.clear(); }, []);
 
-  // File mẫu ban đầu. (StrictMode ở dev chạy effect 2 lần, lần dọn dẹp đã dừng worker -> lần 2 thay bằng layer mới.)
   useEffect(() => {
-    addLayer(fetchSample(SAMPLES[0]), SAMPLES[0], true);
+    if (DEFAULT_SAMPLE) addLayer(fetchSample(DEFAULT_SAMPLE), DEFAULT_SAMPLE, true);
   }, [addLayer]);
 
-  // Đổi tùy chọn ảnh hưởng tới lưới (kính, màu debug) -> dựng lại mọi layer đã parse xong
   const { glass, debugColors } = options;
   const firstOptions = useRef(true);
   useEffect(() => {
@@ -140,14 +146,14 @@ export default function App() {
     setSource(name);
     if (name) addLayer(fetchSample(name), name, true);
   }, [addLayer]);
+
   const openFile = useCallback((file: File) => {
     setSource(null);
     addLayer(() => file.arrayBuffer(), file.name, true);
   }, [addLayer]);
-  const addSample = useCallback((name: string) => addLayer(fetchSample(name), name, false), [addLayer]);
+
   const addFile = useCallback((file: File) => addLayer(() => file.arrayBuffer(), file.name, false), [addLayer]);
 
-  // Kéo thả: thay toàn bộ; giữ Shift khi thả = chồng thêm
   useEffect(() => {
     const over = (e: DragEvent) => { e.preventDefault(); setDragging(true); };
     const leave = (e: DragEvent) => { if (!e.relatedTarget) setDragging(false); };
@@ -157,7 +163,7 @@ export default function App() {
       const files = [...(e.dataTransfer?.files ?? [])];
       if (!files.length) return;
       if (e.shiftKey) files.forEach(addFile);
-      else { openFile(files[0]); files.slice(1).forEach(addFile); }   // nhiều file một lần: file đầu làm nền, còn lại chồng
+      else { openFile(files[0]); files.slice(1).forEach(addFile); }
     };
     window.addEventListener('dragover', over);
     window.addEventListener('dragleave', leave);
@@ -176,44 +182,156 @@ export default function App() {
   const viewLayers = useMemo<ViewLayer[]>(() => layers
     .filter(l => l.data && l.summary)
     .map(l => ({ key: l.key, name: l.name, data: l.data!, unitMM: l.summary!.unitMM, visible: l.visible })), [layers]);
+
   const onLayerSize = useCallback((key: number, size: Vec3) => patch(key, { size }), [patch]);
 
   const panelLayers = useMemo<LayerView[]>(() => layers.map(l => ({
     key: l.key, name: l.name, status: l.status, summary: l.summary, building: l.building, visible: l.visible, size: l.size,
   })), [layers]);
 
+  const meshDataMap = useMemo(() => {
+    const map = new Map<number, MeshData>();
+    for (const l of layers) {
+      if (l.data) map.set(l.key, l.data);
+    }
+    return map;
+  }, [layers]);
+
+  const primaryLayer = layers.find(l => l.key === highlightKey) ?? layers[0] ?? null;
+
+  const handleHome = useCallback(() => {
+    viewerRef.current?.fitToView?.();
+  }, []);
+
+  const handleSelectEntityFromTree = useCallback((layerKey: number, entityId: number) => {
+    viewerRef.current?.selectEntity?.(layerKey, entityId);
+  }, []);
+
   return (
-    <div className="app">
-      <Viewer
-        ref={viewerRef}
-        layers={viewLayers}
-        highlightKey={highlightKey}
-        edges={options.edges}
+    <div className={`app-container ${options.light ? 'theme-light' : 'theme-dark'}`}>
+      {/* Top Header */}
+      <Header
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
         light={options.light}
-        contrast={options.contrast}
-        onLayerSize={onLayerSize}
-        onSelect={setSelection}
-        onHiddenChange={setHasHidden}
+        onToggleLight={() => setOptions(o => ({ ...o, light: !o.light }))}
+        onOpenHelp={() => setIsHelpOpen(true)}
       />
-      <ControlPanel
-        samples={SAMPLES}
-        source={source}
-        onSourceChange={openSample}
-        onFile={openFile}
-        onAddSample={addSample}
-        onAddFile={addFile}
-        layers={panelLayers}
-        highlightKey={highlightKey}
-        onHighlight={key => setHighlightKey(h => (h === key ? null : key))}
-        onToggleVisible={key => patch(key, l => ({ visible: !l.visible }))}
-        onRemove={removeLayer}
-        options={options}
-        onOptionsChange={setOptions}
-        selection={selection}
-        hasHidden={hasHidden}
-        viewer={viewerRef}
-      />
-      {dragging && <div className="drop">Thả file .vsfx vào đây (giữ Shift để chồng thêm)</div>}
+
+      {/* Main Autodesk Workspace */}
+      <main className="viewer-workspace">
+        {/* Core Three.js WebGL Canvas with Integrated CubeNavigator */}
+        <Viewer
+          ref={viewerRef}
+          layers={viewLayers}
+          highlightKey={highlightKey}
+          edges={options.edges}
+          light={options.light}
+          contrast={options.contrast}
+          navCommand={navCommand}
+          sectionType={sectionType}
+          onLayerSize={onLayerSize}
+          onSelect={setSelection}
+          onHiddenChange={setHasHidden}
+          onFaceAlignedChange={setAlignedFace}
+        />
+
+        {/* Autodesk ViewCube Overlay Controls (Home, 4 Step Triangles, 2 Roll Curved Arrows, Context Menu) */}
+        <ViewCubeControls
+          alignedFace={alignedFace}
+          onStep={dir => viewerRef.current?.stepView?.(dir)}
+          onRoll={dir => viewerRef.current?.rollView?.(dir)}
+        />
+
+        {/* Unhide all button when items are hidden */}
+        {hasHidden && (
+          <button
+            className="autodesk-unhide-all-btn"
+            onClick={() => viewerRef.current?.showAll()}
+            title="Hiển thị lại toàn bộ đối tượng (Shift+H)"
+          >
+            Hiển thị tất cả
+          </button>
+        )}
+
+        {/* Floating Selection HUD */}
+        {selection && (
+          <SelectionHUD
+            selection={selection}
+            onHide={() => viewerRef.current?.hideSelected()}
+            onIsolate={() => viewerRef.current?.isolateSelected()}
+            onOpenProperties={() => setActiveTab('properties')}
+            onClear={() => viewerRef.current?.clearSelection()}
+          />
+        )}
+
+        {/* Autodesk Left Docked Side Drawer */}
+        {activeTab === 'views' && (
+          <ViewsPanel
+            onClose={() => setActiveTab(null)}
+            samples={SAMPLES}
+            activeSample={source}
+            onSelectSample={openSample}
+            onOpenFile={openFile}
+            currentModelName={primaryLayer?.name || source || 'demo1.rvt'}
+          />
+        )}
+
+        {activeTab === 'modelBrowser' && (
+          <SidePanelContainer activeTab="modelBrowser" onClose={() => setActiveTab(null)}>
+            <ModelTreePanel
+              layers={panelLayers}
+              activeLayerKey={activeTreeLayerKey ?? primaryLayer?.key ?? null}
+              onSelectLayer={setActiveTreeLayerKey}
+              meshDataMap={meshDataMap}
+              selectedEntityId={selection?.id ?? null}
+              onSelectEntity={handleSelectEntityFromTree}
+            />
+          </SidePanelContainer>
+        )}
+
+        {activeTab === 'properties' && (
+          <SidePanelContainer activeTab="properties" onClose={() => setActiveTab(null)}>
+            <PropertiesPanel
+              selection={selection}
+              activeLayer={primaryLayer}
+              onHideSelected={() => viewerRef.current?.hideSelected()}
+              onIsolateSelected={() => viewerRef.current?.isolateSelected()}
+              onClearSelection={() => viewerRef.current?.clearSelection()}
+            />
+          </SidePanelContainer>
+        )}
+
+        {activeTab === 'settings' && (
+          <SidePanelContainer activeTab="settings" onClose={() => setActiveTab(null)}>
+            <SettingsPanel options={options} onOptionsChange={setOptions} />
+          </SidePanelContainer>
+        )}
+
+        {/* Autodesk Bottom Toolbar */}
+        <BottomToolbar
+          navCommand={navCommand}
+          onSelectCommand={setNavCommand}
+          onHome={handleHome}
+          onFit={handleHome}
+          sectionType={sectionType}
+          onSelectSectionType={setSectionType}
+        />
+      </main>
+
+      {/* Drag & Drop Visual Overlay */}
+      {dragging && (
+        <div className="drag-drop-overlay">
+          <div className="drag-drop-card">
+            <div className="drag-icon-box">📂</div>
+            <h3>Thả file .vsfx vào đây để tải mô hình</h3>
+            <p>Giữ phím <b>Shift</b> khi thả để chồng thêm vào dự án hiện tại</p>
+          </div>
+        </div>
+      )}
+
+      {/* Help Modal */}
+      <HelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
     </div>
   );
 }

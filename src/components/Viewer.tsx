@@ -5,6 +5,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { SceneModel, SelectionController } from '../vsfx';
 import type { MeshData, SelectionInfo, Vec3 } from '../vsfx';
+import { CubeNavigator } from './viewport/cubeNavigator';
+import type { NavCommand, SectionType } from '../types/ui';
 
 /** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
 export interface ViewLayer {
@@ -32,6 +34,12 @@ export interface ViewerHandle {
   isolateSelected(): void;
   showAll(): void;
   clearSelection(): void;
+  fitToView?(): void;
+  home?(): void;
+  setOrientation?(dir: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso'): void;
+  stepView?(dir: 'up' | 'down' | 'left' | 'right'): void;
+  rollView?(dir: 'ccw' | 'cw'): void;
+  selectEntity?(key: number, entityId: number): void;
 }
 
 interface Props {
@@ -42,10 +50,13 @@ interface Props {
   light: boolean;
   /** độ tương phản hình (1 = mặc định) */
   contrast: number;
+  navCommand?: NavCommand;
+  sectionType?: SectionType;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
   onLayerSize?: (key: number, size: Vec3) => void;
   onSelect?: (info: SelectionInfo | null) => void;
   onHiddenChange?: (hasHidden: boolean) => void;
+  onFaceAlignedChange?: (face: string | null) => void;
 }
 
 interface LayerState {
@@ -72,6 +83,10 @@ interface ViewerContext {
   /** layer đang có đối tượng được chọn */
   active: LayerState | null;
   size: [number, number];
+  cubeNav: CubeNavigator;
+  snapView: (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration?: number) => void;
+  stepView: (dir: 'up' | 'down' | 'left' | 'right') => void;
+  rollView: (dir: 'ccw' | 'cw') => void;
 }
 
 const CLICK_SLOP_PX = 5;
@@ -80,13 +95,13 @@ const CLICK_SLOP_PX = 5;
  * tất cả quy về mét trong một gốc chung để chồng lên nhau. Chọn xuyên mọi layer (giao điểm gần nhất). Chỉ render khi
  * có thay đổi (camera, kích thước, tùy chọn, chọn/ẩn) nên lúc đứng yên GPU nghỉ. */
 const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
-  { layers, highlightKey, edges, light, contrast, onLayerSize, onSelect, onHiddenChange }, ref,
+  { layers, highlightKey, edges, light, contrast, navCommand = 'orbit', sectionType = null, onLayerSize, onSelect, onHiddenChange, onFaceAlignedChange }, ref,
 ) {
   const mountRef = useRef<HTMLDivElement>(null);
   const ctx = useRef<ViewerContext | null>(null);
   // callback giữ trong ref để đổi callback không làm dựng lại scene
-  const cbs = useRef({ onSelect, onHiddenChange, onLayerSize });
-  cbs.current = { onSelect, onHiddenChange, onLayerSize };
+  const cbs = useRef({ onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange });
+  cbs.current = { onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange };
 
   const reportHidden = () => {
     const c = ctx.current;
@@ -108,6 +123,12 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     isolateSelected: () => handleRef.current.isolateSelected(),
     showAll: () => handleRef.current.showAll(),
     clearSelection: () => handleRef.current.clearSelection(),
+    fitToView: () => handleRef.current.fitToView?.(),
+    home: () => handleRef.current.home?.(),
+    setOrientation: dir => handleRef.current.setOrientation?.(dir),
+    stepView: dir => handleRef.current.stepView?.(dir),
+    rollView: dir => handleRef.current.rollView?.(dir),
+    selectEntity: (key, id) => handleRef.current.selectEntity?.(key, id),
   }), []);
 
   // --- khởi tạo / dọn dẹp
@@ -139,10 +160,197 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     world.rotation.x = -Math.PI / 2;            // file dùng Z lên -> Three dùng Y lên
     scene.add(world);
 
+    renderer.localClippingEnabled = true;
+
+    const cubeNav = new CubeNavigator();
+    cubeNav.setViewportSize(el.clientWidth || window.innerWidth, el.clientHeight || window.innerHeight);
+
     let dirty = true;
     const invalidate = () => { dirty = true; };
+    interface ViewAnim {
+      start: number;
+      duration: number;
+      center: THREE.Vector3;
+      radius: number;
+      startDir: THREE.Vector3;
+      targetDir: THREE.Vector3;
+      rotAxis: THREE.Vector3;
+      totalAngle: number;
+      startUp: THREE.Vector3;
+      targetUp: THREE.Vector3;
+    }
+    interface RollAnim {
+      start: number;
+      duration: number;
+      axis: THREE.Vector3;
+      startUp: THREE.Vector3;
+      targetUp: THREE.Vector3;
+      totalAngle: number;
+    }
+    let anim: ViewAnim | null = null;
+    let rollAnim: RollAnim | null = null;
+    let lastUIActionTime = 0;
+
+    const snapView = (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration = 380) => {
+      lastUIActionTime = performance.now();
+      rollAnim = null;
+      const center = controls.target.clone();
+      const currentOffset = camera.position.clone().sub(center);
+      const radius = Math.max(currentOffset.length(), 5);
+
+      const startDir = currentOffset.clone().normalize();
+      let targetDir = dirWorld.clone().normalize();
+
+      // Khi nhìn trực diện đỉnh (TOP) hoặc đáy (BOTTOM):
+      // Đặt camera lệch cực một góc nhỏ epsilon = 0.005 rad (~0.28 độ) dọc theo trục +Z.
+      // Điều này ngăn chặn triệt để hiện tượng Gimbal Lock / suy biến cực của OrbitControls (kéo chuột bị trơ),
+      // đồng thời camera.up luôn được giữ thẳng đứng (0, 1, 0) giúp người dùng xoay orbit chuột siêu mượt mà!
+      if (targetDir.y > 0.99) {
+        targetDir.set(0, Math.cos(0.005), Math.sin(0.005)).normalize();
+      } else if (targetDir.y < -0.99) {
+        targetDir.set(0, -Math.cos(0.005), Math.sin(0.005)).normalize();
+      }
+
+      const startUp = camera.up.clone().normalize();
+      const targetUp = upOverride ? upOverride.clone().normalize() : new THREE.Vector3(0, 1, 0);
+
+      const dot = THREE.MathUtils.clamp(startDir.dot(targetDir), -1, 1);
+      let totalAngle = Math.acos(dot);
+      let rotAxis = new THREE.Vector3().crossVectors(startDir, targetDir);
+
+      if (rotAxis.lengthSq() < 1e-6) {
+        if (dot < -0.99) {
+          // Đối diện 180 độ: chọn trục vuông góc với startDir
+          if (Math.abs(startDir.y) < 0.9) {
+            rotAxis.set(0, 1, 0).cross(startDir).normalize();
+          } else {
+            rotAxis.set(1, 0, 0).cross(startDir).normalize();
+          }
+        } else {
+          rotAxis.set(0, 1, 0);
+          totalAngle = 0;
+        }
+      } else {
+        rotAxis.normalize();
+      }
+
+      anim = {
+        start: performance.now(),
+        duration,
+        center,
+        radius,
+        startDir,
+        targetDir,
+        rotAxis,
+        totalAngle,
+        startUp,
+        targetUp,
+      };
+      invalidate();
+    };
+
+    const stepView = (dir: 'up' | 'down' | 'left' | 'right') => {
+      lastUIActionTime = performance.now();
+      const camRight = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      const camUp = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+
+      let stepTarget: THREE.Vector3;
+      if (dir === 'up') stepTarget = camUp;
+      else if (dir === 'down') stepTarget = camUp.clone().negate();
+      else if (dir === 'left') stepTarget = camRight.clone().negate();
+      else stepTarget = camRight;
+
+      const absX = Math.abs(stepTarget.x);
+      const absY = Math.abs(stepTarget.y);
+      const absZ = Math.abs(stepTarget.z);
+      const max = Math.max(absX, absY, absZ);
+      const axis = new THREE.Vector3(
+        max === absX ? Math.sign(stepTarget.x) : 0,
+        max === absY ? Math.sign(stepTarget.y) : 0,
+        max === absZ ? Math.sign(stepTarget.z) : 0,
+      );
+
+      snapView(axis);
+    };
+
+    const rollView = (dir: 'ccw' | 'cw') => {
+      lastUIActionTime = performance.now();
+      const center = controls.target.clone();
+      const currentOffset = camera.position.clone().sub(center);
+      const radius = Math.max(currentOffset.length(), 5);
+      const normOffset = currentOffset.clone().normalize();
+      const angle = dir === 'ccw' ? -Math.PI / 2 : Math.PI / 2;
+
+      // TH1: Đang ở TOP hoặc BOTTOM (|normOffset.y| > 0.98)
+      // Tại cực, tia nhìn và camera.up song song nên không thể xoay camera.up quanh tia nhìn.
+      // Thay vào đó, xoay góc azimuthal theta quanh trục Y một góc +-90 độ đồng bộ với rotAxis!
+      if (Math.abs(normOffset.y) > 0.98) {
+        let curTheta = Math.atan2(normOffset.x, normOffset.z);
+        curTheta = Math.round(curTheta / (Math.PI / 2)) * (Math.PI / 2);
+
+        const isTop = normOffset.y > 0;
+        // Ở TOP: quay theo chiều kim đồng hồ (CW) ứng với góc theta tăng (+Y), CCW ứng với theta giảm (-Y)
+        // Ở BOTTOM: góc nhìn từ đáy lên nên chiều quay ngược lại
+        const isClockwise = dir === 'cw';
+        const rotSign = isTop ? (isClockwise ? 1 : -1) : (isClockwise ? -1 : 1);
+
+        const rotAxis = new THREE.Vector3(0, rotSign, 0);
+        const deltaTheta = rotSign * (Math.PI / 2);
+        const targetTheta = curTheta + deltaTheta;
+        const signY = isTop ? 1 : -1;
+        const phi = isTop ? 0.005 : Math.PI - 0.005;
+
+        const targetDir = new THREE.Vector3(
+          Math.sin(phi) * Math.sin(targetTheta),
+          signY * Math.cos(0.005),
+          Math.sin(phi) * Math.cos(targetTheta)
+        ).normalize();
+
+        anim = {
+          start: performance.now(),
+          duration: 320,
+          center,
+          radius,
+          startDir: normOffset,
+          targetDir,
+          rotAxis,
+          totalAngle: Math.PI / 2,
+          startUp: new THREE.Vector3(0, 1, 0),
+          targetUp: new THREE.Vector3(0, 1, 0),
+        };
+        rollAnim = null;
+        invalidate();
+        return;
+      }
+
+      // TH2: Đang ở các mặt bên (FRONT, BACK, LEFT, RIGHT)
+      const forward = center.clone().sub(camera.position).normalize();
+      const startUp = camera.up.clone().normalize();
+      const q = new THREE.Quaternion().setFromAxisAngle(forward, angle);
+      const targetUp = startUp.clone().applyQuaternion(q).normalize();
+
+      const absX = Math.abs(targetUp.x);
+      const absY = Math.abs(targetUp.y);
+      const absZ = Math.abs(targetUp.z);
+      const max = Math.max(absX, absY, absZ);
+      if (max === absX) targetUp.set(Math.sign(targetUp.x), 0, 0);
+      else if (max === absY) targetUp.set(0, Math.sign(targetUp.y), 0);
+      else targetUp.set(0, 0, Math.sign(targetUp.z));
+
+      anim = null;
+      rollAnim = {
+        start: performance.now(),
+        duration: 320,
+        axis: forward,
+        startUp,
+        targetUp,
+        totalAngle: angle,
+      };
+      invalidate();
+    };
+
     const c: ViewerContext = {
-      renderer, scene, camera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1],
+      renderer, scene, camera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1], cubeNav, snapView, stepView, rollView,
     };
 
     const resize = () => {
@@ -150,6 +358,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       renderer.setSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      cubeNav.setViewportSize(w, h);
       c.size = [w, h];
       for (const l of c.layers.values()) l.selection.setResolution(w, h);
       invalidate();
@@ -158,12 +367,87 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     ro.observe(el);
     resize();
 
+    controls.addEventListener('start', () => {
+      // Khi người dùng tương tác kéo chuột orbit tự do:
+      // Chuẩn hoá camera.up về (0, 1, 0) nếu đang bị lệch (ví dụ do roll trước đó),
+      // giúp chuyển động orbit luôn xoay quanh trục đứng tự nhiên của toà nhà.
+      if (Math.abs(camera.up.y - 1) > 0.01) {
+        camera.up.set(0, 1, 0);
+      }
+    });
     controls.addEventListener('change', invalidate);
+    let lastAlignedFace: string | null = null;
     renderer.setAnimationLoop(() => {
-      controls.update();                       // có damping: phát 'change' khi còn đang trôi
+      if (anim) {
+        const elapsed = performance.now() - anim.start;
+        const t = Math.min(elapsed / anim.duration, 1);
+        // easeInOutCubic: siêu mượt theo phong cách Autodesk
+        const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+        const curDir = anim.startDir.clone();
+        if (anim.totalAngle > 1e-4) {
+          curDir.applyAxisAngle(anim.rotAxis, anim.totalAngle * e);
+        }
+        const curPos = anim.center.clone().addScaledVector(curDir, anim.radius);
+
+        const curUp = new THREE.Vector3();
+        if (anim.startUp.dot(anim.targetUp) > 0.999) {
+          curUp.copy(anim.targetUp);
+        } else if (anim.startUp.dot(anim.targetUp) < -0.999) {
+          curUp.copy(anim.startUp).applyAxisAngle(curDir, Math.PI * e).normalize();
+        } else {
+          curUp.copy(anim.startUp).lerp(anim.targetUp, e).normalize();
+        }
+
+        camera.position.copy(curPos);
+        camera.up.copy(curUp);
+        camera.lookAt(anim.center);
+        controls.target.copy(anim.center);
+        controls.update();
+        dirty = true;
+
+        if (t >= 1) {
+          const finalPos = anim.center.clone().addScaledVector(anim.targetDir, anim.radius);
+          camera.position.copy(finalPos);
+          camera.up.copy(anim.targetUp);
+          camera.lookAt(anim.center);
+          controls.target.copy(anim.center);
+          controls.update();
+          anim = null;
+        }
+      } else if (rollAnim) {
+        const elapsed = performance.now() - rollAnim.start;
+        const t = Math.min(elapsed / rollAnim.duration, 1);
+        const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+        const currentAngle = rollAnim.totalAngle * e;
+        const q = new THREE.Quaternion().setFromAxisAngle(rollAnim.axis, currentAngle);
+        camera.up.copy(rollAnim.startUp).applyQuaternion(q).normalize();
+        camera.lookAt(controls.target);
+        controls.update();
+        dirty = true;
+
+        if (t >= 1) {
+          camera.up.copy(rollAnim.targetUp);
+          camera.lookAt(controls.target);
+          controls.update();
+          rollAnim = null;
+        }
+      } else {
+        controls.update();                       // có damping: phát 'change' khi còn đang trôi
+      }
+
       if (!dirty) return;
       dirty = false;
       renderer.render(scene, camera);
+      cubeNav.syncToCamera(camera);
+      cubeNav.render(renderer);
+
+      const currentAligned = cubeNav.alignedFace;
+      if (currentAligned !== lastAlignedFace) {
+        lastAlignedFace = currentAligned;
+        cbs.current.onFaceAlignedChange?.(currentAligned);
+      }
     });
 
     // Click (không kéo) -> chọn: raycast mọi layer đang hiện, lấy giao điểm gần nhất.
@@ -171,14 +455,61 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     const raycaster = new THREE.Raycaster();
     (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;   // BVH dừng ở giao điểm đầu
     let down: { x: number; y: number } | null = null;
-    const onDown = (e: PointerEvent) => { down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; };
+    const onDown = (e: PointerEvent) => {
+      if (performance.now() - lastUIActionTime < 500) {
+        down = null;
+        return;
+      }
+      if (anim) anim = null; // Huỷ animation nếu người dùng tương tác chuột
+      if (rollAnim) rollAnim = null;
+      down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const rect = dom.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      if (cubeNav.isOver(x, y)) {
+        cubeNav.setHover(cubeNav.pick(x, y));
+        invalidate();
+        dom.style.cursor = 'pointer';
+      } else if (cubeNav.isHovering) {
+        cubeNav.setHover(null);
+        invalidate();
+        dom.style.cursor = '';
+      }
+    };
+    dom.addEventListener('pointermove', onMove);
+
     const onUp = (e: PointerEvent) => {
+      if (performance.now() - lastUIActionTime < 500 || anim || rollAnim) {
+        down = null;
+        return;
+      }
       const d = down;
       down = null;
       if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > CLICK_SLOP_PX) return;
+
       const rect = dom.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      // Click vào ViewCube để xoay camera mượt mà
+      if (cubeNav.isOver(x, y)) {
+        const elemUnder = document.elementFromPoint(e.clientX, e.clientY);
+        if (elemUnder && elemUnder.closest('.viewcube-overlay-container')) {
+          return;
+        }
+        const hit = cubeNav.pick(x, y);
+        if (hit) {
+          snapView(hit.userData.dir);
+        }
+        return;
+      }
+
       raycaster.setFromCamera(new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camera);
+        ((x) / rect.width) * 2 - 1, -((y) / rect.height) * 2 + 1), camera);
       let best: { l: LayerState; id: number; distance: number } | null = null;
       for (const l of c.layers.values()) {
         if (!l.holder.visible) continue;
@@ -197,6 +528,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       if (e.key === 'Escape') h.clearSelection();
       else if (e.key === 'h' || e.key === 'H') e.shiftKey ? h.showAll() : h.hideSelected();
       else if (e.key === 'i' || e.key === 'I') h.isolateSelected();
+      else if (e.key === 'f' || e.key === 'F') h.fitToView?.();
     };
     window.addEventListener('keydown', onKey);
 
@@ -209,8 +541,10 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       window.removeEventListener('keydown', onKey);
       dom.removeEventListener('pointerdown', onDown);
       dom.removeEventListener('pointerup', onUp);
+      dom.removeEventListener('pointermove', onMove);
       controls.removeEventListener('change', invalidate);
       controls.dispose();
+      cubeNav.dispose();
       envTex.dispose(); pmrem.dispose();
       for (const l of c.layers.values()) { l.selection.dispose(); l.model.dispose(); }
       renderer.dispose();
@@ -233,6 +567,57 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     },
     showAll: () => { const c = ctx.current; if (c) for (const l of c.layers.values()) l.selection.showAll(); },
     clearSelection: () => selectIn(null, null),
+    fitToView: () => {
+      const c = ctx.current;
+      if (!c) return;
+      const box = new THREE.Box3();
+      for (const l of c.layers.values()) {
+        if (l.holder.visible) box.expandByObject(l.holder);
+      }
+      if (box.isEmpty()) return;
+      const size = box.getSize(new THREE.Vector3());
+      const r = Math.max(size.x, size.y, size.z) || 1;
+      const center = box.getCenter(new THREE.Vector3());
+      c.controls.target.copy(center);
+      c.camera.position.set(center.x + r * 0.55, center.y + r * 0.75, center.z + r * 0.75);
+      c.controls.update();
+      c.invalidate();
+    },
+    home: () => {
+      const c = ctx.current;
+      if (!c) return;
+      c.snapView(new THREE.Vector3(1, 1, 1).normalize());
+    },
+    stepView: dir => {
+      ctx.current?.stepView(dir);
+    },
+    rollView: dir => {
+      ctx.current?.rollView(dir);
+    },
+    setOrientation: dir => {
+      const c = ctx.current;
+      if (!c) return;
+      let targetDir = new THREE.Vector3(1, 1, 1).normalize();
+      switch (dir) {
+        case 'top': targetDir = new THREE.Vector3(0, 1, 0); break;
+        case 'bottom': targetDir = new THREE.Vector3(0, -1, 0); break;
+        case 'front': targetDir = new THREE.Vector3(0, 0, 1); break;
+        case 'back': targetDir = new THREE.Vector3(0, 0, -1); break;
+        case 'right': targetDir = new THREE.Vector3(1, 0, 0); break;
+        case 'left': targetDir = new THREE.Vector3(-1, 0, 0); break;
+        case 'iso':
+        default:
+          targetDir = new THREE.Vector3(1, 1, 1).normalize();
+          break;
+      }
+      c.snapView(targetDir);
+    },
+    selectEntity: (key, id) => {
+      const c = ctx.current;
+      if (!c) return;
+      const l = c.layers.get(key);
+      if (l) selectIn(l, id);
+    },
   };
 
   // --- tương phản (bộ lọc trên canvas: áp lên cả cạnh/kính, không cần dựng lại cảnh)
@@ -342,6 +727,43 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     for (const l of c.layers.values()) l.model.setEdgesVisible(edges);
     c.invalidate();
   }, [edges]);
+
+  // --- điều khiển tương tác (Orbit / Pan / Zoom tách riêng chuẩn Autodesk)
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c) return;
+    const dom = c.renderer.domElement;
+    if (navCommand === 'pan') {
+      c.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      c.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+      dom.style.cursor = 'grab';
+    } else if (navCommand === 'zoom') {
+      c.controls.mouseButtons = { LEFT: THREE.MOUSE.DOLLY, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      c.controls.touches = { ONE: THREE.TOUCH.DOLLY_PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+      dom.style.cursor = 'zoom-in';
+    } else {
+      c.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      c.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+      dom.style.cursor = 'default';
+    }
+    // Zoom chuột con lăn luôn dùng chung được
+    c.controls.enableZoom = true;
+  }, [navCommand]);
+
+  // --- mặt phẳng cắt (Section Cut)
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c) return;
+    if (!sectionType) {
+      c.renderer.clippingPlanes = [];
+    } else {
+      const normal = sectionType === 'x' ? new THREE.Vector3(-1, 0, 0)
+        : sectionType === 'y' ? new THREE.Vector3(0, -1, 0)
+          : new THREE.Vector3(0, 0, -1);
+      c.renderer.clippingPlanes = [new THREE.Plane(normal, 0)];
+    }
+    c.invalidate();
+  }, [sectionType]);
 
   return <div ref={mountRef} className="viewer" />;
 });
