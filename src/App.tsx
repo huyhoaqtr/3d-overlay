@@ -265,6 +265,15 @@ export default function App() {
           />
         )}
 
+        {/* Mobile backdrop for side drawer */}
+        {activeTab && (
+          <div
+            className="drawer-mobile-backdrop"
+            onClick={() => setActiveTab(null)}
+            aria-label="Đóng bảng menu"
+          />
+        )}
+
         {/* Autodesk Left Docked Side Drawer */}
         {activeTab === 'views' && (
           <ViewsPanel

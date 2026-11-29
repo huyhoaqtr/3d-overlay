@@ -38,7 +38,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="autodesk-brand" title="VSFX 3D Viewer">
           <AppBrandLogo size={20} className="brand-logo" />
           <span className="brand-text">
-            VSFX <span>3D Viewer</span>
+            VSFX <span className="brand-sub">3D Viewer</span>
           </span>
         </div>
 
@@ -49,7 +49,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Xem danh sách mô hình (Models & Views)"
           >
             <ViewsIcon size={15} />
-            <span>Views</span>
+            <span className="nav-tab-text">Views</span>
           </button>
 
           <button
@@ -58,7 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Cây cấu trúc mô hình"
           >
             <ModelBrowserIcon size={15} />
-            <span>Model browser</span>
+            <span className="nav-tab-text">Model browser</span>
           </button>
 
           <button
@@ -67,7 +67,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Bảng thuộc tính đối tượng"
           >
             <PropertiesIcon size={15} />
-            <span>Properties</span>
+            <span className="nav-tab-text">Properties</span>
           </button>
 
           <button
@@ -76,57 +76,57 @@ export const Header: React.FC<HeaderProps> = ({
             title="Cài đặt hiển thị"
           >
             <SettingsIcon size={15} />
-            <span>Settings</span>
+            <span className="nav-tab-text">Settings</span>
           </button>
         </nav>
       </div>
 
       {/* Right: Actions, Help & Profile */}
       <div className="header-right">
-        <button className="header-action-btn" title="Ghi chú & Bình luận">
-          <CommentsIcon size={15} />
-          <span>Comments</span>
-        </button>
+          <button className="header-action-btn hide-tablet hide-mobile" title="Ghi chú & Bình luận">
+            <CommentsIcon size={15} />
+            <span className="action-text">Comments</span>
+          </button>
 
-        <button className="header-action-btn" title="In bản vẽ hoặc khung nhìn">
-          <PrintIcon size={15} />
-          <span>Print</span>
-        </button>
+            <button className="header-action-btn hide-tablet hide-mobile" title="In bản vẽ hoặc khung nhìn">
+              <PrintIcon size={15} />
+              <span className="action-text">Print</span>
+            </button>
 
-        <button className="header-action-btn" title="Chụp ảnh màn hình 3D">
-          <ScreenshotIcon size={15} />
-          <span>Screenshot</span>
-        </button>
+              <button className="header-action-btn hide-mobile" title="Chụp ảnh màn hình 3D">
+                <ScreenshotIcon size={15} />
+                <span className="action-text">Screenshot</span>
+              </button>
 
-        <button className="header-action-btn" title="Chia sẻ dự án">
-          <ShareIcon size={15} />
-          <span>Share</span>
-        </button>
+                <button className="header-action-btn hide-tablet hide-mobile" title="Chia sẻ dự án">
+                  <ShareIcon size={15} />
+                  <span className="action-text">Share</span>
+                </button>
 
-        <div className="header-divider" />
+                <div className="header-divider hide-mobile" />
 
-        <button className="header-action-btn" onClick={onOpenHelp} title="Trợ giúp & Phím tắt">
-          <HelpIcon size={15} />
-          <span>Help</span>
-        </button>
+                <button className="header-action-btn" onClick={onOpenHelp} title="Trợ giúp & Phím tắt">
+                  <HelpIcon size={15} />
+                  <span className="action-text">Help</span>
+                </button>
 
-        <button className="header-action-btn" title="Ứng dụng mở rộng">
-          <AppsIcon size={15} />
-          <span>Apps</span>
-        </button>
+                  <button className="header-action-btn hide-tablet hide-mobile" title="Ứng dụng mở rộng">
+                    <AppsIcon size={15} />
+                    <span className="action-text">Apps</span>
+                  </button>
 
-        <button
-          className="header-icon-circle-btn"
-          onClick={onToggleLight}
-          title={light ? 'Chuyển sang nền tối' : 'Chuyển sang nền sáng'}
-        >
-          {light ? <MoonIcon size={15} /> : <SunIcon size={15} />}
-        </button>
+                  <button
+                    className="header-icon-circle-btn"
+                    onClick={onToggleLight}
+                    title={light ? 'Chuyển sang nền tối' : 'Chuyển sang nền sáng'}
+                  >
+                    {light ? <MoonIcon size={15} /> : <SunIcon size={15} />}
+                  </button>
 
-        <div className="user-avatar" title="Huy Hoàng (User)">
-          <span>H</span>
-        </div>
-      </div>
-    </header>
-  );
+                  <div className="user-avatar" title="Huy Hoàng (User)">
+                    <span>H</span>
+                  </div>
+                </div>
+              </header>
+              );
 };

@@ -1287,3 +1287,333 @@ body,
   border-radius: 8px;
   text-align: center;
 }
+
+/* ==================== RESPONSIVE LAYOUT SYSTEM ==================== */
+
+/* Backdrop cho Side Drawer trên thiết bị di động / màn hình nhỏ */
+.drawer-mobile-backdrop {
+  display: none;
+}
+
+/* Thiết lập scrollbar ẩn nhưng vẫn cuộn cảm ứng mượt */
+.autodesk-main-toolbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.autodesk-main-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---------- 1. Laptop nhỏ & Tablet ngang (<= 1024px) ---------- */
+@media (max-width: 1024px) {
+  .header-left {
+    gap: 10px;
+  }
+
+  .autodesk-brand {
+    padding-right: 10px;
+    margin-right: 4px;
+    gap: 6px;
+  }
+
+  /* Ẩn bớt chữ các nút hành động phụ trên Header */
+  .action-text {
+    display: none;
+  }
+
+  .header-action-btn {
+    padding: 6px 8px;
+  }
+
+  .nav-tab-btn {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+
+  /* Toolbar đáy: co giãn linh hoạt, cho phép cuộn ngang nếu thiếu chỗ */
+  .autodesk-main-toolbar {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    gap: 4px;
+    padding: 0 10px;
+  }
+
+  .tool-cmd-btn {
+    min-width: 50px;
+    padding: 2px 6px;
+  }
+
+  .cmd-label {
+    font-size: 9.5px;
+  }
+}
+
+/* ---------- 2. Tablet & Màn hình di động (<= 768px) ---------- */
+@media (max-width: 768px) {
+  /* Header tinh gọn */
+  .autodesk-header {
+    height: 42px;
+    min-height: 42px;
+    padding: 0 10px;
+  }
+
+  .viewer-workspace {
+    height: calc(100vh - 42px);
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .autodesk-brand {
+    border-right: none;
+    margin-right: 0;
+    padding-right: 4px;
+  }
+
+  /* Header Tabs: ẩn chữ, chỉ giữ icon tinh tế */
+  .header-nav-tabs {
+    margin-left: 2px;
+    gap: 3px;
+  }
+
+  .nav-tab-text {
+    display: none;
+  }
+
+  .nav-tab-btn {
+    padding: 6px 8px;
+    border-radius: 8px;
+  }
+
+  /* Ẩn các nút hành động không cần thiết trên mobile */
+  .hide-tablet {
+    display: none !important;
+  }
+
+  .header-right {
+    gap: 4px;
+  }
+
+  .header-divider {
+    margin: 0 2px;
+  }
+
+  /* Side Drawer: trở thành drawer nổi với backdrop */
+  .drawer-mobile-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    z-index: 24;
+    animation: fadeIn 0.15s ease;
+  }
+
+  .autodesk-side-drawer {
+    width: min(320px, 82vw);
+    bottom: 50px;
+    box-shadow: 4px 0 28px rgba(0, 0, 0, 0.3);
+    z-index: 26;
+  }
+
+  /* Toolbar đáy trên tablet/mobile */
+  .autodesk-bottom-bar-wrapper {
+    width: 100%;
+    padding: 0;
+  }
+
+  .autodesk-main-toolbar {
+    height: 50px;
+    justify-content: flex-start;
+    padding: 0 8px;
+    gap: 3px;
+    border-top: 1px solid var(--border-color);
+    background: var(--surface-toolbar);
+  }
+
+  .tool-cmd-btn {
+    min-width: 48px;
+    height: 42px;
+    flex-shrink: 0;
+  }
+
+  .cmd-label {
+    font-size: 9px;
+  }
+
+  /* Sub-toolbar mặt phẳng cắt */
+  .section-sub-toolbar {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 4px 8px;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .section-sub-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sub-tool-btn {
+    padding: 4px 8px;
+    font-size: 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .sub-clear-btn {
+    padding: 4px 10px;
+    font-size: 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* ViewCube: tinh chỉnh vị trí */
+  .viewcube-overlay-container {
+    top: 50px;
+    right: 12px;
+  }
+
+  /* Selection HUD */
+  .selection-hud-pill {
+    bottom: 58px;
+    max-width: calc(100vw - 24px);
+    padding: 5px 10px;
+    gap: 6px;
+  }
+
+  .hud-title {
+    max-width: 110px;
+  }
+
+  /* Nút hiển thị lại tất cả */
+  .autodesk-unhide-all-btn {
+    top: 10px;
+    padding: 5px 12px;
+    font-size: 11px;
+    max-width: 90vw;
+  }
+}
+
+/* ---------- 3. Điện thoại nhỏ (<= 480px) ---------- */
+@media (max-width: 480px) {
+  .autodesk-header {
+    height: 40px;
+    min-height: 40px;
+    padding: 0 8px;
+  }
+
+  .viewer-workspace {
+    height: calc(100vh - 40px);
+  }
+
+  .brand-logo {
+    width: 18px;
+    height: 18px;
+  }
+
+  .brand-text {
+    font-size: 13.5px;
+  }
+
+  .hide-mobile {
+    display: none !important;
+  }
+
+  .header-icon-circle-btn {
+    width: 26px;
+    height: 26px;
+  }
+
+  .user-avatar {
+    width: 24px;
+    height: 24px;
+    font-size: 10px;
+  }
+
+  /* Side Drawer: mở rộng tối đa vùng cảm ứng */
+  .autodesk-side-drawer {
+    width: min(300px, 88vw);
+    bottom: 48px;
+  }
+
+  /* Toolbar đáy gọn gàng */
+  .autodesk-main-toolbar {
+    height: 48px;
+    padding: 0 6px;
+    gap: 2px;
+  }
+
+  .tool-cmd-btn {
+    min-width: 44px;
+    height: 40px;
+    padding: 1px 4px;
+  }
+
+  .tool-cmd-btn svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .cmd-label {
+    font-size: 8.5px;
+    margin-top: 1px;
+  }
+
+  /* Selection HUD trên mobile: ẩn chữ ở actions, chỉ giữ icon để không tràn */
+  .selection-hud-pill {
+    bottom: 54px;
+    padding: 4px 8px;
+    gap: 5px;
+  }
+
+  .hud-title {
+    max-width: 80px;
+    font-size: 11px;
+  }
+
+  .hud-badge {
+    font-size: 10px;
+    padding: 1px 4px;
+  }
+
+  .hud-btn span {
+    display: none;
+  }
+
+  .hud-btn {
+    padding: 4px 6px;
+  }
+
+  /* ViewCube overlay */
+  .viewcube-overlay-container {
+    top: 48px;
+    right: 8px;
+  }
+
+  /* Modal */
+  .modal-card {
+    width: 95vw;
+    margin: 8px;
+  }
+
+  .shortcut-grid {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .shortcut-grid .key-combo {
+    justify-self: start;
+  }
+
+  /* Kéo thả overlay */
+  .drag-drop-card {
+    padding: 24px 20px;
+    margin: 16px;
+  }
+}
