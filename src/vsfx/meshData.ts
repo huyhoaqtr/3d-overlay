@@ -983,11 +983,11 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
     }
     chunks.push({ cell: list[0].cell, kind: list[0].kind, color: list[0].color, opacity: list[0].opacity, positions, normals, colors, edges, ranges });
   }
-  return { chunks, entities, handles, texts: [], sheet: false, plan: false, origin: origin ?? parts.find(p => p.origin)?.origin };
+  return { chunks, entities, handles, texts: parts.flatMap(d => d.texts), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), origin: origin ?? parts.find(p => p.origin)?.origin };
 }
 
 /** Ghép danh sách MeshData KHÔNG nối chunk (không sao chép mảng): chỉ xếp các chunk của từng lát cạnh nhau. Nhiều draw call hơn (số chunk × số lát) nhưng không cần thêm bộ nhớ như mergeMeshData
  *  (đỉnh 2 × kích thước lưới) — dùng cho thiết bị ít RAM. Hiển thị giống hệt: mỗi chunk có bảng range riêng, entity trải trên nhiều chunk đã được hỗ trợ. */
 export function concatMeshData(parts: MeshData[], entities: string[], handles: string[], origin?: Vec3): MeshData {
-  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: [], sheet: false, plan: false, origin: origin ?? parts.find(p => p.origin)?.origin };
+  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: parts.flatMap(d => d.texts), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), origin: origin ?? parts.find(p => p.origin)?.origin };
 }

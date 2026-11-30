@@ -27,6 +27,7 @@ interface Holder {
   H: number;
   E: number;
   M: THREE.Matrix4;
+  off?: number;
 }
 
 export function scanRecords(raw: Uint8Array): TvRecord[] {
@@ -291,7 +292,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     if (H == null) return;
     const sc = scopeOf(o);
     const list = holders.get(sc) ?? [];
-    list.push({ H, E: endOf(H), M });
+    list.push({ H, E: endOf(H), M, off: o });
     holders.set(sc, list);
   };
   if (pre?.xfs) for (const x of pre.xfs) onXf(x.off, x.M); else scanTransforms(raw, 0, onXf);
@@ -315,6 +316,31 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     if (sc !== lastScope) { lastScope = sc; baseColor = 0; ownColor = 0; glassColor = 0; if (ci < 0 || scopeOf(colors[ci].o) !== sc) curColor = 0; }
     const ri = recAt(sh.off), g = ri >= 0 ? recs[ri].h : null;
     let list = g != null ? (holders.get(sc) ?? []).filter(x => x.H <= g && g < x.E).sort((a, b) => a.H - b.H) : [];
+    const sameG = list.filter(x => x.H === g);
+    if (sameG.length > 1) {
+      // Bản ghi chứa nhiều ma trận nội bộ liên tiếp (hệ lưới/cao độ của file 3D Revit, vd 123.vsfx: 45 ma trận cho từng đầu bong bóng).
+      // Đường lưới có toạ độ đã là toạ độ thế giới (chiều dài > 5 ft hoặc đỉnh xa gốc toạ độ) -> không nhận ma trận dời (M = đơn vị).
+      // Vòng tròn bong bóng và nhãn chữ đi kèm nhận ma trận đứng ngay trước nó; tỉ lệ nhìn 1:100 nên nhân tỉ lệ 100 để đúng kích thước mô hình.
+      const isGridLine = sh.line && !sh.circle && (sh.verts.length > 6 || Math.abs(sh.verts[0]) > 1 || Math.abs(sh.verts[1]) > 1);
+      if (isGridLine) {
+        list = [];
+      } else {
+        const prev = sameG.filter(x => x.off === undefined || x.off <= sh.off).pop();
+        if (prev) {
+          let M_use = prev.M;
+          if (sh.circle || sh.text || (sh.line && sh.verts.length <= 12)) {
+            const scaled = prev.M.clone();
+            scaled.elements[0] *= 100; scaled.elements[1] *= 100; scaled.elements[2] *= 100;
+            scaled.elements[4] *= 100; scaled.elements[5] *= 100; scaled.elements[6] *= 100;
+            scaled.elements[8] *= 100; scaled.elements[9] *= 100; scaled.elements[10] *= 100;
+            M_use = scaled;
+          }
+          list = [{ ...prev, M: M_use }];
+        } else {
+          list = [];
+        }
+      }
+    }
     // Holder không tìm được điểm kết thúc (E = ∞: cây con không dò ra anh em kế tiếp) là các nhánh ANH EM nhau
     // (vd mỗi cái ghế quanh bàn có ma trận tuyệt đối riêng), không phải lồng nhau -> chỉ giữ cái gần hình học nhất.
     // Bản cũ cộng dồn hết nên ghế bị đặt lệch tới hàng trăm đơn vị (school.vsfx, kiểm bằng bảng extents).
@@ -340,7 +366,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     }
     let M = ident, ck = sc + ':';
     if (list.length) {
-      ck += list.map(x => x.H).join(',');
+      ck += list.map(x => x.H + (x.off !== undefined ? '@' + x.off : '')).join(',');
       let acc = mCache.get(ck);
       if (!acc) { acc = new THREE.Matrix4(); for (const x of list) acc.multiply(x.M); mCache.set(ck, acc); }
       M = acc;
