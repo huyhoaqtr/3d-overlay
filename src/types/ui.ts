@@ -1,4 +1,4 @@
-export type ActiveTab = 'views' | 'modelBrowser' | 'properties' | 'settings' | null;
+export type ActiveTab = 'views' | 'overlay' | 'modelBrowser' | 'properties' | 'settings' | null;
 
 export type NavCommand = 'orbit' | 'pan' | 'zoom' | 'firstPerson' | 'measure' | 'section' | 'explode' | 'markup';
 

@@ -25,8 +25,8 @@ const COLORS = {
 };
 
 export const CUBE_CONFIG = {
-  marginRight: 20,
-  marginTop: 60,
+  marginRight: 12,
+  marginTop: 12,
   size: 130,
 };
 

@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AppBrandLogo,
   ViewsIcon,
+  LayersIcon,
   ModelBrowserIcon,
   PropertiesIcon,
   SettingsIcon,
@@ -45,6 +46,15 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <ViewsIcon size={15} />
             <span className="nav-tab-text">Views</span>
+          </button>
+
+          <button
+            className={`nav-tab-btn ${activeTab === 'overlay' ? 'active' : ''}`}
+            onClick={() => onSelectTab(activeTab === 'overlay' ? null : 'overlay')}
+            title="Chồng ghép và quản lý nhiều mô hình (Overlay)"
+          >
+            <LayersIcon size={15} />
+            <span className="nav-tab-text">Overlay</span>
           </button>
 
           <button

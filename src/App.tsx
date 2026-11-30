@@ -14,7 +14,7 @@ import { SelectionHUD } from './components/viewport/SelectionHUD';
 import { ViewCubeControls } from './components/viewport/ViewCubeControls';
 import { HelpModal } from './components/modals/HelpModal';
 import type { ActiveTab, NavCommand, SectionType } from './types/ui';
-import type { LayerView, LoadStatus } from './components/panels/OverlayPanel';
+import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
 
 // Các file mẫu đặt trong public/ (Vite phục vụ ở gốc site)
 const SAMPLES = Object.keys(
@@ -153,6 +153,26 @@ export default function App() {
   }, [addLayer]);
 
   const addFile = useCallback((file: File) => addLayer(() => file.arrayBuffer(), file.name, false), [addLayer]);
+  const addSample = useCallback((name: string) => addLayer(fetchSample(name), name, false), [addLayer]);
+
+  const toggleLayerVisible = useCallback((key: number) => {
+    patch(key, l => ({ visible: !l.visible }));
+  }, [patch]);
+
+  const highlightLayer = useCallback((key: number) => {
+    setHighlightKey(prev => (prev === key ? null : key));
+  }, []);
+
+  const removeLayer = useCallback((key: number) => {
+    const client = clients.current.get(key);
+    if (client) {
+      client.terminate();
+      clients.current.delete(key);
+    }
+    setLayers(ls => ls.filter(l => l.key !== key));
+    setHighlightKey(prev => (prev === key ? null : prev));
+    setActiveTreeLayerKey(prev => (prev === key ? null : prev));
+  }, []);
 
   useEffect(() => {
     const over = (e: DragEvent) => { e.preventDefault(); setDragging(true); };
@@ -284,6 +304,21 @@ export default function App() {
             onOpenFile={openFile}
             currentModelName={primaryLayer?.name || source || 'demo1.rvt'}
           />
+        )}
+
+        {activeTab === 'overlay' && (
+          <SidePanelContainer activeTab="overlay" onClose={() => setActiveTab(null)}>
+            <OverlayPanel
+              layers={panelLayers}
+              highlightKey={highlightKey}
+              onHighlight={highlightLayer}
+              onToggleVisible={toggleLayerVisible}
+              onRemove={removeLayer}
+              samples={SAMPLES}
+              onAddSample={addSample}
+              onAddFile={addFile}
+            />
+          </SidePanelContainer>
         )}
 
         {activeTab === 'modelBrowser' && (

@@ -139,14 +139,20 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     if (!el) return;
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
-      logarithmicDepthBuffer: true,
       powerPreference: 'high-performance'
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     el.insertBefore(renderer.domElement, el.firstChild);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.25, 1e6);
+    const updateCameraNear = (dist: number) => {
+      const targetNear = dist < 3.0 ? Math.max(0.01, dist * 0.1) : 0.25;
+      if (Math.abs(targetNear - camera.near) / camera.near > 0.2) {
+        camera.near = targetNear;
+        camera.updateProjectionMatrix();
+      }
+    };
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.minDistance = 0.01;
@@ -357,8 +363,36 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       invalidate();
     };
 
+    let interacting = false;
+    let idleTimer: number | null = null;
     const c: ViewerContext = {
       renderer, scene, camera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1], cubeNav, snapView, stepView, rollView,
+    };
+
+    const endInteraction = () => {
+      idleTimer = null;
+      if (!interacting) return;
+      interacting = false;
+      const dpr = Math.min(window.devicePixelRatio, 2);
+      if (renderer.getPixelRatio() !== dpr) {
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(c.size[0], c.size[1], false);
+      }
+      invalidate();
+    };
+    const beginInteraction = (autoEndMs?: number) => {
+      if (idleTimer != null) { clearTimeout(idleTimer); idleTimer = null; }
+      if (!interacting) {
+        interacting = true;
+        if (renderer.getPixelRatio() !== 1) {
+          const dpr = Math.min(window.devicePixelRatio, 1.5)
+          renderer.setPixelRatio(dpr);
+          renderer.setSize(c.size[0], c.size[1], false);
+        }
+      }
+      if (autoEndMs != null) {
+        idleTimer = window.setTimeout(endInteraction, autoEndMs);
+      }
     };
 
     const resize = () => {
@@ -375,7 +409,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     ro.observe(el);
     resize();
 
-    controls.addEventListener('start', () => {
+    const onControlsStart = () => {
       // Khi người dùng tương tác kéo chuột orbit tự do:
       // Chuẩn hoá camera.up về (0, 1, 0) nếu đang bị lệch (ví dụ do roll trước đó),
       // giúp chuyển động orbit luôn xoay quanh trục đứng tự nhiên của toà nhà.
@@ -388,7 +422,14 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       } else {
         controls.panSpeed = 1.0;
       }
-    });
+      beginInteraction();
+    };
+    const onControlsEnd = () => {
+      if (idleTimer != null) clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(endInteraction, 150);
+    };
+    controls.addEventListener('start', onControlsStart);
+    controls.addEventListener('end', onControlsEnd);
     controls.addEventListener('change', invalidate);
     let lastAlignedFace: string | null = null;
 
@@ -575,6 +616,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       e.stopImmediatePropagation();
       if (anim) anim = null;
       if (rollAnim) rollAnim = null;
+      beginInteraction(150);
 
       const rect = dom.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return;
@@ -643,6 +685,10 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         controls.panSpeed = 1.0;
       }
 
+      // Dynamic Near Plane: giữ Early-Z khi nhìn xa (near=0.25) và hạ xuống 1cm khi soi cận cảnh
+      const approxDist = hitDist !== null ? (isZoomIn ? Math.max(0.05, hitDist * 0.75) : hitDist) : newDist;
+      updateCameraNear(approxDist);
+
       controls.update();
       invalidate();
     };
@@ -663,6 +709,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     // Hook gỡ lỗi (chỉ dev): điều khiển camera / chọn object từ console
     if (import.meta.env.DEV) (window as unknown as { __viewer?: unknown }).__viewer = c;
     return () => {
+      if (idleTimer != null) clearTimeout(idleTimer);
       renderer.setAnimationLoop(null);
       ro.disconnect();
       window.removeEventListener('keydown', onKey);
@@ -670,6 +717,8 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       dom.removeEventListener('pointerup', onUp);
       dom.removeEventListener('pointermove', onMove);
       dom.removeEventListener('wheel', onWheel, { capture: true } as EventListenerOptions);
+      controls.removeEventListener('start', onControlsStart);
+      controls.removeEventListener('end', onControlsEnd);
       controls.removeEventListener('change', invalidate);
       controls.dispose();
       cubeNav.dispose();
@@ -708,6 +757,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       const center = box.getCenter(new THREE.Vector3());
       c.controls.target.copy(center);
       c.camera.position.set(center.x + r * 0.55, center.y + r * 0.75, center.z + r * 0.75);
+      if (c.camera.near !== 0.25) { c.camera.near = 0.25; c.camera.updateProjectionMatrix(); }
       c.controls.update();
       c.invalidate();
     },
@@ -819,7 +869,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         // file bản vẽ (sheet): nhìn thẳng từ trên xuống, trục Y của giấy hướng lên màn hình (y file = −z Three)
         if (l.data.sheet || l.data.plan) { c.camera.position.set(0, r * 1.1, r * 0.002); setSheetControls(c, true); }
         else c.camera.position.set(r * .55, r * .75, r * .75);
-        c.camera.near = 0.01;
+        c.camera.near = 0.25;
         c.camera.far = Math.max(r * 50, 10000);
         c.camera.updateProjectionMatrix();
         c.controls.target.set(0, 0, 0);
