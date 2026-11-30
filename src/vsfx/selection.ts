@@ -62,7 +62,7 @@ export class SelectionController {
       const batch = this.model.batches.find(b => b.mesh === h.object);
       if (!batch || h.faceIndex == null) continue;
       const id = this.model.entityAt(batch, h.faceIndex);
-      if (id == null || this.model.isHidden(id)) continue;
+      if (id == null || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
       best = { id, distance: h.distance, point: h.point.clone() };
       break;
     }
@@ -82,7 +82,7 @@ export class SelectionController {
         if (!batch || h.index == null) continue;
         if (raycaster.ray.distanceToPoint(h.point) > WIRE_PICK_PX * perPx * h.distance) continue;
         const id = this.model.entityAtEdge(batch, h.index);
-        if (id == null || this.model.isHidden(id)) continue;
+        if (id == null || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
         best = { id, distance: h.distance, point: h.point.clone() };
         break;
       }
@@ -92,6 +92,7 @@ export class SelectionController {
   }
 
   select(id: number | null) {
+    if (id != null && this.model.isUnselectable(id)) return;
     if (id === this.selected) return;
     this.selected = id;
     this.rebuildHighlight();

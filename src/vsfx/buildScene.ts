@@ -85,6 +85,7 @@ export class SceneModel {
   /** handle trong file của từng đối tượng ('0x245'…) — ID hiển thị */
   readonly entityHandles: string[];
   readonly parts = new Map<number, EntityPart[]>();
+  readonly unselectable = new Set<number>();
   private hidden = new Set<number>();
   private warmTimer: number | null = null;
   private disposed = false;
@@ -92,6 +93,7 @@ export class SceneModel {
   constructor(data: MeshData) {
     this.entityNames = data.entities;
     this.entityHandles = data.handles;
+    if (data.unselectable) for (const id of data.unselectable) this.unselectable.add(id);
     const mats = new Map<string, THREE.Material>();
     const edgeMat = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.7, depthWrite: false });
     const glassEdge = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.4, depthWrite: false });
@@ -189,6 +191,7 @@ export class SceneModel {
   }
 
   private textures: THREE.Texture[] = [];
+  private textMeshes = new Map<number, THREE.Mesh[]>();
 
   /** Chữ của file bản vẽ: mỗi dòng một mặt phẳng dán texture canvas. Gốc chữ canh trái, đường cơ sở; chiều cao Revit = chiều cao
    *  chữ hoa (Arial cao chữ hoa ≈ 0.716 em). Đặt trực tiếp ma trận vì mọi nút con tắt matrixAutoUpdate. */
@@ -224,6 +227,9 @@ export class SceneModel {
       this.textures.push(tex);
       this.mats.push(mat);
       this.group.add(mesh);
+      let list = this.textMeshes.get(t.entity);
+      if (!list) this.textMeshes.set(t.entity, list = []);
+      list.push(mesh);
     }
   }
 
@@ -297,6 +303,13 @@ export class SceneModel {
     return this.hidden.has(entity);
   }
 
+  isUnselectable(entity: number): boolean {
+    if (this.unselectable.has(entity)) return true;
+    const name = this.entityNames[entity] || '';
+    if (/^(Level|Grid|Levels|Grids|Dimensions|Reference Planes?|Annotations?)(\s*:|$)/i.test(name)) return true;
+    return false;
+  }
+
   get hasHidden(): boolean {
     return this.hidden.size > 0;
   }
@@ -331,6 +344,8 @@ export class SceneModel {
   setVisible(entity: number, visible: boolean) {
     if (visible === !this.hidden.has(entity)) return;
     this.mask(entity, visible);
+    const tm = this.textMeshes.get(entity);
+    if (tm) for (const m of tm) m.visible = visible;
     if (visible) this.hidden.delete(entity); else this.hidden.add(entity);
   }
 
@@ -340,7 +355,8 @@ export class SceneModel {
 
   /** Chỉ giữ lại các entity này, ẩn mọi entity khác. */
   isolate(keep: ReadonlySet<number>) {
-    for (const id of this.parts.keys()) this.setVisible(id, keep.has(id));
+    const allIds = new Set<number>([...this.parts.keys(), ...this.textMeshes.keys()]);
+    for (const id of allIds) this.setVisible(id, keep.has(id));
   }
 
   showAll() {
@@ -382,6 +398,10 @@ export class SceneModel {
       b.mesh.geometry.dispose();
       b.lines.geometry.dispose();
     }
+    for (const list of this.textMeshes.values()) {
+      for (const m of list) m.geometry.dispose();
+    }
+    this.textMeshes.clear();
     this.mats.forEach(m => m.dispose());
     this.textures.forEach(t => t.dispose());
     this.group.clear();

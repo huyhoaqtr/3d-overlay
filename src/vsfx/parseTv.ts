@@ -317,6 +317,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     const ri = recAt(sh.off), g = ri >= 0 ? recs[ri].h : null;
     let list = g != null ? (holders.get(sc) ?? []).filter(x => x.H <= g && g < x.E).sort((a, b) => a.H - b.H) : [];
     const sameG = list.filter(x => x.H === g);
+    const isGridLevel = sameG.length > 1;
     if (sameG.length > 1) {
       // Bản ghi chứa nhiều ma trận nội bộ liên tiếp (hệ lưới/cao độ của file 3D Revit, vd 123.vsfx: 45 ma trận cho từng đầu bong bóng).
       // Đường lưới có toạ độ đã là toạ độ thế giới (chiều dài > 5 ft hoặc đỉnh xa gốc toạ độ) -> không nhận ma trận dời (M = đơn vị).
@@ -402,27 +403,45 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     }
     if (sh.mat !== undefined && materials.has(sh.mat)) alpha = opacity.get(sh.mat) ?? 1;
     const last = instances[instances.length - 1], grp = groupOf(ck);
-    if (last && last.M === M && last.group === grp && last.parts[0].color === col && (last.parts[0].opacity ?? 1) === alpha) last.parts[0].shells.push(sh);
-    else {
-      // handle CSDL của đối tượng: bản ghi mang ma trận gần nhất (vd từng cái ghế), không có thì đối tượng cấp cao
-      const dbh = list.length ? list[list.length - 1].H : g != null ? topOf(g) : undefined;
-      // Phần tử tra theo handle của CHÍNH bản ghi hình học (g): handle holder/cấp cao có thể nhỏ hơn bản ghi phần tử
-      // (mặt đất revit.vsfx: phần tử 0x196 = 411452 nằm sau, tra theo dbh rơi về mái 0x18c = 243274).
-      const el = elementOf(g ?? dbh);
+    const dbh = list.length ? list[list.length - 1].H : g != null ? topOf(g) : undefined;
+    const el = isGridLevel ? null : elementOf(g ?? dbh);
+    const elName = (el && elementNames.get(el.id)) ?? '';
+    const isNamedAnnotation = /^(Level|Grid|Levels|Grids|Dimensions|Reference Planes?)(\s*:|$)/i.test(elName);
+    const isAnnot = isGridLevel || isNamedAnnotation;
+    if (!isAnnot && last && !last.annotation && last.M === M && last.group === grp && last.parts[0].color === col && (last.parts[0].opacity ?? 1) === alpha) {
+      last.parts[0].shells.push(sh);
+    } else {
       instances.push({
         parts: [{ color: col, opacity: alpha < 1 ? alpha : undefined, shells: [sh] }], M, group: grp,
         // ID hiển thị = Element ID của Revit (thập phân); không có phần tử thì dùng handle CSDL (hex)
-        name: (el && elementNames.get(el.id)) ?? 'tv',
-        handle: el ? String(el.id) : hexHandle(dbh),
-        dbHandle: dbh,
+        name: isGridLevel ? 'Grid' : (elName || 'tv'),
+        handle: isGridLevel ? undefined : (el ? String(el.id) : hexHandle(dbh)),
+        dbHandle: isGridLevel ? undefined : dbh,
+        annotation: isAnnot || undefined,
       });
     }   // cùng scope + cùng chuỗi ma trận = một đối tượng (vd ghế = mặt ghế + chân khác màu)
   }
   removeTextPlates(instances);
   // Mọi bước sau làm việc trên danh sách ĐÃ BỎ instance rỗng — đúng danh sách mà meshData dùng (chỉ số from/to của view phải khớp)
   const live = instances.filter(i => i.parts.some(p => p.shells.length));
+  // Nhận diện đường Level đứng trước chuỗi Level (vd ins 0 trong 123.vsfx có 9 toạ độ Z bằng nhau)
+  for (let i = 0; i < live.length; i++) {
+    const ins = live[i];
+    if (ins.name === 'tv' && ins.parts.some(p => p.shells.some(s => s.line && s.verts.length === 9))) {
+      const next = live[i + 1];
+      if (next && (next.name.startsWith('Level') || next.annotation)) {
+        ins.name = 'Level';
+        ins.annotation = true;
+      }
+    }
+  }
   if (shells.some(sh => sh.text)) inheritLostMatrices(live);   // file bản vẽ
   const sheet = markPaperSpace(live);
+  if (sheet) {
+    for (const ins of live) {
+      if (ins.paper || ins.viewLabel) ins.annotation = true;
+    }
+  }
   const plan = !sheet && hasTitleBlock(live);
   let views = sheet ? markViews(live) : undefined;
   // Sheet không có view mặt đứng đã hiệu chỉnh: chỉ ép viewport mặt bằng khi có view mặt bằng đã hiệu chỉnh (school_sheet_1: '01 - Entry Level').

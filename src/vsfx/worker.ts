@@ -109,7 +109,7 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
   }
   bounds.push(costs.length);
   const nS = bounds.length - 1;
-  const { idOf, names, handles } = entityIds(m.instances);
+  const { idOf, names, handles, unselectable } = entityIds(m.instances);
 
   while (helpers.length < nHelpers) helpers.push(new Worker(new URL('./buildWorker.ts', import.meta.url), { type: 'module' }));
   const results: (MeshData | undefined)[] = new Array(nS);
@@ -147,7 +147,7 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
   await allDone;
   if (failed) throw failed;
   // thiết bị ít RAM: không nối chunk (nối cần thêm một bản sao toàn bộ lưới — đỉnh bộ nhớ gấp đôi)
-  return (lowMemory ? concatMeshData : mergeMeshData)(results as MeshData[], names, handles, options.origin);
+  return (lowMemory ? concatMeshData : mergeMeshData)(results as MeshData[], names, handles, unselectable, options.origin);
 }
 
 let keptBuffer: ArrayBuffer | null = null;

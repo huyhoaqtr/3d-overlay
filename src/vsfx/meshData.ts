@@ -311,22 +311,35 @@ function fillColorU16(len: number, hex: number, c3: THREE.Color): Uint16Array {
  *  trong file: các instance cùng `handle` (IFC: node; Revit: Element ID) gộp chung, như viewer gốc (vd tường + các
  *  INSERT trong cùng node IFC; vách kính Revit gồm nhiều thanh). Instance không có handle thì gộp theo `group`.
  *  Dùng chung cho buildMeshData và inspectEntity để id trên màn hình khớp với dữ liệu trong worker. */
+/** Kiểm tra một instance có phải thành phần chú thích / trắc đạc (lưới, cao độ, giấy...) không */
+export function isAnnotationInstance(ins: VsfxModel['instances'][number]): boolean {
+  if (ins.annotation || ins.paper || ins.viewLabel) return true;
+  const name = ins.name || '';
+  if (/^(Level|Grid|Levels|Grids|Dimensions|Reference Planes?|Annotations?)(\s*:|$)/i.test(name)) return true;
+  return false;
+}
+
 const GENERIC_NAME = /^(tv|\(block\)|OdIfcRepresentationMap)$/;
-export function entityIds(instances: VsfxModel['instances']): { idOf: number[]; names: string[]; handles: string[] } {
-  const idOf: number[] = [], names: string[] = [], handles: string[] = [], idByKey = new Map<string, number>();
+export function entityIds(instances: VsfxModel['instances']): { idOf: number[]; names: string[]; handles: string[]; unselectable: number[] } {
+  const idOf: number[] = [], names: string[] = [], handles: string[] = [], unselectableIds = new Set<number>(), idByKey = new Map<string, number>();
   instances.forEach((ins, i) => {
-    const key = ins.handle != null ? `h:${ins.handle}` : ins.group != null ? `g:${ins.group}` : `i:${i}`;
+    const annot = isAnnotationInstance(ins);
+    const key = annot
+      ? `annot:${ins.handle != null ? ins.handle : ins.group != null ? ins.group : i}`
+      : (ins.handle != null ? `h:${ins.handle}` : ins.group != null ? `g:${ins.group}` : `i:${i}`);
     let id = idByKey.get(key);
     if (id === undefined) {
       idByKey.set(key, id = names.length);
       names.push(ins.name);
       handles.push(ins.handle ?? `#${id}`);
+      if (annot) unselectableIds.add(id);
     } else if (GENERIC_NAME.test(names[id]) && !GENERIC_NAME.test(ins.name)) {
       names[id] = ins.name;   // ưu tiên tên entity thật (INSERT thường đứng trước entity chính trong luồng)
     }
+    if (annot) unselectableIds.add(id);
     idOf.push(id);
   });
-  return { idOf, names, handles };
+  return { idOf, names, handles, unselectable: Array.from(unselectableIds) };
 }
 
 /** Tính gốc toạ độ dời (RTC - Relative to Center) cho model có toạ độ lớn (vd toạ độ trắc địa EPSG > 1 000 000 mm).
@@ -389,7 +402,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   const { instances, unitMM } = model;
   const accs = new Map<string, Acc>();
   const v = new THREE.Vector3(), c3 = new THREE.Color();
-  const { idOf, names: entities, handles } = slice ? { idOf: slice.idOf, names: [] as string[], handles: [] as string[] } : entityIds(instances);
+  const { idOf, names: entities, handles, unselectable } = slice ? { idOf: slice.idOf, names: [] as string[], handles: [] as string[], unselectable: [] as number[] } : entityIds(instances);
   const base = slice?.base ?? 0;
   const texts: TextItem[] = [];
 
@@ -914,7 +927,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     ranges: new Uint32Array(a.ranges),
   }));
   if (quantEdges) for (const c of chunks) if (c.kind !== 'wire') quantizeChunk(c);
-  return { chunks, entities, handles, texts, sheet: !!model.sheet, plan: !!model.plan, origin: origin ? [ox, oy, oz] : undefined };
+  return { chunks, entities, handles, texts, sheet: !!model.sheet, plan: !!model.plan, unselectable, origin: origin ? [ox, oy, oz] : undefined };
 }
 
 /** Nén chunk xuống Int16 chuẩn hoá quanh bbox đỉnh của chunk (sai số ≤ kích thước chunk / 65 534: ~mm với chunk trăm mét). Mặt và cạnh dùng chung lưới lượng tử.
@@ -950,7 +963,7 @@ export function meshDataTransferables(data: MeshData): ArrayBuffer[] {
 /** Ghép MeshData của các lát liên tiếp (theo thứ tự instance) thành một: cùng khoá (loại, màu, độ đục) thì nối mảng và dời `ranges` (vStart, eStart) — kết quả giống từng số với dựng tuần tự,
  *  vì chunk mới xuất hiện theo thứ tự lát (lát đứng trước chứa các instance đứng trước) và trong chunk các range vẫn theo thứ tự instance. */
 const EMPTY_F32 = new Float32Array(0), EMPTY_U16 = new Uint16Array(0), EMPTY_U32 = new Uint32Array(0);
-export function mergeMeshData(parts: MeshData[], entities: string[], handles: string[], origin?: Vec3): MeshData {   // không dùng với cạnh nén (quantEdges chỉ đi cùng concatMeshData)
+export function mergeMeshData(parts: MeshData[], entities: string[], handles: string[], unselectable?: number[], origin?: Vec3): MeshData {   // không dùng với cạnh nén (quantEdges chỉ đi cùng concatMeshData)
   const byKey = new Map<string, MeshChunk[]>();
   for (const d of parts) for (const c of d.chunks) {
     const k = `${c.cell ?? ''}|${c.kind}|${c.color}|${c.opacity}`;
@@ -983,11 +996,11 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
     }
     chunks.push({ cell: list[0].cell, kind: list[0].kind, color: list[0].color, opacity: list[0].opacity, positions, normals, colors, edges, ranges });
   }
-  return { chunks, entities, handles, texts: parts.flatMap(d => d.texts), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), origin: origin ?? parts.find(p => p.origin)?.origin };
+  return { chunks, entities, handles, texts: parts.flatMap(d => d.texts), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
 }
 
 /** Ghép danh sách MeshData KHÔNG nối chunk (không sao chép mảng): chỉ xếp các chunk của từng lát cạnh nhau. Nhiều draw call hơn (số chunk × số lát) nhưng không cần thêm bộ nhớ như mergeMeshData
  *  (đỉnh 2 × kích thước lưới) — dùng cho thiết bị ít RAM. Hiển thị giống hệt: mỗi chunk có bảng range riêng, entity trải trên nhiều chunk đã được hỗ trợ. */
-export function concatMeshData(parts: MeshData[], entities: string[], handles: string[], origin?: Vec3): MeshData {
-  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: parts.flatMap(d => d.texts), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), origin: origin ?? parts.find(p => p.origin)?.origin };
+export function concatMeshData(parts: MeshData[], entities: string[], handles: string[], unselectable?: number[], origin?: Vec3): MeshData {
+  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: parts.flatMap(d => d.texts), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
 }

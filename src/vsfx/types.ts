@@ -69,6 +69,8 @@ export interface Instance {
   paper?: boolean;
   /** nhãn view trên giấy ("South", "Longitudinal Section", gạch chân, số trong vòng): ảnh gốc vẽ màu xanh lá */
   viewLabel?: boolean;
+  /** thành phần chú thích / trắc đạc (lưới trục, cao độ, bong bóng, khung tên...): không chọn được khi click */
+  annotation?: boolean;
 }
 
 /** Một viewport của file bản vẽ: nội dung = bản sao mô hình của view (instance [from, to]) chiếu trực giao (nhìn theo +Y từ phía nam,
@@ -195,6 +197,8 @@ export interface MeshData {
   plan: boolean;
   /** toạ độ gốc RTC (Relative to Center) nếu model có toạ độ lớn (> 1 000 000 mm) */
   origin?: Vec3;
+  /** danh sách id các entity chú thích / không chọn được khi click */
+  unselectable?: number[];
 }
 
 /** noEdges: không dựng cạnh của mặt (chỉ worker đặt, khi thiết bị ít RAM mở model quá lớn — cạnh chiếm ~90 MB × 2 (CPU + GPU) với file_14) */
