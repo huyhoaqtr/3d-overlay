@@ -5,12 +5,7 @@ import {
   ModelBrowserIcon,
   PropertiesIcon,
   SettingsIcon,
-  CommentsIcon,
-  PrintIcon,
-  ScreenshotIcon,
-  ShareIcon,
   HelpIcon,
-  AppsIcon,
   SunIcon,
   MoonIcon,
 } from '../ui/Icons';
@@ -83,50 +78,23 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right: Actions, Help & Profile */}
       <div className="header-right">
-          <button className="header-action-btn hide-tablet hide-mobile" title="Ghi chú & Bình luận">
-            <CommentsIcon size={15} />
-            <span className="action-text">Comments</span>
-          </button>
+        <button className="header-action-btn" onClick={onOpenHelp} title="Trợ giúp & Phím tắt">
+          <HelpIcon size={15} />
+          <span className="action-text">Help</span>
+        </button>
 
-            <button className="header-action-btn hide-tablet hide-mobile" title="In bản vẽ hoặc khung nhìn">
-              <PrintIcon size={15} />
-              <span className="action-text">Print</span>
-            </button>
+        <button
+          className="header-icon-circle-btn"
+          onClick={onToggleLight}
+          title={light ? 'Chuyển sang nền tối' : 'Chuyển sang nền sáng'}
+        >
+          {light ? <MoonIcon size={15} /> : <SunIcon size={15} />}
+        </button>
 
-              <button className="header-action-btn hide-mobile" title="Chụp ảnh màn hình 3D">
-                <ScreenshotIcon size={15} />
-                <span className="action-text">Screenshot</span>
-              </button>
-
-                <button className="header-action-btn hide-tablet hide-mobile" title="Chia sẻ dự án">
-                  <ShareIcon size={15} />
-                  <span className="action-text">Share</span>
-                </button>
-
-                <div className="header-divider hide-mobile" />
-
-                <button className="header-action-btn" onClick={onOpenHelp} title="Trợ giúp & Phím tắt">
-                  <HelpIcon size={15} />
-                  <span className="action-text">Help</span>
-                </button>
-
-                  <button className="header-action-btn hide-tablet hide-mobile" title="Ứng dụng mở rộng">
-                    <AppsIcon size={15} />
-                    <span className="action-text">Apps</span>
-                  </button>
-
-                  <button
-                    className="header-icon-circle-btn"
-                    onClick={onToggleLight}
-                    title={light ? 'Chuyển sang nền tối' : 'Chuyển sang nền sáng'}
-                  >
-                    {light ? <MoonIcon size={15} /> : <SunIcon size={15} />}
-                  </button>
-
-                  <div className="user-avatar" title="Huy Hoàng (User)">
-                    <span>H</span>
-                  </div>
-                </div>
-              </header>
-              );
+        <div className="user-avatar" title="Huy Hoàng (User)">
+          <span>H</span>
+        </div>
+      </div>
+    </header>
+  );
 };

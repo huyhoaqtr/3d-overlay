@@ -98,6 +98,8 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
   { layers, highlightKey, edges, light, contrast, navCommand = 'orbit', sectionType = null, onLayerSize, onSelect, onHiddenChange, onFaceAlignedChange }, ref,
 ) {
   const mountRef = useRef<HTMLDivElement>(null);
+  const fpsRef = useRef<HTMLSpanElement>(null);
+  const fpsDotRef = useRef<HTMLSpanElement>(null);
   const ctx = useRef<ViewerContext | null>(null);
   // callback giữ trong ref để đổi callback không làm dựng lại scene
   const cbs = useRef({ onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange });
@@ -137,7 +139,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     if (!el) return;
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    el.appendChild(renderer.domElement);
+    el.insertBefore(renderer.domElement, el.firstChild);
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 1e6);
@@ -377,7 +379,32 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     });
     controls.addEventListener('change', invalidate);
     let lastAlignedFace: string | null = null;
+
+    // Đo và cập nhật FPS thời gian thực
+    const fpsTextEl = fpsRef.current;
+    const fpsDotEl = fpsDotRef.current;
+    let frameCount = 0;
+    let lastFpsTime = performance.now();
+
     renderer.setAnimationLoop(() => {
+      frameCount++;
+      const now = performance.now();
+      const delta = now - lastFpsTime;
+      if (delta >= 500) {
+        if (delta < 3000) {
+          const fps = Math.round((frameCount * 1000) / delta);
+          if (fpsTextEl) fpsTextEl.textContent = `${fps} FPS`;
+          if (fpsDotEl) {
+            const color = fps >= 50 ? '#10b981' : fps >= 30 ? '#f59e0b' : '#ef4444';
+            fpsDotEl.style.backgroundColor = color;
+            fpsDotEl.style.boxShadow = `0 0 6px ${color}`;
+            if (fpsTextEl) fpsTextEl.style.color = color;
+          }
+        }
+        frameCount = 0;
+        lastFpsTime = now;
+      }
+
       if (anim) {
         const elapsed = performance.now() - anim.start;
         const t = Math.min(elapsed / anim.duration, 1);
@@ -765,7 +792,14 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     c.invalidate();
   }, [sectionType]);
 
-  return <div ref={mountRef} className="viewer" />;
+  return (
+    <div ref={mountRef} className="viewer">
+      <div className="viewer-fps-badge" title="Tốc độ khung hình (FPS)">
+        <span ref={fpsDotRef} className="fps-dot" />
+        <span ref={fpsRef} className="fps-value">-- FPS</span>
+      </div>
+    </div>
+  );
 });
 
 export default Viewer;
