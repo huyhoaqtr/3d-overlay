@@ -83,7 +83,7 @@ export function scanEntities(raw: Uint8Array): Entity[] {
     const ent: Entity = { p, name, color, glass };
     const q = p - 115;
     if (q >= 0 && (raw[q] === 0x18 || raw[q] === 0x00) && raw[q + 1] === 0 && raw[q + 2] === 0x1d && raw[q + 8] === 1 &&
-        (raw[q + 110] === 0x0d || raw[q + 110] === 0x0c)) {   // 0D (04|06) & 0C (01: file_13, 08: dont_2/file_12, 0C: file_10)
+      (raw[q + 110] === 0x0d || raw[q + 110] === 0x0c)) {   // 0D (04|06) & 0C (01: file_13, 08: dont_2/file_12, 0C: file_10)
       const d = (i: number) => f64(q + 21 + i * 8);
       ent.insert = { P: [d(0), d(1), d(2)], S: [d(3), d(4), d(5)], ang: d(6), N: [d(7), d(8), d(9)], h: u32(q + 101) };
     }
@@ -126,7 +126,9 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     const part: Part = { color: e.color, shells: [] };
     // Cờ 41 một mình KHÔNG đủ: ghế #46 (616676 xám-xanh, vải) cũng mang cờ 41 nhưng đặc. Chỉ nhận là kính khi màu cũng là màu kính (xanh rõ hoặc rất nhạt ngả cyan).
     const cr = e.color >> 16 & 255, cg = e.color >> 8 & 255, cb = e.color & 255;
-    if (e.glass && (cb > cr + 40 || (cr >= 0xd0 && cb > cr && cg > cr))) part.opacity = 0.35;   // độ đục thật không đọc được (chưa tìm AcCmTransparency gắn với header) -> mức kính Revit (0.35), người dùng chỉnh qua GLASS.opacity
+    // Đặt độ trong suốt cho mọi vật liệu kính (cờ glass hoặc màu phù hợp)
+    const isGlass = e.glass || (cb > cr + 40 || (cr >= 0xd0 && cb > cr && cg > cr));
+    if (isGlass) part.opacity = 0.35;
     for (let k = si; k < shells.length && shells[k].off < bound; k++) part.shells.push(shells[k]);
     const parent = top[top.length - 1];
     if (!e.insert && isSub(e.name) && parent && parent.ni === ni) {
