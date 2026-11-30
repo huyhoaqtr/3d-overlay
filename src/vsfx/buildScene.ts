@@ -93,8 +93,8 @@ export class SceneModel {
     this.entityNames = data.entities;
     this.entityHandles = data.handles;
     const mats = new Map<string, THREE.Material>();
-    const edgeMat = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.45, depthWrite: false });
-    const glassEdge = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.25, depthWrite: false });
+    const edgeMat = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.7, depthWrite: false });
+    const glassEdge = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.4, depthWrite: false });
     this.edgeMat = edgeMat;
     this.glassEdgeMat = glassEdge;
     this.mats = [edgeMat, glassEdge];
@@ -263,7 +263,7 @@ export class SceneModel {
   setEdgeOpacity(opacity: number) {
     if (Math.abs(this.edgeMat.opacity - opacity) > 0.01) {
       this.edgeMat.opacity = opacity;
-      this.glassEdgeMat.opacity = opacity * 0.55;
+      this.glassEdgeMat.opacity = opacity * 0.65;
     }
   }
 

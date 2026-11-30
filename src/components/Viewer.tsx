@@ -532,7 +532,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       // Giảm độ đậm cạnh khi zoom xa để tránh mảng đen dày đặc, giữ rõ khi soi gần
       const viewDist = camera.position.distanceTo(controls.target);
       const fadeT = THREE.MathUtils.clamp((viewDist - 5) / Math.max(20, c.modelRadius * 0.8), 0, 1);
-      const edgeAlpha = THREE.MathUtils.lerp(0.6, 0.22, fadeT);
+      const edgeAlpha = THREE.MathUtils.lerp(0.85, 0.45, fadeT);
       for (const l of c.layers.values()) {
         if (l.holder.visible && !l.data.sheet && !l.data.plan) l.model.setEdgeOpacity(edgeAlpha);
       }
