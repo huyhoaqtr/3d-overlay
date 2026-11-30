@@ -257,7 +257,8 @@ export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
   const v = sh.verts, mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
   for (let k = 0; k < v.length; k += 3) for (let d = 0; d < 3; d++) { mn[d] = Math.min(mn[d], v[k + d]); mx[d] = Math.max(mx[d], v[k + d]); }
   const ext = mx.map((x, d) => (x - mn[d]) * unitMM).sort((a, c) => a - c);
-  return ext[0] <= 30 && ext[1] >= 200;
+  // Hỗ trợ cả file IFC hệ mét bị fallback unitMM = 1 (vd file_10.vsfx: tấm kính dày ~0.02m, rộng ~0.71m)
+  return (ext[0] <= 30 && ext[1] >= 200) || (unitMM === 1 && ext[0] <= 0.05 && ext[1] >= 0.2 && ext[1] >= ext[0] * 8);
 }
 
 interface Acc {
@@ -392,8 +393,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   const base = slice?.base ?? 0;
   const texts: TextItem[] = [];
 
-  // Ước tính chiều cao mô hình (Z span) để scale độ lệch dz cho IfcSite một cách chính xác trên mọi đơn vị file
-  let zMin = Infinity, zMax = -Infinity;
+  // Ước tính kích thước mô hình để scale độ lệch dz cho IfcSite và ngưỡng lọc cạnh siêu nhỏ theo tỉ lệ model
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity, zMin = Infinity, zMax = -Infinity;
   for (const ins of instances) {
     if (ins.paper) continue;
     const me = ins.M.elements;
@@ -403,14 +404,23 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         const v = sh.verts;
         const step = Math.max(3, Math.floor(v.length / 30) * 3);
         for (let k = 0; k < v.length; k += step) {
+          const x = me[0] * v[k] + me[4] * v[k + 1] + me[8] * v[k + 2] + me[12];
+          const y = me[1] * v[k] + me[5] * v[k + 1] + me[9] * v[k + 2] + me[13];
           const z = me[2] * v[k] + me[6] * v[k + 1] + me[10] * v[k + 2] + me[14];
-          if (z < zMin) zMin = z;
-          if (z > zMax) zMax = z;
+          if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+          if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+          if (z < zMin) zMin = z; if (z > zMax) zMax = z;
         }
       }
     }
   }
   const modelHeight = (zMax > zMin && isFinite(zMax) && isFinite(zMin)) ? (zMax - zMin) : 0;
+  const spanRaw = (isFinite(xMax) && isFinite(yMax) && isFinite(zMax))
+    ? Math.max(xMax - xMin, yMax - yMin, zMax - zMin)
+    : 0;
+  const spanM = spanRaw * ((unitMM || 1) / 1000);
+  const minEdgeM = spanM < 5 ? 0 : Math.min(0.02, spanM * 0.0003);
+  const minEdgeLenSq = minEdgeM > 0 ? ((minEdgeM * 1000) / (unitMM || 1)) ** 2 : 0;
 
   // vùng XY của mô hình (shell lưới, không tính chú thích) — dùng để nhận ra đường lưới mang ma trận bậy trong mặt bằng
   let planBounds: number[] | null = null;
@@ -808,6 +818,21 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           for (const pe of pieces) { edges.set(pe, o2); o2 += pe.length; }
         } else {
           edges = edgesPruned(positions);
+        }
+        // Lọc bỏ các cạnh siêu nhỏ theo tỉ lệ kích thước model (tắt hoàn toàn nếu model < 5m, tối đa 2cm với công trình lớn)
+        if (!view && !model.sheet && !model.plan && minEdgeLenSq > 0 && edges.length >= 6) {
+          let keep = 0;
+          for (let i = 0; i + 5 < edges.length; i += 6) {
+            const dx = edges[i + 3] - edges[i], dy = edges[i + 4] - edges[i + 1], dz = edges[i + 5] - edges[i + 2];
+            if (dx * dx + dy * dy + dz * dz >= minEdgeLenSq) {
+              if (keep !== i) {
+                edges[keep] = edges[i]; edges[keep + 1] = edges[i + 1]; edges[keep + 2] = edges[i + 2];
+                edges[keep + 3] = edges[i + 3]; edges[keep + 4] = edges[i + 4]; edges[keep + 5] = edges[i + 5];
+              }
+              keep += 6;
+            }
+          }
+          if (keep < edges.length) edges = edges.subarray(0, keep);
         }
         const op = kind === 'glass' ? alpha : -1;
         // Gộp toàn bộ mặt đặc (opaque) trong cùng cell bằng vertex color để giảm mạnh draw call mà vẫn giữ Frustum Culling

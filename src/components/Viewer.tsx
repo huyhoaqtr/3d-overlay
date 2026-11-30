@@ -147,13 +147,6 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(40, 1, 0.25, 1e6);
-    const updateCameraNear = (dist: number) => {
-      const targetNear = dist < 3.0 ? Math.max(0.01, dist * 0.1) : 0.25;
-      if (Math.abs(targetNear - camera.near) / camera.near > 0.2) {
-        camera.near = targetNear;
-        camera.updateProjectionMatrix();
-      }
-    };
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.minDistance = 0.01;
@@ -213,7 +206,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       rollAnim = null;
       const center = controls.target.clone();
       const currentOffset = camera.position.clone().sub(center);
-      const radius = Math.max(currentOffset.length(), 0.5);
+      const radius = Math.max(currentOffset.length(), Math.min(0.5, c.modelRadius * 0.2));
 
       const startDir = currentOffset.clone().normalize();
       let targetDir = dirWorld.clone().normalize();
@@ -294,7 +287,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       lastUIActionTime = performance.now();
       const center = controls.target.clone();
       const currentOffset = camera.position.clone().sub(center);
-      const radius = Math.max(currentOffset.length(), 0.5);
+      const radius = Math.max(currentOffset.length(), Math.min(0.5, c.modelRadius * 0.2));
       const normOffset = currentOffset.clone().normalize();
       const angle = dir === 'ccw' ? -Math.PI / 2 : Math.PI / 2;
 
@@ -372,6 +365,25 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       renderer, scene, camera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1], modelRadius: 50, cubeNav, snapView, stepView, rollView,
     };
 
+    const updateCameraNear = (dist: number) => {
+      const baseNear = Math.min(0.25, Math.max(0.001, c.modelRadius * 0.02));
+      const minNear = Math.min(0.01, Math.max(0.0005, c.modelRadius * 0.001));
+      const nearThreshold = Math.min(3.0, c.modelRadius * 0.5);
+      const targetNear = dist < nearThreshold ? Math.max(minNear, dist * 0.08) : baseNear;
+      if (Math.abs(targetNear - camera.near) / camera.near > 0.2) {
+        camera.near = targetNear;
+        camera.updateProjectionMatrix();
+      }
+    };
+
+    const updatePanSpeed = () => {
+      const minPanDist = Math.min(2.0, Math.max(0.02, c.modelRadius * 0.25));
+      const dist = camera.position.distanceTo(controls.target);
+      controls.panSpeed = dist < minPanDist
+        ? Math.min(5.0, minPanDist / Math.max(minPanDist * 0.05, dist))
+        : 1.0;
+    };
+
     const endInteraction = () => {
       idleTimer = null;
       if (!interacting) return;
@@ -419,12 +431,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       if (Math.abs(camera.up.y - 1) > 0.01) {
         camera.up.set(0, 1, 0);
       }
-      const dist = camera.position.distanceTo(controls.target);
-      if (dist < 2.0) {
-        controls.panSpeed = Math.min(5.0, 2.0 / Math.max(0.1, dist));
-      } else {
-        controls.panSpeed = 1.0;
-      }
+      updatePanSpeed();
       beginInteraction();
     };
     const onControlsEnd = () => {
@@ -555,12 +562,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
 
       // Thích ứng tốc độ pan khi camera ở rất gần mô hình
-      const dist = camera.position.distanceTo(controls.target);
-      if (dist < 2.0) {
-        controls.panSpeed = Math.min(5.0, 2.0 / Math.max(0.1, dist));
-      } else {
-        controls.panSpeed = 1.0;
-      }
+      updatePanSpeed();
     };
 
     const onMove = (e: PointerEvent) => {
@@ -651,32 +653,38 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       const rayDir = raycaster.ray.direction.clone().normalize();
       const forward = camera.getWorldDirection(new THREE.Vector3()).normalize();
       const zoomFactor = Math.min(Math.max(Math.abs(e.deltaY) / 100, 0.1), 2.0);
+      const s = Math.max(0.01, c.modelRadius);
+      const throughDist = Math.min(0.15, s * 0.05);
+      const minFocalDist = Math.min(0.5, s * 0.15);
+      const pushTargetDist = Math.min(1.5, s * 0.5);
+      const skyMinDist = Math.min(1.0, s * 0.3);
+      const skyMaxDist = Math.max(10.0, s * 2.0);
 
       if (hitDist !== null && hitPoint !== null) {
         if (isZoomIn) {
-          if (hitDist > 0.15) {
-            const step = Math.min(hitDist * 0.25 * zoomFactor, hitDist - 0.02);
+          if (hitDist > throughDist) {
+            const step = Math.min(hitDist * 0.25 * zoomFactor, hitDist - throughDist * 0.15);
             camera.position.addScaledVector(rayDir, step);
-            const newFocalDist = Math.max(0.5, hitDist - step);
+            const newFocalDist = Math.max(minFocalDist, hitDist - step);
             controls.target.copy(camera.position).addScaledVector(forward, newFocalDist);
           } else {
-            // Đã sát bề mặt (<= 15cm) mà người dùng vẫn muốn zoom tới -> cho phép xuyên qua để vào trong ống/phòng
-            const step = Math.max(0.15, hitDist * 0.5) * zoomFactor;
+            // Đã sát bề mặt mà người dùng vẫn muốn zoom tới -> cho phép xuyên qua để vào trong ống/phòng
+            const step = Math.max(throughDist, hitDist * 0.5) * zoomFactor;
             camera.position.addScaledVector(rayDir, step);
-            controls.target.copy(camera.position).addScaledVector(forward, 1.5);
+            controls.target.copy(camera.position).addScaledVector(forward, pushTargetDist);
           }
         } else {
-          const step = Math.max(hitDist * 0.25 * zoomFactor, 0.15);
+          const step = Math.max(hitDist * 0.25 * zoomFactor, throughDist);
           camera.position.addScaledVector(rayDir, -step);
           const targetDist = camera.position.distanceTo(controls.target);
-          if (targetDist < 1.0) {
-            controls.target.copy(camera.position).addScaledVector(forward, 1.5);
+          if (targetDist < pushTargetDist * 0.65) {
+            controls.target.copy(camera.position).addScaledVector(forward, pushTargetDist);
           }
         }
       } else {
         // Vùng trời / không gian trống: tịnh tiến cả camera và target theo hướng tia chuột
         const curDist = camera.position.distanceTo(controls.target);
-        const effectiveDist = Math.max(1.0, Math.min(curDist, 100.0));
+        const effectiveDist = Math.max(skyMinDist, Math.min(curDist, skyMaxDist));
         const step = effectiveDist * 0.2 * zoomFactor;
         if (isZoomIn) {
           camera.position.addScaledVector(rayDir, step);
@@ -688,15 +696,11 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       }
 
       // Giữ panSpeed luôn nhạy khi khoảng cách tiêu cự gần
+      updatePanSpeed();
       const newDist = camera.position.distanceTo(controls.target);
-      if (newDist < 2.0) {
-        controls.panSpeed = Math.min(5.0, 2.0 / Math.max(0.1, newDist));
-      } else {
-        controls.panSpeed = 1.0;
-      }
 
-      // Dynamic Near Plane: giữ Early-Z khi nhìn xa (near=0.25) và hạ xuống 1cm khi soi cận cảnh
-      const approxDist = hitDist !== null ? (isZoomIn ? Math.max(0.05, hitDist * 0.75) : hitDist) : newDist;
+      // Dynamic Near Plane: giữ Early-Z khi nhìn xa và hạ xuống khi soi cận cảnh
+      const approxDist = hitDist !== null ? (isZoomIn ? Math.max(throughDist * 0.25, hitDist * 0.75) : hitDist) : newDist;
       updateCameraNear(approxDist);
 
       controls.update();
@@ -765,9 +769,11 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       const size = box.getSize(new THREE.Vector3());
       const r = Math.max(size.x, size.y, size.z) || 1;
       const center = box.getCenter(new THREE.Vector3());
+      c.modelRadius = r;
       c.controls.target.copy(center);
       c.camera.position.set(center.x + r * 0.55, center.y + r * 0.75, center.z + r * 0.75);
-      if (c.camera.near !== 0.25) { c.camera.near = 0.25; c.camera.updateProjectionMatrix(); }
+      const fitNear = Math.min(0.25, Math.max(0.001, r * 0.02));
+      if (c.camera.near !== fitNear) { c.camera.near = fitNear; c.camera.updateProjectionMatrix(); }
       c.controls.update();
       c.invalidate();
     },
@@ -880,12 +886,12 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         // file bản vẽ (sheet): nhìn thẳng từ trên xuống, trục Y của giấy hướng lên màn hình (y file = −z Three)
         if (l.data.sheet || l.data.plan) { c.camera.position.set(0, r * 1.1, r * 0.002); setSheetControls(c, true); }
         else c.camera.position.set(r * .55, r * .75, r * .75);
-        c.camera.near = 0.25;
+        c.camera.near = Math.min(0.25, Math.max(0.001, r * 0.02));
         c.camera.far = Math.max(r * 50, 10000);
         c.camera.updateProjectionMatrix();
         c.controls.target.set(0, 0, 0);
         c.controls.maxDistance = Math.max(r * 20, 5000);
-        c.controls.minDistance = 0.01;
+        c.controls.minDistance = Math.min(0.01, Math.max(0.0005, r * 0.001));
         c.controls.update();
         c.anchored = true;
       }
