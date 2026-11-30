@@ -267,7 +267,7 @@ interface Acc {
   opacity: number;
   pos: Float32Array[];
   nor: Float32Array[];
-  col: Float32Array[];
+  col: Uint16Array[];
   edg: Float32Array[];
   ranges: number[];
   vCount: number;
@@ -280,6 +280,27 @@ const concat = (parts: Float32Array[], total: number): Float32Array => {
   for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 };
+
+const concatU16 = (parts: Uint16Array[], total: number): Uint16Array => {
+  const out = new Uint16Array(total);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+};
+
+function fillColorU16(len: number, hex: number, c3: THREE.Color): Uint16Array {
+  c3.setHex(hex, THREE.SRGBColorSpace);
+  const r = Math.round(c3.r * 65535);
+  const g = Math.round(c3.g * 65535);
+  const b = Math.round(c3.b * 65535);
+  const out = new Uint16Array(len);
+  for (let i = 0; i < len; i += 3) {
+    out[i] = r;
+    out[i + 1] = g;
+    out[i + 2] = b;
+  }
+  return out;
+}
 
 /* Gộp mọi shell cùng vật liệu (loại + màu) của TOÀN model thành một khối lưới, kèm bảng range để biết
  * đoạn nào thuộc entity nào (chọn / ẩn / cô lập). Draw call = số vật liệu, không phụ thuộc số entity
@@ -510,10 +531,10 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     const id = idOf[ii];
 
     // Phân cụm không gian (Spatial Grid Cell) cho mô hình 3D (không áp cho bản vẽ 2D):
-    // Chia không gian thành các ô ~40m để Three.js Frustum Culling loại bỏ các vùng ngoài tầm nhìn khi zoom/pan
+    // Chia không gian thành các ô ~16m để Three.js Frustum Culling loại bỏ mạnh các vùng ngoài tầm nhìn khi zoom/pan
     let cellKey = '';
     if (!view && !model.sheet && !model.plan) {
-      const SPATIAL_CELL_SIZE = 40000 / (unitMM || 1); // 40m theo đơn vị file
+      const SPATIAL_CELL_SIZE = 16000 / (unitMM || 1); // 16m theo đơn vị file
       const me = ins.M.elements;
       let lx = 0, ly = 0, lz = 0;
       if (ins.parts.length && ins.parts[0].shells.length && ins.parts[0].shells[0].verts.length >= 3) {
@@ -743,11 +764,15 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (!arr.length) continue;
         if (kind === 'wire') {   // chỉ có đoạn thẳng, không có mặt: vCount = 0
           const wc = lineInk || labelInk || color, seg = new Float32Array(arr);
-          const key = cellKey ? `${cellKey}:wire:${wc}` : `wire:${wc}`;
+          const useVertexCol = !view && !model.sheet && !model.plan;
+          const key = useVertexCol
+            ? (cellKey ? `${cellKey}:wireV` : 'wireV')
+            : (cellKey ? `${cellKey}:wire:${wc}` : `wire:${wc}`);
           let acc = accs.get(key);
-          if (!acc) accs.set(key, acc = { cell: cellKey || undefined, kind, color: wc, opacity: -1, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0 });
+          if (!acc) accs.set(key, acc = { cell: cellKey || undefined, kind, color: useVertexCol ? 0xffffff : wc, opacity: -1, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0 });
           acc.ranges.push(id, acc.vCount, 0, acc.eCount, seg.length / 3);
           acc.edg.push(seg);
+          if (useVertexCol) acc.col.push(fillColorU16(seg.length, wc, c3));
           acc.eCount += seg.length / 3;
           continue;
         }
@@ -785,15 +810,24 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           edges = edgesPruned(positions);
         }
         const op = kind === 'glass' ? alpha : -1;
-        const matKey = kind === 'faceCol' ? kind : `${kind}:${color}:${op}`;
+        // Gộp toàn bộ mặt đặc (opaque) trong cùng cell bằng vertex color để giảm mạnh draw call mà vẫn giữ Frustum Culling
+        const mergeOpaque = kind === 'opaque' && !view && !model.sheet && !model.plan;
+        const targetKind: ChunkKind = mergeOpaque ? 'faceCol' : kind;
+        const matKey = targetKind === 'faceCol' ? targetKind : `${targetKind}:${color}:${op}`;
         const key = cellKey ? `${cellKey}:${matKey}` : matKey;
         let acc = accs.get(key);
-        if (!acc) accs.set(key, acc = { cell: cellKey || undefined, kind, color: kind === 'faceCol' ? 0 : color, opacity: op, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0 });
+        if (!acc) accs.set(key, acc = { cell: cellKey || undefined, kind: targetKind, color: targetKind === 'faceCol' ? 0 : color, opacity: op, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0 });
         const vN = positions.length / 3, eN = edges.length / 3;
         acc.ranges.push(id, acc.vCount, vN, acc.eCount, eN);
         acc.pos.push(positions);
         if (normals) acc.nor.push(normals);
-        if (kind === 'faceCol') acc.col.push(new Float32Array(fcol));
+        if (mergeOpaque) {
+          acc.col.push(fillColorU16(positions.length, color, c3));
+        } else if (kind === 'faceCol') {
+          const colU16 = new Uint16Array(fcol.length);
+          for (let i = 0; i < fcol.length; i++) colU16[i] = Math.round(fcol[i] * 65535);
+          acc.col.push(colU16);
+        }
         acc.edg.push(edges);
         acc.vCount += vN;
         acc.eCount += eN;
@@ -850,7 +884,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     opacity: a.opacity,
     positions: concat(a.pos, a.vCount * 3),
     normals: a.kind === 'glass' ? concat(a.nor, a.vCount * 3) : new Float32Array(0),
-    colors: a.kind === 'faceCol' ? concat(a.col, a.vCount * 3) : null,
+    colors: (a.kind === 'faceCol' || a.col.length > 0) ? concatU16(a.col, (a.kind === 'wire' ? a.eCount : a.vCount) * 3) : null,
     edges: concat(a.edg, a.eCount * 3),
     ranges: new Uint32Array(a.ranges),
   }));
@@ -890,7 +924,7 @@ export function meshDataTransferables(data: MeshData): ArrayBuffer[] {
 
 /** Ghép MeshData của các lát liên tiếp (theo thứ tự instance) thành một: cùng khoá (loại, màu, độ đục) thì nối mảng và dời `ranges` (vStart, eStart) — kết quả giống từng số với dựng tuần tự,
  *  vì chunk mới xuất hiện theo thứ tự lát (lát đứng trước chứa các instance đứng trước) và trong chunk các range vẫn theo thứ tự instance. */
-const EMPTY_F32 = new Float32Array(0), EMPTY_U32 = new Uint32Array(0);
+const EMPTY_F32 = new Float32Array(0), EMPTY_U16 = new Uint16Array(0), EMPTY_U32 = new Uint32Array(0);
 export function mergeMeshData(parts: MeshData[], entities: string[], handles: string[], origin?: Vec3): MeshData {   // không dùng với cạnh nén (quantEdges chỉ đi cùng concatMeshData)
   const byKey = new Map<string, MeshChunk[]>();
   for (const d of parts) for (const c of d.chunks) {
@@ -903,7 +937,9 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
     if (list.length === 1) { chunks.push(list[0]); continue; }
     let nP = 0, nN = 0, nE = 0, nR = 0, nC = 0;
     for (const c of list) { nP += c.positions.length; nN += c.normals.length; nE += c.edges.length; nR += c.ranges.length; if (c.colors) nC += c.colors.length; }
-    const positions = new Float32Array(nP), normals = new Float32Array(nN), edges = new Float32Array(nE), ranges = new Uint32Array(nR), colors = list[0].colors ? new Float32Array(nC) : null;
+    const firstCol = list[0].colors;
+    const positions = new Float32Array(nP), normals = new Float32Array(nN), edges = new Float32Array(nE), ranges = new Uint32Array(nR);
+    const colors = firstCol ? (firstCol instanceof Uint16Array ? new Uint16Array(nC) : new Float32Array(nC)) : null;
     let oP = 0, oN = 0, oE = 0, oR = 0, oC = 0;
     for (const c of list) {
       const vOff = oP / 3, eOff = oE / 3;
@@ -918,7 +954,7 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
       }
       oP += c.positions.length; oN += c.normals.length; oE += c.edges.length; oR += c.ranges.length;
       // đã chép xong chunk này: bỏ tham chiếu mảng nguồn để GC thu hồi ngay trong lúc ghép (đỉnh bộ nhớ ≈ tổng + một khoá, không phải 2 × tổng — quan trọng trên điện thoại)
-      c.positions = EMPTY_F32; c.normals = EMPTY_F32; c.edges = EMPTY_F32; c.colors = c.colors ? EMPTY_F32 : null; c.ranges = EMPTY_U32;
+      c.positions = EMPTY_F32; c.normals = EMPTY_F32; c.edges = EMPTY_F32; c.colors = c.colors ? (c.colors instanceof Uint16Array ? EMPTY_U16 : EMPTY_F32) : null; c.ranges = EMPTY_U32;
     }
     chunks.push({ cell: list[0].cell, kind: list[0].kind, color: list[0].color, opacity: list[0].opacity, positions, normals, colors, edges, ranges });
   }

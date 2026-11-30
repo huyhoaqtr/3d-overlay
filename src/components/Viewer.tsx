@@ -83,6 +83,7 @@ interface ViewerContext {
   /** layer đang có đối tượng được chọn */
   active: LayerState | null;
   size: [number, number];
+  modelRadius: number;
   cubeNav: CubeNavigator;
   snapView: (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration?: number) => void;
   stepView: (dir: 'up' | 'down' | 'left' | 'right') => void;
@@ -166,8 +167,10 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     // luôn được chiếu sáng, không phụ thuộc hướng xoay model. Cường độ hạ so với mặc định của họ (0.3 / 0.8π):
     // vật liệu IFC/Revit vốn nhạt, giữ nguyên thì trắng bị cháy (đã so bằng mắt trên file_4).
     scene.add(camera);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.3);
-    const main = new THREE.DirectionalLight(0xffffff, 1.2);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0xf1f5f9, 2.1);
+    scene.add(hemi);
+    const ambient = new THREE.AmbientLight(0xffffff, 1.1);
+    const main = new THREE.DirectionalLight(0xffffff, 1.15);
     main.position.set(0.5, 0, 0.866);
     camera.add(ambient, main);
     const world = new THREE.Group();
@@ -366,7 +369,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     let interacting = false;
     let idleTimer: number | null = null;
     const c: ViewerContext = {
-      renderer, scene, camera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1], cubeNav, snapView, stepView, rollView,
+      renderer, scene, camera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1], modelRadius: 50, cubeNav, snapView, stepView, rollView,
     };
 
     const endInteraction = () => {
@@ -519,6 +522,13 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
 
       if (!dirty) return;
       dirty = false;
+      // Giảm độ đậm cạnh khi zoom xa để tránh mảng đen dày đặc, giữ rõ khi soi gần
+      const viewDist = camera.position.distanceTo(controls.target);
+      const fadeT = THREE.MathUtils.clamp((viewDist - 5) / Math.max(20, c.modelRadius * 0.8), 0, 1);
+      const edgeAlpha = THREE.MathUtils.lerp(0.6, 0.22, fadeT);
+      for (const l of c.layers.values()) {
+        if (l.holder.visible && !l.data.sheet && !l.data.plan) l.model.setEdgeOpacity(edgeAlpha);
+      }
       renderer.render(scene, camera);
       cubeNav.syncToCamera(camera);
       cubeNav.render(renderer);
@@ -866,6 +876,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         const center = box.getCenter(new THREE.Vector3());
         c.world.position.sub(center);
         const r = Math.max(size.x, size.y, size.z) || 1;
+        c.modelRadius = r;
         // file bản vẽ (sheet): nhìn thẳng từ trên xuống, trục Y của giấy hướng lên màn hình (y file = −z Three)
         if (l.data.sheet || l.data.plan) { c.camera.position.set(0, r * 1.1, r * 0.002); setSheetControls(c, true); }
         else c.camera.position.set(r * .55, r * .75, r * .75);

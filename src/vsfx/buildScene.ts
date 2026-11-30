@@ -93,16 +93,23 @@ export class SceneModel {
     this.entityNames = data.entities;
     this.entityHandles = data.handles;
     const mats = new Map<string, THREE.Material>();
-    const edgeMat = new THREE.LineBasicMaterial({ color: EDGE_COLOR });
-    const glassEdge = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: .35 });
+    const edgeMat = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.45, depthWrite: false });
+    const glassEdge = new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.25, depthWrite: false });
+    this.edgeMat = edgeMat;
+    this.glassEdgeMat = glassEdge;
     this.mats = [edgeMat, glassEdge];
 
-    // Đường gấp khúc (kiểu 05): vẽ bằng màu riêng của file, không theo màu cạnh chung
+    // Đường gấp khúc (kiểu 05): vẽ bằng màu riêng của file, hoặc gộp theo vertexColors
     const wireMats = new Map<number, THREE.LineBasicMaterial>();
     const wireMat = (color: number) => {
       let m = wireMats.get(color);
       if (!m) { m = new THREE.LineBasicMaterial({ color }); wireMats.set(color, m); this.mats.push(m); }
       return m;
+    };
+    let wireVertexMat: THREE.LineBasicMaterial | null = null;
+    const getWireVertexMat = () => {
+      if (!wireVertexMat) { wireVertexMat = new THREE.LineBasicMaterial({ vertexColors: true }); this.mats.push(wireVertexMat); }
+      return wireVertexMat;
     };
 
     const getMat = (kind: string, color: number, opacity: number): THREE.Material => {
@@ -125,9 +132,9 @@ export class SceneModel {
             polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
           });
         else
-          m = new THREE.MeshStandardMaterial({
-            ...(kind === 'faceCol' ? { vertexColors: true, roughness: .9 } : { color, roughness: .85 }),
-            side: THREE.DoubleSide, flatShading: true, metalness: 0,
+          m = new THREE.MeshLambertMaterial({
+            ...(kind === 'faceCol' ? { vertexColors: true } : { color }),
+            side: THREE.DoubleSide, flatShading: true,
             polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
           });
         mats.set(key, m);
@@ -137,11 +144,11 @@ export class SceneModel {
     };
 
     for (const c of data.chunks) {
+      const wire = c.kind === 'wire';
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', c.positionsQ ? new THREE.BufferAttribute(c.positionsQ, 3, true) : new THREE.BufferAttribute(c.positions, 3));
       if (c.normals.length) g.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));   // chỉ kính có (vật liệu đặc flatShading không đọc normal)
-      if (c.colors) g.setAttribute('color', new THREE.BufferAttribute(c.colors, 3));
-      const wire = c.kind === 'wire';
+      if (!wire && c.colors) g.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, c.colors instanceof Uint16Array));
       if (!wire) g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, wire ? edgeMat : getMat(c.kind, c.color, c.opacity));
       if (c.kind === 'glass') mesh.renderOrder = 1;
@@ -149,8 +156,9 @@ export class SceneModel {
 
       const eg = new THREE.BufferGeometry();
       eg.setAttribute('position', c.edgesQ ? new THREE.BufferAttribute(c.edgesQ, 3, true) : new THREE.BufferAttribute(c.edges, 3));
+      if (wire && c.colors) eg.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, c.colors instanceof Uint16Array));
       if (c.edges.length || c.edgesQ?.length) eg.computeBoundingSphere();   // noEdges (thiết bị ít RAM, model rất lớn): hình học cạnh rỗng
-      const lines = new THREE.LineSegments(eg, wire ? wireMat(c.color) : c.kind === 'glass' ? glassEdge : edgeMat);
+      const lines = new THREE.LineSegments(eg, wire ? (c.colors ? getWireVertexMat() : wireMat(c.color)) : c.kind === 'glass' ? glassEdge : edgeMat);
       lines.name = 'edges';
       if (c.box) {   // nén Int16 chuẩn hoá: ma trận riêng đưa [-1,1] về toạ độ chunk (BVH/raycast đọc qua getX nên tự giải chuẩn hoá, ray đổi về hệ local bằng ma trận này)
         const b = c.box;
@@ -220,6 +228,8 @@ export class SceneModel {
   }
 
   private mats: THREE.Material[] = [];
+  private edgeMat!: THREE.LineBasicMaterial;
+  private glassEdgeMat!: THREE.LineBasicMaterial;
   private highlighted = false;
   private saved = new Map<THREE.Material, THREE.Color>();
 
@@ -230,11 +240,13 @@ export class SceneModel {
     this.highlighted = on;
     const hl = new THREE.Color(HIGHLIGHT_COLOR);
     for (const m of this.mats) {
-      const target = m instanceof THREE.MeshStandardMaterial ? m.emissive : m instanceof THREE.LineBasicMaterial ? m.color : null;
+      const target = (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshLambertMaterial)
+        ? m.emissive
+        : m instanceof THREE.LineBasicMaterial ? m.color : null;
       if (!target) continue;
       if (on) {
         this.saved.set(m, target.clone());
-        if (m instanceof THREE.MeshStandardMaterial) target.lerp(hl, 0.55); else target.copy(hl);
+        if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshLambertMaterial) target.lerp(hl, 0.55); else target.copy(hl);
       } else {
         const c = this.saved.get(m);
         if (c) target.copy(c);
@@ -245,6 +257,14 @@ export class SceneModel {
 
   setEdgesVisible(visible: boolean) {
     for (const b of this.batches) if (b.kind !== 'wire') b.lines.visible = visible;   // đường dữ liệu (kiểu 05) không phải cạnh
+  }
+
+  /** Điều chỉnh độ mờ cạnh theo khoảng cách zoom để tránh bệt đen khi nhìn xa hoặc cạnh dày đặc. */
+  setEdgeOpacity(opacity: number) {
+    if (Math.abs(this.edgeMat.opacity - opacity) > 0.01) {
+      this.edgeMat.opacity = opacity;
+      this.glassEdgeMat.opacity = opacity * 0.55;
+    }
   }
 
   /** Entity chứa tam giác `faceIndex` của batch (tìm nhị phân theo vStart). */

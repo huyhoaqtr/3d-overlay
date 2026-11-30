@@ -148,8 +148,8 @@ export interface MeshChunk {
   positions: Float32Array;
   /** pháp tuyến theo đỉnh — CHỈ có cho kính; rỗng với chunk đặc (vật liệu flatShading tính pháp tuyến từ đạo hàm) */
   normals: Float32Array;
-  /** màu theo đỉnh (linear) cho faceCol */
-  colors: Float32Array | null;
+  /** màu theo đỉnh (linear; Float32Array hoặc Uint16Array chuẩn hoá) cho faceCol / wire gộp */
+  colors: Float32Array | Uint16Array | null;
   /** đoạn thẳng cạnh (EdgesGeometry, ngưỡng 25°) */
   edges: Float32Array;
   /** ô không gian (spatial grid cell) để Three.js Frustum Culling hoạt động hiệu quả khi zoom/pan */
