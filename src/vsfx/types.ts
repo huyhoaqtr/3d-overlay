@@ -191,10 +191,17 @@ export interface MeshData {
   sheet: boolean;
   /** bản vẽ 2D không khung (xem VsfxModel.plan) */
   plan: boolean;
+  /** toạ độ gốc RTC (Relative to Center) nếu model có toạ độ lớn (> 1 000 000 mm) */
+  origin?: Vec3;
 }
 
 /** noEdges: không dựng cạnh của mặt (chỉ worker đặt, khi thiết bị ít RAM mở model quá lớn — cạnh chiếm ~90 MB × 2 (CPU + GPU) với file_14) */
-export type BuildOptions = Pick<ViewOptions, 'glass' | 'debugColors'> & { noEdges?: boolean; quantEdges?: boolean };
+export type BuildOptions = Pick<ViewOptions, 'glass' | 'debugColors'> & {
+  noEdges?: boolean;
+  quantEdges?: boolean;
+  /** toạ độ gốc dời RTC (Relative to Center) dùng chung cho mọi lát khi dựng song song */
+  origin?: Vec3;
+};
 
 export type LoadStage = 'decompress' | 'parse' | 'mesh';
 

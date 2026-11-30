@@ -254,7 +254,7 @@ export function scanTransforms(raw: Uint8Array, start: number, onMatrix: (off: n
     if (Math.abs(m6 * m6 + m7 * m7 + m8 * m8 - 1) > 1e-6) continue;
     if (Math.abs(m0 * m3 + m1 * m4 + m2 * m5) > 1e-6 || Math.abs(m0 * m6 + m1 * m7 + m2 * m8) > 1e-6 || Math.abs(m3 * m6 + m4 * m7 + m5 * m8) > 1e-6) continue;
     const t0 = f64(o), t1 = f64(o + 8), t2 = f64(o + 16);
-    if (!(Number.isFinite(t0) && Number.isFinite(t1) && Number.isFinite(t2) && Math.abs(t0) < 1e7 && Math.abs(t1) < 1e7 && Math.abs(t2) < 1e7)) continue;
+    if (!(Number.isFinite(t0) && Number.isFinite(t1) && Number.isFinite(t2) && Math.abs(t0) < 1e11 && Math.abs(t1) < 1e11 && Math.abs(t2) < 1e11)) continue;
     const M = new THREE.Matrix4().set(
       m0, m3, m6, t0,
       m1, m4, m7, t1,
@@ -286,7 +286,7 @@ export function scanExtents(raw: Uint8Array): { h: number; bb: number[] }[] {
     if (o + 57 > L) return false;
     const h = u32(o);
     if (!h || h >= 0x10000000 || u32(o + 4) || raw[o + 8] > 6) return false;
-    for (let i = 0; i < 6; i++) { const x = f64(o + 9 + i * 8); if (!Number.isFinite(x) || Math.abs(x) >= 1e7) return false; }
+    for (let i = 0; i < 6; i++) { const x = f64(o + 9 + i * 8); if (!Number.isFinite(x) || Math.abs(x) >= 1e11) return false; }
     for (let i = 0; i < 3; i++) if (f64(o + 9 + i * 8) > f64(o + 33 + i * 8) + 1e-9) return false;
     return true;
   };

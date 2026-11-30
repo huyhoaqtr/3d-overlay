@@ -2,7 +2,7 @@
  * tính normal và cạnh. Kết quả là các mảng Float32Array thuần để chuyển giao về main thread. */
 import * as THREE from 'three';
 import { edgesFromTriangles, pruneCoplanarEdgesFast } from './edges';
-import type { BuildOptions, ChunkKind, MeshChunk, MeshData, SheetView, Shell, TextItem, VsfxModel } from './types';
+import type { BuildOptions, ChunkKind, MeshChunk, MeshData, SheetView, Shell, TextItem, Vec3, VsfxModel } from './types';
 
 /** Viewport: ma trận mô hình -> giấy (nhìn theo +Y từ phía nam: X→x, Z→y, tỉ lệ s, dời (a, b));
  *  z' = −kz·(Y − y0) để vật gần camera (Y nhỏ) đứng trên khi nhìn từ trên xuống (đúng che khuất bằng depth test). */
@@ -306,9 +306,63 @@ export function entityIds(instances: VsfxModel['instances']): { idOf: number[]; 
   return { idOf, names, handles };
 }
 
+/** Tính gốc toạ độ dời (RTC - Relative to Center) cho model có toạ độ lớn (vd toạ độ trắc địa EPSG > 1 000 000 mm).
+ *  Nếu toạ độ nhỏ thông thường (≤ 1 000 000 mm), trả về undefined (không dời). */
+export function computeModelOrigin(model: VsfxModel): Vec3 | undefined {
+  if (model.sheet || model.plan || !model.instances.length) return undefined;
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+
+  for (const ins of model.instances) {
+    if (ins.paper) continue;
+    const e = ins.M.elements;
+    const x = e[12], y = e[13], z = e[14];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+
+  // Nếu ma trận instance không mang toạ độ lớn (vd ma trận đơn vị), kiểm tra thêm toạ độ đỉnh của một số shell
+  if (Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY)) <= 1e6) {
+    let checked = 0;
+    for (const ins of model.instances) {
+      if (ins.paper) continue;
+      const e = ins.M.elements;
+      for (const p of ins.parts) {
+        for (const sh of p.shells) {
+          if (sh.verts.length >= 3) {
+            const vx = e[0] * sh.verts[0] + e[4] * sh.verts[1] + e[8] * sh.verts[2] + e[12];
+            const vy = e[1] * sh.verts[0] + e[5] * sh.verts[1] + e[9] * sh.verts[2] + e[13];
+            const vz = e[2] * sh.verts[0] + e[6] * sh.verts[1] + e[10] * sh.verts[2] + e[14];
+            if (vx < minX) minX = vx; if (vx > maxX) maxX = vx;
+            if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
+            if (vz < minZ) minZ = vz; if (vz > maxZ) maxZ = vz;
+            checked++;
+            if (checked >= 20) break;
+          }
+        }
+        if (checked >= 20) break;
+      }
+      if (checked >= 20) break;
+    }
+  }
+
+  const maxCoord = Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY));
+  if (!Number.isFinite(maxCoord) || maxCoord <= 1e6) return undefined;
+
+  return [
+    Math.round((minX + maxX) / 2),
+    Math.round((minY + maxY) / 2),
+    Math.round((minZ + maxZ) / 2),
+  ];
+}
+
 /** `slice`: dựng lưới cho MỘT LÁT liên tiếp của danh sách instance (dựng song song nhiều worker): `base` = chỉ số toàn cục của instance đầu lát, `idOf` = bảng id đối tượng TOÀN CỤC
  *  (tính một lần từ cả danh sách instance). Chỉ dùng cho model thường (không phải bản vẽ). */
-export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, noEdges, quantEdges }: BuildOptions, slice?: { base: number; idOf: number[] }): MeshData {
+export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, noEdges, quantEdges, origin: optOrigin }: BuildOptions, slice?: { base: number; idOf: number[] }): MeshData {
+  const origin = optOrigin ?? (!slice ? computeModelOrigin(model) : undefined);
+  const [ox, oy, oz] = origin ?? [0, 0, 0];
   const { instances, unitMM } = model;
   const accs = new Map<string, Acc>();
   const v = new THREE.Vector3(), c3 = new THREE.Color();
@@ -493,7 +547,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           }
           texts.push({
             entity: id, color: lineInk || (labelInk && sh.text.s.length > 3 && !sh.text.s.includes(':') ? labelInk : color), text: sh.text.s, height: sh.text.h * sy,
-            origin: [e[0] * x + e[4] * y + e[12], e[1] * x + e[5] * y + e[13], e[2] * x + e[6] * y + e[14]],
+            origin: [e[0] * x + e[4] * y + e[12] - (view ? 0 : ox), e[1] * x + e[5] * y + e[13] - (view ? 0 : oy), e[2] * x + e[6] * y + e[14] - (view ? 0 : oz)],
             ax: ax.normalize().toArray() as [number, number, number], ay: ay.normalize().toArray() as [number, number, number],
           });
           continue;
@@ -561,9 +615,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           }
           for (let k = 0; k + 5 < vv.length; k += 3) {
             v.set(vv[k], vv[k + 1], vv[k + 2]).applyMatrix4(Ml);
-            const p0 = [v.x, v.y, v.z];
+            const p0 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz)];
             v.set(vv[k + 3], vv[k + 4], vv[k + 5]).applyMatrix4(Ml);
-            const p1 = [v.x, v.y, v.z];
+            const p1 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz)];
             const seg = view ? clipSeg(p0, p1, view.crop) : [p0, p1];
             if (seg) { if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else w.push(...seg[0], ...seg[1]); }
           }
@@ -649,10 +703,11 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           dz = Math.min(offsetUnit, maxOffset);
         }
         const me = M.elements;
+        const tx = me[12] - ox, ty = me[13] - oy, tz = me[14] - dz - oz;
         tri.forEach((vi, k) => {
           const x = sh.verts[vi * 3], y = sh.verts[vi * 3 + 1], z = sh.verts[vi * 3 + 2];
           // = Vector3.applyMatrix4 (hàng cuối ma trận afin là 0 0 0 1 nên w = 1): bỏ cấp phát/lời gọi cho mỗi đỉnh
-          out.push(me[0] * x + me[4] * y + me[8] * z + me[12], me[1] * x + me[5] * y + me[9] * z + me[13], me[2] * x + me[6] * y + me[10] * z + me[14] - dz);
+          out.push(me[0] * x + me[4] * y + me[8] * z + tx, me[1] * x + me[5] * y + me[9] * z + ty, me[2] * x + me[6] * y + me[10] * z + tz);
           if (faceColors) {
             const fc = faceColors[triFace[(k / 3) | 0]];
             c3.setHex(fc ?? color, THREE.SRGBColorSpace);
@@ -775,7 +830,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     ranges: new Uint32Array(a.ranges),
   }));
   if (quantEdges) for (const c of chunks) if (c.kind !== 'wire') quantizeChunk(c);
-  return { chunks, entities, handles, texts, sheet: !!model.sheet, plan: !!model.plan };
+  return { chunks, entities, handles, texts, sheet: !!model.sheet, plan: !!model.plan, origin: origin ? [ox, oy, oz] : undefined };
 }
 
 /** Nén chunk xuống Int16 chuẩn hoá quanh bbox đỉnh của chunk (sai số ≤ kích thước chunk / 65 534: ~mm với chunk trăm mét). Mặt và cạnh dùng chung lưới lượng tử.
@@ -811,7 +866,7 @@ export function meshDataTransferables(data: MeshData): ArrayBuffer[] {
 /** Ghép MeshData của các lát liên tiếp (theo thứ tự instance) thành một: cùng khoá (loại, màu, độ đục) thì nối mảng và dời `ranges` (vStart, eStart) — kết quả giống từng số với dựng tuần tự,
  *  vì chunk mới xuất hiện theo thứ tự lát (lát đứng trước chứa các instance đứng trước) và trong chunk các range vẫn theo thứ tự instance. */
 const EMPTY_F32 = new Float32Array(0), EMPTY_U32 = new Uint32Array(0);
-export function mergeMeshData(parts: MeshData[], entities: string[], handles: string[]): MeshData {   // không dùng với cạnh nén (quantEdges chỉ đi cùng concatMeshData)
+export function mergeMeshData(parts: MeshData[], entities: string[], handles: string[], origin?: Vec3): MeshData {   // không dùng với cạnh nén (quantEdges chỉ đi cùng concatMeshData)
   const byKey = new Map<string, MeshChunk[]>();
   for (const d of parts) for (const c of d.chunks) {
     const k = `${c.kind}|${c.color}|${c.opacity}`;
@@ -842,11 +897,11 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
     }
     chunks.push({ kind: list[0].kind, color: list[0].color, opacity: list[0].opacity, positions, normals, colors, edges, ranges });
   }
-  return { chunks, entities, handles, texts: [], sheet: false, plan: false };
+  return { chunks, entities, handles, texts: [], sheet: false, plan: false, origin: origin ?? parts.find(p => p.origin)?.origin };
 }
 
 /** Ghép danh sách MeshData KHÔNG nối chunk (không sao chép mảng): chỉ xếp các chunk của từng lát cạnh nhau. Nhiều draw call hơn (số chunk × số lát) nhưng không cần thêm bộ nhớ như mergeMeshData
  *  (đỉnh 2 × kích thước lưới) — dùng cho thiết bị ít RAM. Hiển thị giống hệt: mỗi chunk có bảng range riêng, entity trải trên nhiều chunk đã được hỗ trợ. */
-export function concatMeshData(parts: MeshData[], entities: string[], handles: string[]): MeshData {
-  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: [], sheet: false, plan: false };
+export function concatMeshData(parts: MeshData[], entities: string[], handles: string[], origin?: Vec3): MeshData {
+  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: [], sheet: false, plan: false, origin: origin ?? parts.find(p => p.origin)?.origin };
 }

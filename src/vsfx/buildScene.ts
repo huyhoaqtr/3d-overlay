@@ -172,6 +172,10 @@ export class SceneModel {
       this.group.add(mesh, lines);
     }
     this.addTexts(data.texts);
+    if (data.origin) {
+      this.group.position.set(data.origin[0], data.origin[1], data.origin[2]);
+      this.group.updateMatrix();
+    }
     // Model đứng yên so với root: không cần cập nhật ma trận mỗi khung hình
     this.group.traverse(o => { o.matrixAutoUpdate = false; });
   }
@@ -328,7 +332,7 @@ export class SceneModel {
     if (b.bvh || b.kind === 'wire') return;
     // Không tạo index ở đây (92 MB với file_14): BVH không cần; nếu sau này ẩn/hiện mới tạo index đồng nhất — cùng ánh xạ tam giác -> đỉnh nên BVH vẫn đúng.
     // Lá lớn hơn (30 tam giác, mặc định ~10): cây nhỏ ~3×, chọn chậm hơn không đáng kể.
-    (b.mesh.geometry as THREE.BufferGeometry & { computeBoundsTree(o?: object): void }).computeBoundsTree({ indirect: true, targetLeafSize: 30 });
+    (b.mesh.geometry as THREE.BufferGeometry & { computeBoundsTree(o?: object): void }).computeBoundsTree({ indirect: true, targetLeafSize: 30, maxDepth: 60, verbose: false });
     b.bvh = true;
   }
 
