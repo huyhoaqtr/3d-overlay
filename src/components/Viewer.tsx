@@ -137,14 +137,20 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      logarithmicDepthBuffer: true,
+      powerPreference: 'high-performance'
+    });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     el.insertBefore(renderer.domElement, el.firstChild);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 1e6);
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.minDistance = 0.01;
+    controls.screenSpacePanning = true;
     // Phối sáng: môi trường studio (IBL) cho độ chuyển sắc mềm + đèn chính ấm từ một phía (tạo tương phản mặt sáng/tối)
     // + đèn phụ lạnh phía đối diện (giữ mặt khuất không bị bẩn/xám) + bán cầu nhẹ.
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -198,7 +204,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       rollAnim = null;
       const center = controls.target.clone();
       const currentOffset = camera.position.clone().sub(center);
-      const radius = Math.max(currentOffset.length(), 5);
+      const radius = Math.max(currentOffset.length(), 0.5);
 
       const startDir = currentOffset.clone().normalize();
       let targetDir = dirWorld.clone().normalize();
@@ -279,7 +285,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       lastUIActionTime = performance.now();
       const center = controls.target.clone();
       const currentOffset = camera.position.clone().sub(center);
-      const radius = Math.max(currentOffset.length(), 5);
+      const radius = Math.max(currentOffset.length(), 0.5);
       const normOffset = currentOffset.clone().normalize();
       const angle = dir === 'ccw' ? -Math.PI / 2 : Math.PI / 2;
 
@@ -375,6 +381,12 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       // giúp chuyển động orbit luôn xoay quanh trục đứng tự nhiên của toà nhà.
       if (Math.abs(camera.up.y - 1) > 0.01) {
         camera.up.set(0, 1, 0);
+      }
+      const dist = camera.position.distanceTo(controls.target);
+      if (dist < 2.0) {
+        controls.panSpeed = Math.min(5.0, 2.0 / Math.max(0.1, dist));
+      } else {
+        controls.panSpeed = 1.0;
       }
     });
     controls.addEventListener('change', invalidate);
@@ -490,6 +502,14 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       if (anim) anim = null; // Huỷ animation nếu người dùng tương tác chuột
       if (rollAnim) rollAnim = null;
       down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+
+      // Thích ứng tốc độ pan khi camera ở rất gần mô hình
+      const dist = camera.position.distanceTo(controls.target);
+      if (dist < 2.0) {
+        controls.panSpeed = Math.min(5.0, 2.0 / Math.max(0.1, dist));
+      } else {
+        controls.panSpeed = 1.0;
+      }
     };
 
     const onMove = (e: PointerEvent) => {
@@ -548,6 +568,86 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     dom.addEventListener('pointerdown', onDown);
     dom.addEventListener('pointerup', onUp);
 
+    // Zoom theo con trỏ chuột chuẩn CAD/BIM: raycast tới bề mặt dưới chuột, zoom mượt mà,
+    // tự động cập nhật tiêu cự (target) và cho phép đi xuyên qua tường/vỏ ống khi đã vào sát.
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (anim) anim = null;
+      if (rollAnim) rollAnim = null;
+
+      const rect = dom.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+
+      const mouseX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const mouseY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(new THREE.Vector2(mouseX, mouseY), camera);
+
+      let hitDist: number | null = null;
+      let hitPoint: THREE.Vector3 | null = null;
+      for (const l of c.layers.values()) {
+        if (!l.holder.visible) continue;
+        const h = l.selection.hitTest(raycaster);
+        if (h && (hitDist === null || h.distance < hitDist)) {
+          hitDist = h.distance;
+          if (h.point) hitPoint = h.point.clone();
+        }
+      }
+
+      const isZoomIn = e.deltaY < 0;
+      const rayDir = raycaster.ray.direction.clone().normalize();
+      const forward = camera.getWorldDirection(new THREE.Vector3()).normalize();
+      const zoomFactor = Math.min(Math.max(Math.abs(e.deltaY) / 100, 0.1), 2.0);
+
+      if (hitDist !== null && hitPoint !== null) {
+        if (isZoomIn) {
+          if (hitDist > 0.15) {
+            const step = Math.min(hitDist * 0.25 * zoomFactor, hitDist - 0.02);
+            camera.position.addScaledVector(rayDir, step);
+            const newFocalDist = Math.max(0.5, hitDist - step);
+            controls.target.copy(camera.position).addScaledVector(forward, newFocalDist);
+          } else {
+            // Đã sát bề mặt (<= 15cm) mà người dùng vẫn muốn zoom tới -> cho phép xuyên qua để vào trong ống/phòng
+            const step = Math.max(0.15, hitDist * 0.5) * zoomFactor;
+            camera.position.addScaledVector(rayDir, step);
+            controls.target.copy(camera.position).addScaledVector(forward, 1.5);
+          }
+        } else {
+          const step = Math.max(hitDist * 0.25 * zoomFactor, 0.15);
+          camera.position.addScaledVector(rayDir, -step);
+          const targetDist = camera.position.distanceTo(controls.target);
+          if (targetDist < 1.0) {
+            controls.target.copy(camera.position).addScaledVector(forward, 1.5);
+          }
+        }
+      } else {
+        // Vùng trời / không gian trống: tịnh tiến cả camera và target theo hướng tia chuột
+        const curDist = camera.position.distanceTo(controls.target);
+        const effectiveDist = Math.max(1.0, Math.min(curDist, 100.0));
+        const step = effectiveDist * 0.2 * zoomFactor;
+        if (isZoomIn) {
+          camera.position.addScaledVector(rayDir, step);
+          controls.target.addScaledVector(rayDir, step);
+        } else {
+          camera.position.addScaledVector(rayDir, -step);
+          controls.target.addScaledVector(rayDir, -step);
+        }
+      }
+
+      // Giữ panSpeed luôn nhạy khi khoảng cách tiêu cự gần
+      const newDist = camera.position.distanceTo(controls.target);
+      if (newDist < 2.0) {
+        controls.panSpeed = Math.min(5.0, 2.0 / Math.max(0.1, newDist));
+      } else {
+        controls.panSpeed = 1.0;
+      }
+
+      controls.update();
+      invalidate();
+    };
+    dom.addEventListener('wheel', onWheel, { passive: false, capture: true });
+
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
@@ -569,6 +669,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       dom.removeEventListener('pointerdown', onDown);
       dom.removeEventListener('pointerup', onUp);
       dom.removeEventListener('pointermove', onMove);
+      dom.removeEventListener('wheel', onWheel, { capture: true } as EventListenerOptions);
       controls.removeEventListener('change', invalidate);
       controls.dispose();
       cubeNav.dispose();
@@ -718,10 +819,12 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         // file bản vẽ (sheet): nhìn thẳng từ trên xuống, trục Y của giấy hướng lên màn hình (y file = −z Three)
         if (l.data.sheet || l.data.plan) { c.camera.position.set(0, r * 1.1, r * 0.002); setSheetControls(c, true); }
         else c.camera.position.set(r * .55, r * .75, r * .75);
-        c.camera.near = r / 2000;
-        c.camera.far = r * 50;
+        c.camera.near = 0.01;
+        c.camera.far = Math.max(r * 50, 10000);
         c.camera.updateProjectionMatrix();
         c.controls.target.set(0, 0, 0);
+        c.controls.maxDistance = Math.max(r * 20, 5000);
+        c.controls.minDistance = 0.01;
         c.controls.update();
         c.anchored = true;
       }

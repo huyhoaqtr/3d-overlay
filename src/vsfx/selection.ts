@@ -54,16 +54,16 @@ export class SelectionController {
 
   /** Giao điểm gần nhất của tia với model này (bỏ đối tượng đang ẩn và mặt trong suốt 100%, vd khối 延焼ライン ở
    *  file_2.vsfx, để còn chọn được vật phía sau). Viewer gọi cho mọi model rồi chọn cái gần nhất (overlay). */
-  hitTest(raycaster: THREE.Raycaster): { id: number; distance: number } | null {
+  hitTest(raycaster: THREE.Raycaster): { id: number; distance: number; point?: THREE.Vector3 } | null {
     this.model.ensureBvh();
-    let best: { id: number; distance: number } | null = null;
+    let best: { id: number; distance: number; point?: THREE.Vector3 } | null = null;
     const pickable = this.model.batches.filter(b => b.kind !== 'wire' && !(b.kind === 'glass' && b.opacity === 0)).map(b => b.mesh);
     for (const h of raycaster.intersectObjects(pickable, false)) {
       const batch = this.model.batches.find(b => b.mesh === h.object);
       if (!batch || h.faceIndex == null) continue;
       const id = this.model.entityAt(batch, h.faceIndex);
       if (id == null || this.model.isHidden(id)) continue;
-      best = { id, distance: h.distance };
+      best = { id, distance: h.distance, point: h.point.clone() };
       break;
     }
     // Đường gấp khúc (kiểu 05) mỏng nên bắt bằng dung sai theo PIXEL: Three chỉ nhận ngưỡng theo đơn vị world, nên lấy ngưỡng
@@ -83,7 +83,7 @@ export class SelectionController {
         if (raycaster.ray.distanceToPoint(h.point) > WIRE_PICK_PX * perPx * h.distance) continue;
         const id = this.model.entityAtEdge(batch, h.index);
         if (id == null || this.model.isHidden(id)) continue;
-        best = { id, distance: h.distance };
+        best = { id, distance: h.distance, point: h.point.clone() };
         break;
       }
       raycaster.params.Line.threshold = prev;
