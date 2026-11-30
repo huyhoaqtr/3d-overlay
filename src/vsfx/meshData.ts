@@ -261,6 +261,7 @@ export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
 }
 
 interface Acc {
+  cell?: string;
   kind: ChunkKind;
   color: number;
   opacity: number;
@@ -507,6 +508,27 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     const annot = !view?.plan || ins.parts.some(p => p.shells.some(s => s.text || s.line));
     const isPaperSized = (sh: Shell) => annot && isPaperSizedShell(sh);
     const id = idOf[ii];
+
+    // Phân cụm không gian (Spatial Grid Cell) cho mô hình 3D (không áp cho bản vẽ 2D):
+    // Chia không gian thành các ô ~40m để Three.js Frustum Culling loại bỏ các vùng ngoài tầm nhìn khi zoom/pan
+    let cellKey = '';
+    if (!view && !model.sheet && !model.plan) {
+      const SPATIAL_CELL_SIZE = 40000 / (unitMM || 1); // 40m theo đơn vị file
+      const me = ins.M.elements;
+      let lx = 0, ly = 0, lz = 0;
+      if (ins.parts.length && ins.parts[0].shells.length && ins.parts[0].shells[0].verts.length >= 3) {
+        const v0 = ins.parts[0].shells[0].verts;
+        lx = v0[0]; ly = v0[1]; lz = v0[2];
+      }
+      const wx = me[0] * lx + me[4] * ly + me[8] * lz + me[12] - ox;
+      const wy = me[1] * lx + me[5] * ly + me[9] * lz + me[13] - oy;
+      const wz = me[2] * lx + me[6] * ly + me[10] * lz + me[14] - oz;
+      const gx = Math.floor(wx / SPATIAL_CELL_SIZE);
+      const gy = Math.floor(wy / SPATIAL_CELL_SIZE);
+      const gz = Math.floor(wz / SPATIAL_CELL_SIZE);
+      cellKey = `${gx}_${gy}_${gz}`;
+    }
+
     ins.parts.forEach(part => {
       // viewport: mô hình xuất ở kiểu "hidden line" — mặt, chữ, đường đều TRẮNG (nét đen do cạnh); trên giấy trắng chữ/đường trắng sẽ vô hình,
       // nên chữ và đường của viewport luôn vẽ đen như ảnh gốc (mặt vẫn giữ màu file: trắng, kính xanh).
@@ -720,9 +742,10 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         const arr = buckets[kind];
         if (!arr.length) continue;
         if (kind === 'wire') {   // chỉ có đoạn thẳng, không có mặt: vCount = 0
-          const wc = lineInk || labelInk || color, key = `wire:${wc}`, seg = new Float32Array(arr);
+          const wc = lineInk || labelInk || color, seg = new Float32Array(arr);
+          const key = cellKey ? `${cellKey}:wire:${wc}` : `wire:${wc}`;
           let acc = accs.get(key);
-          if (!acc) accs.set(key, acc = { kind, color: wc, opacity: -1, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0 });
+          if (!acc) accs.set(key, acc = { cell: cellKey || undefined, kind, color: wc, opacity: -1, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0 });
           acc.ranges.push(id, acc.vCount, 0, acc.eCount, seg.length / 3);
           acc.edg.push(seg);
           acc.eCount += seg.length / 3;
@@ -762,9 +785,10 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           edges = edgesPruned(positions);
         }
         const op = kind === 'glass' ? alpha : -1;
-        const key = kind === 'faceCol' ? kind : `${kind}:${color}:${op}`;
+        const matKey = kind === 'faceCol' ? kind : `${kind}:${color}:${op}`;
+        const key = cellKey ? `${cellKey}:${matKey}` : matKey;
         let acc = accs.get(key);
-        if (!acc) accs.set(key, acc = { kind, color: kind === 'faceCol' ? 0 : color, opacity: op, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0 });
+        if (!acc) accs.set(key, acc = { cell: cellKey || undefined, kind, color: kind === 'faceCol' ? 0 : color, opacity: op, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0 });
         const vN = positions.length / 3, eN = edges.length / 3;
         acc.ranges.push(id, acc.vCount, vN, acc.eCount, eN);
         acc.pos.push(positions);
@@ -820,6 +844,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   }
 
   const chunks: MeshChunk[] = [...accs.values()].map(a => ({
+    cell: a.cell,
     kind: a.kind,
     color: a.color,
     opacity: a.opacity,
@@ -869,7 +894,7 @@ const EMPTY_F32 = new Float32Array(0), EMPTY_U32 = new Uint32Array(0);
 export function mergeMeshData(parts: MeshData[], entities: string[], handles: string[], origin?: Vec3): MeshData {   // không dùng với cạnh nén (quantEdges chỉ đi cùng concatMeshData)
   const byKey = new Map<string, MeshChunk[]>();
   for (const d of parts) for (const c of d.chunks) {
-    const k = `${c.kind}|${c.color}|${c.opacity}`;
+    const k = `${c.cell ?? ''}|${c.kind}|${c.color}|${c.opacity}`;
     const l = byKey.get(k);
     if (l) l.push(c); else byKey.set(k, [c]);
   }
@@ -895,7 +920,7 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
       // đã chép xong chunk này: bỏ tham chiếu mảng nguồn để GC thu hồi ngay trong lúc ghép (đỉnh bộ nhớ ≈ tổng + một khoá, không phải 2 × tổng — quan trọng trên điện thoại)
       c.positions = EMPTY_F32; c.normals = EMPTY_F32; c.edges = EMPTY_F32; c.colors = c.colors ? EMPTY_F32 : null; c.ranges = EMPTY_U32;
     }
-    chunks.push({ kind: list[0].kind, color: list[0].color, opacity: list[0].opacity, positions, normals, colors, edges, ranges });
+    chunks.push({ cell: list[0].cell, kind: list[0].kind, color: list[0].color, opacity: list[0].opacity, positions, normals, colors, edges, ranges });
   }
   return { chunks, entities, handles, texts: [], sheet: false, plan: false, origin: origin ?? parts.find(p => p.origin)?.origin };
 }

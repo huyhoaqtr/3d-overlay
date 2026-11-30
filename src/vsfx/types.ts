@@ -152,6 +152,8 @@ export interface MeshChunk {
   colors: Float32Array | null;
   /** đoạn thẳng cạnh (EdgesGeometry, ngưỡng 25°) */
   edges: Float32Array;
+  /** ô không gian (spatial grid cell) để Three.js Frustum Culling hoạt động hiệu quả khi zoom/pan */
+  cell?: string;
   /** Nén (chỉ khi BuildOptions.quantEdges, không áp cho 'wire'): toạ độ lưu Int16 chuẩn hoá [-1,1] quanh tâm/nửa-kích-thước `box` = [cx,cy,cz,hx,hy,hz] của bbox đỉnh chunk
    *  (cạnh và mặt dùng CHUNG lưới lượng tử nên khớp nhau). `edgesQ` thay `edges` (rỗng); `positionsQ` thay `positions` (rỗng) — trừ kính (pháp tuyến + trong suốt: giữ Float32). Nửa RAM (CPU + GPU) */
   box?: number[];
