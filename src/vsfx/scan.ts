@@ -38,8 +38,8 @@ export function scanShells(raw: Uint8Array): Shell[] {
     let h: number, color: number | undefined, mat: number | undefined;
     if (!raw[o + 3] && !raw[o + 4]) h = o + 5;
     else if (raw[o + 3] === 2 && raw[o + 4] === 0x10 && !raw[o + 5] && o + 34 <= L &&
-             !raw[o + 10] && !raw[o + 11] && !raw[o + 12] && !raw[o + 13] &&
-             raw[o + 14] === 1 && !raw[o + 15] && raw[o + 19] === 0xc2 && !raw[o + 20]) {
+      !raw[o + 10] && !raw[o + 11] && !raw[o + 12] && !raw[o + 13] &&
+      raw[o + 14] === 1 && !raw[o + 15] && raw[o + 19] === 0xc2 && !raw[o + 20]) {
       h = o + 21;
       color = (raw[o + 18] << 16) | (raw[o + 17] << 8) | raw[o + 16];
       mat = u32(o + 6);
@@ -89,7 +89,7 @@ export function scanShells(raw: Uint8Array): Shell[] {
 
     let faceColors: Int32Array | null = null;
     if (end + 14 <= L && raw[end] === 1 && raw[end + 3] === 3 && raw[end + 5] >= 1 && raw[end + 5] <= 4 &&   // byte +5: 1 ở revit.vsfx, 2 ở school.vsfx (chưa rõ nghĩa; từng chặn mất màu mặt đất)
-         raw[end + 7] === 1 && raw[end + 9] === 1) {
+      raw[end + 7] === 1 && raw[end + 9] === 1) {
       const n = u32(end + 10), q = end + 14;
       if (n > 0 && n < 1e6 && q + n * 5 <= L) {
         faceColors = new Int32Array(n);
@@ -143,9 +143,17 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
     if (raw[h] !== 0x0c || raw[h + 1] || raw[h + 3] > 1 || raw[h + 4]) continue;
     const cnt = u32(h + 5), s = h + 9;
     if (cnt < 2 || cnt > 100000 || s + cnt * 24 > L) continue;
-    let hasColor = false;
-    for (let q = h - 1; q >= Math.max(0, h - 60) && !hasColor; q--)
-      hasColor = raw[q] === 0x0d && (raw[q + 1] === 4 || raw[q + 1] === 6) && !raw[q + 2] && !raw[q + 3] && !raw[q + 6] && (raw[q + 10] === 0xc2 || raw[q + 10] === 0xc0);   // C0 = ByLayer (không màu riêng)
+    let hasColor = false, lineColorVal: number | undefined;
+    for (let q = h - 1; q >= Math.max(0, h - 60) && !hasColor; q--) {
+      // Bản ghi thuộc tính màu của đường: 0D hoặc 0C theo sau là [B G R] C2 (màu riêng) hoặc [0 0 0] C0 (ByLayer).
+      // file_5.vsfx dùng prefix 0D 06/04; file_17.vsfx dùng prefix 0C 0C; file_2.vsfx / 123.vsfx dùng 0D 02.
+      if ((raw[q] === 0x0d || raw[q] === 0x0c) && !raw[q + 2] && !raw[q + 3] && !raw[q + 6] && (raw[q + 10] === 0xc2 || raw[q + 10] === 0xc0)) {
+        hasColor = true;
+        if (raw[q + 10] === 0xc2) {
+          lineColorVal = (raw[q + 9] << 16) | (raw[q + 8] << 8) | raw[q + 7];
+        }
+      }
+    }
     if (!hasColor && !lenient) continue;   // lenient (file bản vẽ): đường không có bản ghi màu — đường lưới, dây kích thước… — vẫn nhận (ByLayer)
     const v = new Float64Array(cnt * 3);
     let ok = true;
@@ -160,7 +168,7 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
       for (let i = 0; i + 5 < v.length; i += 3) len += Math.hypot(v[i + 3] - v[i], v[i + 4] - v[i + 1], v[i + 5] - v[i + 2]);
       if (len <= 5) continue;
     }
-    lines.push({ off: s, end: s + cnt * 24, verts: v, faces: new Int32Array(0), faceColors: null, line: true });
+    lines.push({ off: s, end: s + cnt * 24, verts: v, faces: new Int32Array(0), faceColors: null, line: true, color: lineColorVal });
     o = s + cnt * 24 - 1;
   }
   return lines;
@@ -178,7 +186,7 @@ export function scanCircles(raw: Uint8Array): Shell[] {
     const attr = raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && raw[o - 12] === 1 && raw[o - 11] === 8 && !raw[o - 10] && raw[o - 9] === 0x14 &&
       [1, 2, 3, 4, 5, 6, 7, 8].every(k => !raw[o - k]);
     if (!attr && (raw[o - 4] !== 1 || raw[o - 3] || raw[o - 2] || raw[o - 1] || raw[o] || raw[o + 1] || raw[o + 2] || raw[o + 3] || raw[o + 4] ||
-        raw[o + 5] !== 0x0c || raw[o + 6] || raw[o + 7] || raw[o + 8] || raw[o + 9])) continue;
+      raw[o + 5] !== 0x0c || raw[o + 6] || raw[o + 7] || raw[o + 8] || raw[o + 9])) continue;
     const c = attr ? o + 5 : o + 10, cx = f64(c), cy = f64(c + 8), cz = f64(c + 16), r = f64(c + 24);
     if (![cx, cy, cz, r].every(Number.isFinite) || !(r > 1e-4 && r < 1e3) || Math.abs(cx) > 1e5 || Math.abs(cy) > 1e5 || Math.abs(cz) > 1e5) continue;
     const v = new Float64Array((SEG + 1) * 3);
@@ -253,14 +261,18 @@ export function scanTransforms(raw: Uint8Array, start: number, onMatrix: (off: n
     if (!(Math.abs(m6) <= 1.0000001 && Math.abs(m7) <= 1.0000001 && Math.abs(m8) <= 1.0000001)) continue;
     if (Math.abs(m6 * m6 + m7 * m7 + m8 * m8 - 1) > 1e-6) continue;
     if (Math.abs(m0 * m3 + m1 * m4 + m2 * m5) > 1e-6 || Math.abs(m0 * m6 + m1 * m7 + m2 * m8) > 1e-6 || Math.abs(m3 * m6 + m4 * m7 + m5 * m8) > 1e-6) continue;
-    const t0 = f64(o), t1 = f64(o + 8), t2 = f64(o + 16);
+    let t0 = f64(o), t1 = f64(o + 8), t2 = f64(o + 16);
     if (!(Number.isFinite(t0) && Number.isFinite(t1) && Number.isFinite(t2) && Math.abs(t0) < 1e11 && Math.abs(t1) < 1e11 && Math.abs(t2) < 1e11)) continue;
+    // Byte header dính trước ma trận xoay 3x3 thuần (marker 12..08 giải mã thành float subnormal 10⁻²⁷⁰, 10⁻³⁰⁹):
+    // đây là ma trận xoay cục bộ không có tịnh tiến riêng -> t = (0, 0, 0), vị trí thật bắt đầu từ o + 24
+    const isSubnormal = (t0 !== 0 && Math.abs(t0) < 1e-20) || (t1 !== 0 && Math.abs(t1) < 1e-20) || (t2 !== 0 && Math.abs(t2) < 1e-20);
+    if (isSubnormal) { t0 = 0; t1 = 0; t2 = 0; }
     const M = new THREE.Matrix4().set(
       m0, m3, m6, t0,
       m1, m4, m7, t1,
       m2, m5, m8, t2,
       0, 0, 0, 1);
-    onMatrix(o, M);
+    onMatrix(isSubnormal ? o + 24 : o, M);
     o += 95;
   }
 }

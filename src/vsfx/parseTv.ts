@@ -158,11 +158,11 @@ function geometryColor(raw: Uint8Array, h: number): GeometryColor {
   return { k: 'unset' };
 }
 
-/** Màu của đường gấp khúc (kiểu 05): bản ghi `0D 04|06 00 00 [f1 f2] 00 [B G R] C2` ngay trước header; -1 nếu không có.
+/** Màu của đường gấp khúc (kiểu 05): bản ghi `0D/0C [k] 00 00 [f1 f2] 00 [B G R] C2` ngay trước header; -1 nếu ByLayer hoặc không có.
  *  000000 là màu đen thật (file_5.vsfx: 118 đường đen) chứ không phải "không đặt màu" như ở shell. */
 function lineColor(raw: Uint8Array, h: number): number {
   for (let q = h - 1; q >= Math.max(0, h - 60); q--) {
-    if (raw[q] !== 0x0d || (raw[q + 1] !== 4 && raw[q + 1] !== 6) || raw[q + 2] || raw[q + 3] || raw[q + 6] || (raw[q + 10] !== 0xc2 && raw[q + 10] !== 0xc0)) continue;
+    if ((raw[q] !== 0x0d && raw[q] !== 0x0c) || raw[q + 2] || raw[q + 3] || raw[q + 6] || (raw[q + 10] !== 0xc2 && raw[q + 10] !== 0xc0)) continue;
     if (raw[q + 10] === 0xc0) return -1;   // ByLayer: không có màu riêng -> dùng màu đối tượng
     return (raw[q + 9] << 16) | (raw[q + 8] << 8) | raw[q + 7];
   }
@@ -318,8 +318,13 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     // Holder không tìm được điểm kết thúc (E = ∞: cây con không dò ra anh em kế tiếp) là các nhánh ANH EM nhau
     // (vd mỗi cái ghế quanh bàn có ma trận tuyệt đối riêng), không phải lồng nhau -> chỉ giữ cái gần hình học nhất.
     // Bản cũ cộng dồn hết nên ghế bị đặt lệch tới hàng trăm đơn vị (school.vsfx, kiểm bằng bảng extents).
+    // Chỉ lọc bỏ các holder mở CÓ TỊNH TIẾN (tránh gộp các bản sao anh em); giữ lại holder xoay thuần (t = 0) để xoay đúng hướng cục bộ.
     const open = list.filter(x => x.E === Infinity);
-    if (open.length > 1) { const keep = open[open.length - 1]; list = list.filter(x => x.E !== Infinity || x === keep); }
+    const openWithTrans = open.filter(x => { const e = x.M.elements; return e[12] !== 0 || e[13] !== 0 || e[14] !== 0; });
+    if (openWithTrans.length > 1) {
+      const keep = openWithTrans[openWithTrans.length - 1];
+      list = list.filter(x => x.E !== Infinity || (x.M.elements[12] === 0 && x.M.elements[13] === 0 && x.M.elements[14] === 0) || x === keep);
+    }
     // Holder mở còn lại chỉ giữ nếu nó thật sự là TỔ TIÊN của holder đóng phía sau (theo cha–con trong cây bản ghi);
     // không thì là nhánh anh em -> bỏ. Thiếu bước này, file_1.vsfx (~990 instance: lan can, chi tiết…) nhận cả ma trận
     // của anh em lẫn của chính nó -> vị trí bị nhân đôi, lơ lửng ngoài toà nhà.
@@ -394,11 +399,12 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   const sheet = markPaperSpace(live);
   const plan = !sheet && hasTitleBlock(live);
   let views = sheet ? markViews(live) : undefined;
-  // Sheet không có view mặt đứng đã hiệu chỉnh (school_sheet_1: bản vẽ mặt bằng) -> một viewport mặt bằng chứa mọi thứ không phải giấy
-  if (views && !views.length) addDoorSwings(live);
-  if (views && !views.length) {
-    const first = live.findIndex(i => i.paper);
-    views = [{ from: 0, to: (first > 0 ? first : live.length) - 1, y0: PLAN_VIEW.z0, plan: true, hatchZ: PLAN_VIEW.hatchZ, stripeZ: PLAN_VIEW.stripeZ, a: PLAN_VIEW.a, b: PLAN_VIEW.b, s: 0.01, depth: 0, slab: 'cut', crop: PLAN_VIEW.crop }];
+  // Sheet không có view mặt đứng đã hiệu chỉnh: chỉ ép viewport mặt bằng khi có view mặt bằng đã hiệu chỉnh (school_sheet_1: '01 - Entry Level').
+  // Các sheet khác (file_15_sheet_1, file_15_sheet_2) không ép mặt bằng để tránh đè lát cắt 3D lên toàn bộ khổ giấy.
+  const isSchoolPlan = sheet && live.some(i => i.parts.some(p => p.shells.some(s => s.text?.s?.includes('Entry Level'))));
+  if (views && !views.length && isSchoolPlan) addDoorSwings(live);
+  if (views && !views.length && isSchoolPlan) {
+    views = [{ from: 0, to: live.length - 1, y0: PLAN_VIEW.z0, plan: true, hatchZ: PLAN_VIEW.hatchZ, stripeZ: PLAN_VIEW.stripeZ, a: PLAN_VIEW.a, b: PLAN_VIEW.b, s: 0.01, depth: 0, slab: 'cut', crop: PLAN_VIEW.crop }];
   }
   if (views) fixHeadTexts(live, views);
   return {
@@ -473,20 +479,32 @@ function markPaperSpace(instances: Instance[]): boolean {
       for (let k = 0; k + 2 < sh.verts.length; k += 3)
         for (let d = 0; d < 3; d++) { if (sh.verts[k + d] < b[d]) b[d] = sh.verts[k + d]; if (sh.verts[k + d] > b[d + 3]) b[d + 3] = sh.verts[k + d]; }
     }
-    if (lines < 8 || other) continue;
+    if (lines < 4 || other) continue;
     const w = b[3] - b[0], h = b[4] - b[1], r = w / (h || 1);
-    // nhiều ứng viên (khung cắt của từng view cũng dạng này, vd 12 đường 3.71 × 2.95): lấy cái nhiều đường nhất = khung giấy + khung tên
-    if (w >= 1 && Math.abs(b[0]) < 0.05 * w && Math.abs(b[1]) < 0.05 * h && b[5] - b[2] < 1e-6 && r > 1.2 && r < 1.6 && lines > frameLines) { frame = ins; fr = b; frameLines = lines; }
+    // Gốc toạ độ khung tên có thể ở góc trái (b[0] ≈ 0) hoặc góc phải (b[3] ≈ 0; vd file_15_sheet_2); khổ giấy có thể là khổ rộng (r tới ~2.5)
+    const cornerOrigin = (Math.abs(b[0]) < 0.05 * w || Math.abs(b[3]) < 0.05 * w) && (Math.abs(b[1]) < 0.05 * h || Math.abs(b[4]) < 0.05 * h);
+    if (w >= 1 && cornerOrigin && b[5] - b[2] < 1e-6 && r > 1.0 && r < 3.0 && lines > frameLines) { frame = ins; fr = b; frameLines = lines; }
   }
   if (!frame) return false;
-  const w = fr[3] - fr[0], h = fr[4] - fr[1], ident = new THREE.Matrix4(), saved: [Instance, THREE.Matrix4][] = [];
+  const w = fr[3] - fr[0], h = fr[4] - fr[1], saved: [Instance, THREE.Matrix4][] = [];
   const placed: THREE.Matrix4[] = [];   // ma trận đặt tờ giấy vào không gian 3D (gán nhầm cho chữ khung tên)
-  const lo = [fr[0] - 0.05 * w, fr[1] - 0.05 * h], hi = [fr[3] + 0.05 * w, fr[4] + 0.05 * h];
+  const frameM = frame.M.clone(), fe = frameM.elements;
+  // Ma trận đặt tờ giấy vào không gian 3D (xoay hoặc dời xa hàng chục ft vào vị trí mô hình, vd school_sheet_1):
+  // tờ giấy 2D luôn hiển thị ở toạ độ giấy phẳng (identity), lưu ma trận 3D đó vào `placed` để các thực thể khác mang cùng ma trận (vd nhãn view) cũng được đưa về giấy.
+  if (Math.abs(fe[0] - 1) > 0.05 || Math.abs(fe[5] - 1) > 0.05 || Math.hypot(fe[12], fe[13]) > 10) {
+    placed.push(frame.M.clone());
+    frameM.identity();
+  }
+  const wx0 = fe[0] * fr[0] + fe[4] * fr[1] + fe[12], wy0 = fe[1] * fr[0] + fe[5] * fr[1] + fe[13];
+  const wx1 = fe[0] * fr[3] + fe[4] * fr[4] + fe[12], wy1 = fe[1] * fr[3] + fe[5] * fr[4] + fe[13];
+  const minX = Math.min(wx0, wx1), maxX = Math.max(wx0, wx1);
+  const minY = Math.min(wy0, wy1), maxY = Math.max(wy0, wy1);
+  const lo = [minX - 0.05 * w, minY - 0.05 * h], hi = [maxX + 0.05 * w, maxY + 0.05 * h];
   for (const ins of instances) {
     if (ins.handle === frame.handle) {
       saved.push([ins, ins.M]);
-      if (ins.M.elements.some((x, i) => Math.abs(x - ident.elements[i]) > 1e-9) && !placed.some(m => m.equals(ins.M))) placed.push(ins.M);
-      ins.M = ident; ins.paper = true; continue;
+      if (ins.M.elements.some((x, i) => Math.abs(x - frameM.elements[i]) > 1e-9) && !placed.some(m => m.equals(ins.M))) placed.push(ins.M);
+      ins.M = frameM; ins.paper = true; continue;
     }
     let has2d = false;
     const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], e = ins.M.elements;
@@ -501,24 +519,27 @@ function markPaperSpace(instances: Instance[]): boolean {
     }
     if (has2d && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = true; }
   }
-  // Các thực thể khác của trang giấy (đầu bảng sửa đổi "Description"/"Date", dòng bảng…) cũng mang đúng ma trận đặt tờ giấy ấy nhưng khác handle
+  // Các thực thể khác của trang giấy (đầu bảng sửa đổi "Description"/"Date", dòng bảng… mang ma trận đặt tờ giấy; hoặc instance chỉ gồm chữ trong khổ giấy như tiêu đề view)
   for (const ins of instances) {
-    if (ins.paper || !placed.some(m => m.equals(ins.M))) continue;
+    if (ins.paper) continue;
+    const matchPlaced = placed.some(m => m.equals(ins.M));
+    const isPureText = ins.parts.some(p => p.shells.some(sh => sh.text)) && !ins.parts.some(p => p.shells.some(sh => !sh.text && !sh.line));
+    if (!matchPlaced && !isPureText) continue;
     // chỉ nhận khi MỌI toạ độ local nằm trong khổ giấy (instance cùng ma trận nhưng có đường toạ độ mô hình tuyệt đối thì không phải giấy)
     let inside = true, far = false;
     for (const p of ins.parts) for (const sh of p.shells)
       for (let k = 0; k + 2 < sh.verts.length && inside; k += 3) {
-        if (sh.verts[k] < lo[0] || sh.verts[k] > hi[0] || sh.verts[k + 1] < lo[1] || sh.verts[k + 1] > hi[1]) inside = false;
+        if (sh.verts[k] < fr[0] - 0.05 * w || sh.verts[k] > fr[3] + 0.05 * w || sh.verts[k + 1] < fr[1] - 0.05 * h || sh.verts[k + 1] > fr[4] + 0.05 * h) inside = false;
         if (Math.abs(sh.verts[k]) > 0.5 || Math.abs(sh.verts[k + 1]) > 0.5) far = true;
       }
     // chi tiết nhỏ kiểu in gần gốc (đầu level "Roof Line" của view Section: ma trận (85.7, −7.16, 19.69) TRÙNG ma trận đặt tờ giấy) cần chính ma trận đó -> không phải giấy
     if (!inside || !far) continue;
-    saved.push([ins, ins.M]); ins.M = ident; ins.paper = true;
+    saved.push([ins, ins.M]); ins.M = frameM; ins.paper = true;
   }
   // Một khung giấy mà không có chữ khung tên thì không phải file bản vẽ (revit.vsfx có vài khung 2D tương tự): huỷ.
   let texts = 0;
   for (const ins of instances) if (ins.paper) for (const p of ins.parts) for (const sh of p.shells) if (sh.text) texts++;
-  if (texts < 5) {
+  if (texts < 3) {
     for (const ins of instances) { ins.paper = undefined; ins.viewLabel = undefined; }
     for (const [ins, M] of saved) ins.M = M;
     return false;
