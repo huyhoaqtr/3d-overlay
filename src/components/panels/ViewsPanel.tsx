@@ -1,10 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
+import type { Viewpoint } from '../../types/viewpoint';
 import {
   Cube3DIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
   UploadIcon,
+  EyeIcon,
 } from '../ui/Icons';
 
 interface ViewsPanelProps {
@@ -14,6 +16,9 @@ interface ViewsPanelProps {
   onSelectSample: (name: string | null) => void;
   onOpenFile?: (file: File) => void;
   currentModelName?: string;
+  viewpoints?: Viewpoint[];
+  activeViewpointGuid?: string | null;
+  onSelectViewpoint?: (vp: Viewpoint) => void;
 }
 
 export const ViewsPanel: React.FC<ViewsPanelProps> = ({
@@ -23,8 +28,12 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
   onSelectSample,
   onOpenFile,
   currentModelName,
+  viewpoints = [],
+  activeViewpointGuid = null,
+  onSelectViewpoint,
 }) => {
   const [modelsOpen, setModelsOpen] = useState(true);
+  const [viewpointsOpen, setViewpointsOpen] = useState(true);
   const [filterText, setFilterText] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -56,6 +65,17 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
     if (!filterText.trim()) return true;
     return activeModel.toLowerCase().includes(filterText.toLowerCase());
   }, [activeModel, filterText]);
+
+  const filteredViewpoints = useMemo(() => {
+    if (!filterText.trim()) return viewpoints;
+    const q = filterText.toLowerCase();
+    return viewpoints.filter(
+      (vp, idx) =>
+        (vp.description || '').toLowerCase().includes(q) ||
+        vp.guid.toLowerCase().includes(q) ||
+        `#${idx + 1}`.includes(q)
+    );
+  }, [viewpoints, filterText]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -129,6 +149,47 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
           </div>
         )}
 
+
+        {/* 2. Danh sách Viewpoints (vp.json) */}
+        {viewpoints.length > 0 && (
+          <div className="accordion-section">
+            <div className="accordion-header" onClick={() => setViewpointsOpen(o => !o)}>
+              <span className="accordion-arrow">
+                {viewpointsOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+              </span>
+              <span className="accordion-title">Viewpoints ({filteredViewpoints.length})</span>
+            </div>
+
+            {viewpointsOpen && (
+              <div className="accordion-content">
+                {filteredViewpoints.map((vp, idx) => {
+                  const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
+                  const isActive = activeViewpointGuid === vp.guid;
+                  const label = vp.description?.trim() || `Viewpoint #${idx + 1}`;
+                  return (
+                    <div
+                      key={vp.guid}
+                      className={`view-item-row ${isActive ? 'selected' : ''}`}
+                      onClick={() => onSelectViewpoint?.(vp)}
+                      title={`${label} (${isPersp ? 'Perspective' : 'Orthogonal'})`}
+                    >
+                      <EyeIcon size={15} className="item-icon" />
+                      <span className="item-title">#{idx + 1} · {label}</span>
+                      <span className="active-badge" style={{ opacity: isActive ? 1 : 0.7 }}>
+                        {isPersp ? 'Persp' : 'Ortho'}
+                      </span>
+                    </div>
+                  );
+                })}
+                {filteredViewpoints.length === 0 && (
+                  <div className="drawer-empty-state">
+                    Không tìm thấy viewpoint phù hợp "{filterText}"
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 3. Danh sách các file còn lại */}
         <div className="accordion-section">

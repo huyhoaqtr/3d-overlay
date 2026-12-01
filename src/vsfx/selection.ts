@@ -64,11 +64,13 @@ export class SelectionController {
 
   /** Giao điểm gần nhất của tia với model này (bỏ đối tượng đang ẩn và mặt trong suốt 100%, vd khối 延焼ライン ở
    *  file_2.vsfx, để còn chọn được vật phía sau). Viewer gọi cho mọi model rồi chọn cái gần nhất (overlay). */
-  hitTest(raycaster: THREE.Raycaster): { id: number; distance: number; point?: THREE.Vector3 } | null {
+  hitTest(raycaster: THREE.Raycaster, clippingPlanes: readonly THREE.Plane[] = []): { id: number; distance: number; point?: THREE.Vector3 } | null {
     this.model.ensureBvh();
     let best: { id: number; distance: number; point?: THREE.Vector3 } | null = null;
+    const isClipped = (pt: THREE.Vector3) => clippingPlanes.some(p => p.distanceToPoint(pt) < 0);
     const pickable = this.model.batches.filter(b => b.kind !== 'wire' && !(b.kind === 'glass' && b.opacity === 0)).map(b => b.mesh);
     for (const h of raycaster.intersectObjects(pickable, false)) {
+      if (clippingPlanes.length && isClipped(h.point)) continue;
       const batch = this.model.batches.find(b => b.mesh === h.object);
       if (!batch || h.faceIndex == null) continue;
       const id = this.model.entityAt(batch, h.faceIndex);
@@ -88,6 +90,7 @@ export class SelectionController {
       const perPx = (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)) / Math.max(1, this.resolution.y);
       for (const h of raycaster.intersectObjects(wires.map(b => b.lines), false)) {
         if (best && h.distance >= best.distance) break;
+        if (clippingPlanes.length && isClipped(h.point)) continue;
         const batch = wires.find(b => b.lines === h.object);
         if (!batch || h.index == null) continue;
         if (raycaster.ray.distanceToPoint(h.point) > WIRE_PICK_PX * perPx * h.distance) continue;
@@ -182,17 +185,37 @@ export class SelectionController {
   }
 
   /** Tìm các entity nằm trong khung chọn NDC [x0..x1] × [y0..y1] (crossing=true: chạm khung, false: nằm gọn trong khung). */
-  boxSelect(x0: number, y0: number, x1: number, y1: number, mvp: THREE.Matrix4, crossing: boolean): number[] {
+  boxSelect(x0: number, y0: number, x1: number, y1: number, mvp: THREE.Matrix4, crossing: boolean, localClippingPlanes: readonly THREE.Plane[] = []): number[] {
     this.ensureEntityBoxes();
     const boxes = this.entityBoxes!;
     const valid = this.entityBoxValid!;
     const e = mvp.elements;
+    const hasClip = localClippingPlanes.length > 0;
+    const tmpV = new THREE.Vector3();
+    const isVertClipped = (vx: number, vy: number, vz: number) => {
+      tmpV.set(vx, vy, vz);
+      for (let p = 0; p < localClippingPlanes.length; p++) if (localClippingPlanes[p].distanceToPoint(tmpV) < 0) return true;
+      return false;
+    };
     const out: number[] = [];
     for (let id = 0; id < valid.length; id++) {
       if (!valid[id] || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
       const o = id * 6;
       const bx0 = boxes[o], by0 = boxes[o + 1], bz0 = boxes[o + 2];
       const bx1 = boxes[o + 3], by1 = boxes[o + 4], bz1 = boxes[o + 5];
+      if (hasClip) {
+        let allClippedBySomePlane = false;
+        for (let p = 0; p < localClippingPlanes.length; p++) {
+          const pl = localClippingPlanes[p];
+          let anyKeep = false;
+          for (let c = 0; c < 8; c++) {
+            tmpV.set(c & 1 ? bx1 : bx0, c & 2 ? by1 : by0, c & 4 ? bz1 : bz0);
+            if (pl.distanceToPoint(tmpV) >= 0) { anyKeep = true; break; }
+          }
+          if (!anyKeep) { allClippedBySomePlane = true; break; }
+        }
+        if (allClippedBySomePlane) continue;
+      }
       let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity;
       let inFront = 0, insideAll = true;
       for (let c = 0; c < 8; c++) {
@@ -210,10 +233,10 @@ export class SelectionController {
         if (nz < -1 || nz > 1 || nx < x0 || nx > x1 || ny < y0 || ny > y1) insideAll = false;
       }
       if (!inFront) continue;
-      if (insideAll) { out.push(id); continue; }
-      if (!crossing) continue;
+      if (insideAll && !hasClip) { out.push(id); continue; }
+      if (!crossing && !insideAll) continue;
       if (pMaxX < x0 || pMinX > x1 || pMaxY < y0 || pMinY > y1) continue;
-      // Kiểm tra chính xác xem có đỉnh nào của entity lọt vào khung chọn không (tránh chọn nhầm tường/sàn lớn phía sau)
+      // Kiểm tra chính xác xem có đỉnh nào (không bị cắt) lọt vào khung chọn không
       let hit = false;
       const parts = this.model.parts.get(id) ?? [];
       outer: for (const { batch, range } of parts) {
@@ -226,6 +249,7 @@ export class SelectionController {
           const end = start + (wire ? range.eCount : range.vCount) * 3;
           for (let i = start; i < end; i += 3) {
             const vx = q[i] * sx + b[0], vy = q[i + 1] * sy + b[1], vz = q[i + 2] * sz + b[2];
+            if (hasClip && isVertClipped(vx, vy, vz)) continue;
             const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
             if (cw <= 1e-6) continue;
             const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
@@ -239,6 +263,7 @@ export class SelectionController {
           const end = start + (wire ? range.eCount : range.vCount) * 3;
           for (let i = start; i < end; i += 3) {
             const vx = arr[i], vy = arr[i + 1], vz = arr[i + 2];
+            if (hasClip && isVertClipped(vx, vy, vz)) continue;
             const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
             if (cw <= 1e-6) continue;
             const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
@@ -373,17 +398,22 @@ export class SelectionController {
         // 2. Viền bao quanh (silhouette) 4 hướng ±1px trên màn hình ngoài vùng stencil = 1:
         //    không cần tính smoothNormal trên CPU (tránh đơ 2-3s với object hàng triệu đỉnh như 3042959).
         const outlineVS = `
+          #include <clipping_planes_pars_vertex>
           uniform vec2 uResolution;
           uniform vec2 uOffset;
           void main() {
-            vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            #include <clipping_planes_vertex>
+            vec4 clipPos = projectionMatrix * mvPosition;
             clipPos.xy += uOffset * (2.0 / uResolution) * clipPos.w;
             gl_Position = clipPos;
           }
         `;
         const outlineFS = `
+          #include <clipping_planes_pars_fragment>
           uniform vec3 uColor;
           void main() {
+            #include <clipping_planes_fragment>
             gl_FragColor = vec4(uColor, 1.0);
             #include <colorspace_fragment>
           }
@@ -399,6 +429,7 @@ export class SelectionController {
             },
             vertexShader: outlineVS,
             fragmentShader: outlineFS,
+            clipping: true,
             side: THREE.DoubleSide, depthTest: false, depthWrite: false,
             stencilWrite: true, stencilWriteMask: 0x00, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
             stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp,

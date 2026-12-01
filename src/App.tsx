@@ -14,6 +14,7 @@ import { SelectionHUD } from './components/viewport/SelectionHUD';
 import { ViewCubeControls } from './components/viewport/ViewCubeControls';
 import { HelpModal } from './components/modals/HelpModal';
 import type { ActiveTab, NavCommand, SectionType } from './types/ui';
+import type { Viewpoint } from './types/viewpoint';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
 
 // Các file mẫu đặt trong public/ (Vite phục vụ ở gốc site)
@@ -67,6 +68,17 @@ export default function App() {
   const [activeTreeLayerKey, setActiveTreeLayerKey] = useState<number | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [alignedFace, setAlignedFace] = useState<string | null>(null);
+  const [viewpoints, setViewpoints] = useState<Viewpoint[]>([]);
+  const [activeViewpointGuid, setActiveViewpointGuid] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch(`${import.meta.env.BASE_URL}vp.json`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data && Array.isArray(data.result)) setViewpoints(data.result);
+      })
+      .catch(() => {});
+  }, []);
 
   const viewerRef = useRef<ViewerHandle>(null);
   const clients = useRef(new Map<number, VsfxWorkerClient>());
@@ -303,6 +315,12 @@ export default function App() {
             onSelectSample={openSample}
             onOpenFile={openFile}
             currentModelName={primaryLayer?.name || source || 'demo1.rvt'}
+            viewpoints={viewpoints}
+            activeViewpointGuid={activeViewpointGuid}
+            onSelectViewpoint={vp => {
+              setActiveViewpointGuid(vp.guid);
+              viewerRef.current?.applyViewpoint?.(vp);
+            }}
           />
         )}
 
