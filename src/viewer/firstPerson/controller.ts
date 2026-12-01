@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { setActiveCamera } from '../cameraUtils';
 import type { ViewerCamera, ViewerContext } from '../types';
 import {
-  FP_EYE, FP_FOV, FP_LOOK_SENS, FP_NEAR, FP_PITCH_LIMIT, FP_POP, FP_STEP, FP_VERT_SPEED, FP_WALK_SPEED,
+  FP_EYE, FP_FOV, FP_LOOK_SENS, FP_NEAR, FP_PITCH_LIMIT, FP_POP, FP_STEP, FP_VERT_SPEED, FP_WALK_SPEED, fpScaleFor,
 } from './constants';
 import { createMinimap } from './minimap';
 import { createSpeedToast } from './speedToast';
@@ -58,7 +58,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     dirFromAngles();
     perspCamera.up.set(0, 1, 0);
     perspCamera.lookAt(perspCamera.position.clone().add(dir));
-    controls.target.copy(perspCamera.position).addScaledVector(dir, 5);
+    controls.target.copy(perspCamera.position).addScaledVector(dir, 5 * c.state.fpScale);
     c.invalidate();
   };
 
@@ -72,7 +72,8 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
       // + / - đổi tốc độ di chuyển (nhân 1.25 mỗi lần), hiện nhãn tốc độ tạm thời
       const up = k === '+' || k === '=' || k === 'add';
       fp.speedMul = THREE.MathUtils.clamp(fp.speedMul * (up ? 1.25 : 1 / 1.25), 0.1, 20);
-      toast.show(`Tốc độ đi: ${(FP_WALK_SPEED * fp.speedMul).toFixed(1)} m/s (×${fp.speedMul.toFixed(2)})`);
+      const v = FP_WALK_SPEED * c.state.fpScale * fp.speedMul;
+      toast.show(`Tốc độ đi: ${v >= 0.1 ? v.toFixed(1) : v.toPrecision(2)} m/s (×${fp.speedMul.toFixed(2)})`);
       e.preventDefault();
       return;
     }
@@ -111,9 +112,9 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
   (ray as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;
   const down = new THREE.Vector3(0, -1, 0);
   let targetY: number | null = null;
-  const floorY = (step = FP_STEP): number | null => {
+  const floorY = (step = FP_STEP * c.state.fpScale): number | null => {
     const p = perspCamera.position;
-    ray.set(new THREE.Vector3(p.x, p.y - FP_EYE + step, p.z), down);
+    ray.set(new THREE.Vector3(p.x, p.y - FP_EYE * c.state.fpScale + step, p.z), down);
     const planes = renderer.clippingPlanes;
     let best = Infinity, y: number | null = null;
     for (const l of c.layers.values()) {
@@ -133,13 +134,15 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
   const step = (now: number) => {
     const dt = Math.min(0.1, (now - fp.last) / 1000);
     fp.last = now;
+    const sc = c.state.fpScale;   // hệ số co theo cỡ model
+    const eyeH = FP_EYE * sc;
     const pos = perspCamera.position;
     const k = fp.keys;
     const fast = k.has('shift') ? 3 : 1;
     const move = k.has('w') || k.has('s') || k.has('a') || k.has('d') || k.has('arrowup') || k.has('arrowdown') || k.has('arrowleft') || k.has('arrowright');
     const vert = k.has('e') || k.has('q');
     if (move) {
-      const speed = FP_WALK_SPEED * fp.speedMul * fast * dt; // Shift = chạy
+      const speed = FP_WALK_SPEED * sc * fp.speedMul * fast * dt; // Shift = chạy
       // đi theo mặt phẳng ngang (không bay theo hướng ngẩng/cúi)
       const walk = new THREE.Vector3(Math.sin(fp.yaw), 0, Math.cos(fp.yaw));
       const right = new THREE.Vector3().crossVectors(walk, new THREE.Vector3(0, 1, 0)).normalize();
@@ -150,7 +153,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     }
     if (vert) {
       // E nâng / Q hạ độ cao mắt, Q cho phép chìm xuyên sàn; khi thả phím mới xét lại sàn (xem dưới)
-      const v = FP_VERT_SPEED * fp.speedMul * fast * dt;
+      const v = FP_VERT_SPEED * sc * fp.speedMul * fast * dt;
       if (k.has('e')) pos.y += v;
       if (k.has('q')) { pos.y -= v; sunk = true; }
       vy = 0; pending = true; air = false;
@@ -161,14 +164,14 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     if (!move && !air && !settling && !pending) return;
     // Vừa chìm bằng Q: nếu mặt sàn còn trong tầm FP_POP phía trên chân thì trồi lên; chìm sâu hơn thì chỉ xét sàn bên dưới.
     const usePop = (sunk && pending) || popping;
-    const fy = floorY(usePop ? FP_POP : FP_STEP);
+    const fy = floorY((usePop ? FP_POP : FP_STEP) * sc);
     pending = false; sunk = false;
     if (fy !== null) {
-      const t = fy + FP_EYE;
+      const t = fy + eyeH;
       targetY = t;
       if (pos.y > t + 1e-3) {
         // rơi có gia tốc: nhanh dần để từ độ cao lớn xuống sàn không phải chờ lâu (tối đa 30 m/s), theo hệ số tốc độ +/-
-        vy = Math.min(vy + 15 * Math.max(1, fp.speedMul) * dt, 30 * Math.max(1, fp.speedMul));
+        vy = Math.min(vy + 15 * sc * Math.max(1, fp.speedMul) * dt, 30 * sc * Math.max(1, fp.speedMul));
         pos.y = Math.max(t, pos.y - vy * dt);
       } else if (pos.y < t - 1e-3) {
         pos.y += (t - pos.y) * Math.min(1, 12 * dt);    // leo bậc / trồi lên mượt
@@ -202,6 +205,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
   const enter = () => {
     if (c.state.fpActive) return;
     c.state.anim = null; c.state.rollAnim = null;
+    c.state.fpScale = fpScaleFor(c.modelRadius);
     c.world.updateMatrixWorld(true);
     const camera = c.camera;
     fp.saved = {
@@ -215,9 +219,9 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     // Đặt người xem lên mặt đỡ gần nhất dưới tâm (sàn/địa hình) cao FP_EYE; không có thì ở ngay tâm.
     const eye = controls.target.clone();
     const ground = surfaceBelow(eye);
-    if (ground) eye.set(eye.x, ground.y + FP_EYE, eye.z);
+    if (ground) eye.set(eye.x, ground.y + FP_EYE * c.state.fpScale, eye.z);
     perspCamera.fov = FP_FOV;
-    perspCamera.near = FP_NEAR;
+    perspCamera.near = FP_NEAR * c.state.fpScale;
     perspCamera.far = Math.max(10000, c.modelRadius * 50);
     perspCamera.position.copy(eye);
     perspCamera.updateProjectionMatrix();

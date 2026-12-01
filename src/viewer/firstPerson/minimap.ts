@@ -46,6 +46,9 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
   let miniRetry: number | null = null;
 
   const enabled = () => !isLowMemoryDevice();
+  /** các kích thước dưới đây là ở cỡ công trình thật (m); co theo cỡ model như người xem (xem `fpScaleFor`) */
+  const scale = () => c.state.fpScale;
+  const half0 = () => MINI_HALF0 * scale();
 
   const show = () => {
     if (!enabled() || miniEl) return;
@@ -69,7 +72,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     miniFan = miniEl.querySelector('.mini-fan') as SVGPathElement | null;
     miniFanHalf = -1;
     miniPos = miniEl.querySelector('.mini-pos') as unknown as SVGGElement;
-    miniHalf = MINI_HALF0; miniOffX = 0; miniOffZ = 0; bake = null; miniLastBake = 0;
+    miniHalf = half0(); miniOffX = 0; miniOffZ = 0; bake = null; miniLastBake = 0;
 
     miniReset = document.createElement('button');
     miniReset.textContent = '◎';
@@ -90,7 +93,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     } as Partial<CSSStyleDeclaration>);
     miniEl.appendChild(miniInfo);
 
-    const resetMini = () => { miniHalf = MINI_HALF0; miniOffX = 0; miniOffZ = 0; miniDirty = true; };
+    const resetMini = () => { miniHalf = half0(); miniOffX = 0; miniOffZ = 0; miniDirty = true; };
     miniReset.addEventListener('click', e => { e.stopPropagation(); resetMini(); });
     miniReset.addEventListener('pointerdown', e => e.stopPropagation());
     miniEl.addEventListener('dblclick', e => { e.stopPropagation(); resetMini(); });
@@ -128,7 +131,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
       const r = miniEl!.getBoundingClientRect();
       const fx = (e.clientX - r.left) / r.width - 0.5, fy = (e.clientY - r.top) / r.height - 0.5;
       const oldHalf = miniHalf;
-      miniHalf = THREE.MathUtils.clamp(oldHalf * Math.pow(1.002, e.deltaY), 2, 400);
+      miniHalf = THREE.MathUtils.clamp(oldHalf * Math.pow(1.002, e.deltaY), 2 * scale(), 400 * scale());
       miniOffX += fx * 2 * (oldHalf - miniHalf);   // giữ điểm dưới con trỏ đứng yên
       miniOffZ += fy * 2 * (oldHalf - miniHalf);
       miniDirty = true;
@@ -153,11 +156,13 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     }
     const half = miniHalf * 2;                          // ảnh phủ vùng rộng gấp 2 vùng nhìn thấy -> đi bộ/pan được một đoạn không phải chụp lại
     miniCam.left = -half; miniCam.right = half; miniCam.top = half; miniCam.bottom = -half;
-    miniCam.position.set(cx, y + 500, cz);
+    const sc = scale();
+    miniCam.near = 0.1 * sc; miniCam.far = 5000 * sc;
+    miniCam.position.set(cx, y + 500 * sc, cz);
     miniCam.up.set(0, 0, -1);
     miniCam.lookAt(cx, y, cz);
     miniCam.updateProjectionMatrix();
-    miniClip.constant = y + 0.8;
+    miniClip.constant = y + 0.8 * sc;
     const prevClips = renderer.clippingPlanes;
     const prevBg = scene.background;
     const prevRT = renderer.getRenderTarget();
@@ -187,7 +192,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     if (!miniEl || !miniCtx || !miniCanvas) return;
     const p = perspCamera.position;
     const cx = p.x + miniOffX, cz = p.z + miniOffZ;
-    const stale = !bake || Math.abs(p.y - bake.y) > 1.0 || miniHalf > bake.vis * 1.8 || miniHalf < bake.vis / 2.2
+    const stale = !bake || Math.abs(p.y - bake.y) > 1.0 * scale() || miniHalf > bake.vis * 1.8 || miniHalf < bake.vis / 2.2
       || Math.max(Math.abs(cx - bake.cx), Math.abs(cz - bake.cz)) > bake.half - miniHalf;
     if (stale) {
       const wait = MINI_BAKE_GAP - (performance.now() - miniLastBake);
@@ -213,12 +218,12 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     }
     // vị trí người trên bản đồ (khi đã pan/zoom): 100 đơn vị viewBox = 2·miniHalf mét; màn hình xuống = +z
     miniPos?.setAttribute('transform', `translate(${((-miniOffX / (2 * miniHalf)) * 100).toFixed(2)} ${((-miniOffZ / (2 * miniHalf)) * 100).toFixed(2)})`);
-    if (miniReset) miniReset.style.opacity = miniHalf !== MINI_HALF0 || miniOffX || miniOffZ ? '1' : '0';
+    if (miniReset) miniReset.style.opacity = miniHalf !== half0() || miniOffX || miniOffZ ? '1' : '0';
     // Z của BÀN CHÂN theo toạ độ file (m)
     if (miniInfo) {
-      const foot = p.y - FP_EYE;                         // bàn chân = mắt − chiều cao người
+      const foot = p.y - FP_EYE * scale();                         // bàn chân = mắt − chiều cao người
       const elev = foot - c.world.position.y;
-      const txt = `Z = ${elev.toFixed(2)} m`;
+      const txt = `Z = ${elev.toFixed(scale() < 0.1 ? 4 : 2)} m`;
       if (miniInfo.textContent !== txt) miniInfo.textContent = txt;
     }
     // hướng nhìn (sin y, cos y) trong (x, z); màn hình: phải = +x, lên = −z  =>  góc cùng chiều kim đồng hồ = π − yaw

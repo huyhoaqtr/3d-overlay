@@ -1,3 +1,11 @@
+/** Model có bán kính (cạnh lớn nhất của hộp bao, m) từ ngần này trở lên thì coi là công trình cỡ thật (người = 1.65 m);
+ *  model nhỏ hơn thì người, tốc độ, bậc leo… co tỉ lệ theo (xem `fpScaleFor`) để đi bộ không "ảo". */
+export const FP_REF_RADIUS = 20;
+export const FP_MIN_SCALE = 1e-4;
+/** Hệ số co theo cỡ model (≤ 1). */
+export const fpScaleFor = (modelRadius: number) => Math.min(1, Math.max(FP_MIN_SCALE, modelRadius / FP_REF_RADIUS));
+
+/** Các hằng bên dưới là kích thước ở cỡ thật (m); nhân với `c.state.fpScale` khi dùng. */
 /** Độ cao mắt so với sàn (m) = chiều cao người xem. */
 export const FP_EYE = 1.65;
 /** Bậc cao tới mức này (m) thì leo lên được (cầu thang): tia bám sàn bắn từ (chân + FP_STEP). */

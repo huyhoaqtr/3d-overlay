@@ -118,6 +118,8 @@ export interface ViewerState {
   lastUIActionTime: number;
   /** đang ở chế độ 1st Person */
   fpActive: boolean;
+  /** hệ số co kích thước người/tốc độ của 1st Person theo cỡ model (1 = cỡ công trình thật, nhỏ hơn cho vật thể bé) */
+  fpScale: number;
 }
 
 export interface ViewerLights {

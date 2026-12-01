@@ -46,7 +46,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     orthoCamera,
     lights: base.lights,
     controls: base.controls,
-    state: { dirty: true, anim: null, rollAnim: null, lastUIActionTime: 0, fpActive: false },
+    state: { dirty: true, anim: null, rollAnim: null, lastUIActionTime: 0, fpActive: false, fpScale: 1 },
     world: base.world,
     anchored: false,
     layers: new Map(),

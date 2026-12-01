@@ -12,7 +12,7 @@
  *    world = OCS(normal) · (pos + Rz(angle) · S · v)   (Arbitrary Axis Algorithm của AutoCAD) */
 import * as THREE from 'three';
 import { views, scanTransforms, lastLE, scanExtents, scanSourceRecords } from './scan';
-import { detectUnitMM } from './units';
+import { detectUnitMM, inferUnitMM } from './units';
 import type { InsertParams, Instance, Part, Shell, VsfxModel } from './types';
 
 export interface IfcNode {
@@ -187,8 +187,8 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     markWindowGlass(parts, e.name);
     instances.push({ parts, M: lastM, name: e.name, group: lastGroup, handle: nodeHandleAfter(e.p) });
   }
-  const unitMM = (pre?.unitMM !== undefined ? pre.unitMM : detectUnitMM(raw)) ?? 1;
   const ext = pre?.ext ?? scanExtents(raw);
+  const unitMM = (pre?.unitMM !== undefined ? pre.unitMM : detectUnitMM(raw)) ?? inferUnitMM(ext);
   resolveBlockMatrices(ext, instances, blocks, unitMM);
   assignDbHandles(ext, instances, unitMM);
   return {

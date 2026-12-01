@@ -23,3 +23,25 @@ export function detectUnitMM(raw: Uint8Array): number | null {
 export function unitLabel(mm: number): string {
   return LABELS[mm] ?? `${mm} mm`;
 }
+
+/** File IFC KHÔNG có bản ghi đơn vị (vd file_10.vsfx): suy từ bảng extents (bbox world của từng đối tượng, theo đơn vị file).
+ *  Công trình mm luôn rộng hàng nghìn đơn vị; nếu cả mô hình chỉ rộng < 1 000 đơn vị thì không thể là mm (< 1 m) mà là MÉT
+ *  (file_10: 315 × 42 × 15 đơn vị, các ô cửa 1.6 × 0.8 → mét). Không có bảng extents thì giữ mặc định mm. */
+export function inferUnitMM(ext: { bb: number[] }[]): number {
+  if (!ext.length) return 1;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  let used = 0;
+  for (const { bb } of ext) {
+    // scanExtents có thể nhặt nhầm vài mục rác (file_10: một mục toạ độ 5e9) — bỏ mục có toạ độ ≥ 1e5; công trình mm lớn vẫn còn
+    // nhiều mục hợp lệ rộng hàng nghìn đơn vị nên quyết định "nhỏ hay không" không đổi.
+    if (bb.some(v => Math.abs(v) >= 1e5)) continue;
+    used++;
+    for (let i = 0; i < 3; i++) {
+      if (bb[i] < mn[i]) mn[i] = bb[i];
+      if (bb[3 + i] > mx[i]) mx[i] = bb[3 + i];
+    }
+  }
+  if (!used) return 1;
+  const size = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
+  return size > 0 && size < 1000 ? 1000 : 1;
+}
