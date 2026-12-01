@@ -32,9 +32,9 @@ export function inferUnitMM(ext: { bb: number[] }[]): number {
   const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
   let used = 0;
   for (const { bb } of ext) {
-    // scanExtents có thể nhặt nhầm vài mục rác (file_10: một mục toạ độ 5e9) — bỏ mục có toạ độ ≥ 1e5; công trình mm lớn vẫn còn
-    // nhiều mục hợp lệ rộng hàng nghìn đơn vị nên quyết định "nhỏ hay không" không đổi.
-    if (bb.some(v => Math.abs(v) >= 1e5)) continue;
+    // scanExtents có thể nhặt nhầm vài mục rác (file_10: một mục toạ độ 5e9) — bỏ mục toạ độ ≥ 1e8 (không dùng 1e5 vì công trình mm như file_14 ở toạ độ 3e5)
+    if (bb.some(v => !Number.isFinite(v) || Math.abs(v) >= 1e8)) continue;
+    if (bb[3] - bb[0] <= 0 && bb[4] - bb[1] <= 0 && bb[5] - bb[2] <= 0) continue;
     used++;
     for (let i = 0; i < 3; i++) {
       if (bb[i] < mn[i]) mn[i] = bb[i];
