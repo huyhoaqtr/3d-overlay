@@ -147,6 +147,7 @@ export function applyViewpoint(c: ViewerContext, vp: Viewpoint) {
   }
 
   if (vp.orthogonal_camera) {
+    if (c.state.fpActive) c.firstPerson.exit();
     const oc = vp.orthogonal_camera;
     c.setActiveCamera(c.orthoCamera);
     const eye = toWorld(oc.view_point);
@@ -184,6 +185,8 @@ export function applyViewpoint(c: ViewerContext, vp: Viewpoint) {
     c.perspCamera.updateProjectionMatrix();
     c.controls.target.copy(target);
     c.controls.update();
+    if (c.state.fpActive) c.firstPerson.syncFromCamera();
+    else c.firstPerson.enter(true);
     c.invalidate();
   }
 }

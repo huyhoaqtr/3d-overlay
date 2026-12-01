@@ -7,6 +7,20 @@ interface ViewCubeControlsProps {
   onRoll: (dir: 'ccw' | 'cw') => void;
 }
 
+const pt = (r: number, deg: number) => {
+  const a = (deg * Math.PI) / 180;
+  return `${(65 + r * Math.sin(a)).toFixed(2)} ${(65 - r * Math.cos(a)).toFixed(2)}`;
+};
+
+/** Đường viền mũi tên cong dạng dải (Autodesk ViewCube): từ góc `from` tới `head`, đầu nhọn tại `tip` (góc tính từ đỉnh 12h theo chiều kim đồng hồ). */
+function rollArcPath(from: number, head: number, tip: number): string {
+  const R0 = 62, R1 = 66.5, H0 = 59.25, H1 = 69.25, RM = 64.25;
+  const cw = tip > from ? 1 : 0;
+  return cw
+    ? `M ${pt(R0, from)} A ${R0} ${R0} 0 0 1 ${pt(R0, head)} L ${pt(H0, head)} L ${pt(RM, tip)} L ${pt(H1, head)} L ${pt(R1, head)} A ${R1} ${R1} 0 0 0 ${pt(R1, from)} Z`
+    : `M ${pt(R1, from)} A ${R1} ${R1} 0 0 0 ${pt(R1, head)} L ${pt(H1, head)} L ${pt(RM, tip)} L ${pt(H0, head)} L ${pt(R0, head)} A ${R0} ${R0} 0 0 1 ${pt(R0, from)} Z`;
+}
+
 export const ViewCubeControls: React.FC<ViewCubeControlsProps> = ({
   alignedFace,
   hidden,
@@ -116,68 +130,35 @@ export const ViewCubeControls: React.FC<ViewCubeControlsProps> = ({
         </svg>
       </button>
 
-      {/* 3. Two Curved Roll Arrows (Top-Right, curving along the compass circle) */}
-      <div className={`cube-roll-group ${isAligned ? 'is-visible' : ''}`}>
-        {/* Roll CCW (left curved arrow) */}
-        <button
-          className="cube-roll-btn ccw"
+      {/* 3. Two Curved Roll Arrows (Top-Right, hugging the compass circle) */}
+      <svg
+        className={`cube-roll-group ${isAligned ? 'is-visible' : ''}`}
+        width="130"
+        height="130"
+        viewBox="0 0 130 130"
+        style={{ overflow: 'visible' }}
+      >
+        <g
+          className="cube-roll-item"
           onPointerDown={stopEvents}
           onPointerUp={stopEvents}
-          onClick={(e) => {
-            stopEvents(e);
-            onRoll('ccw');
-          }}
-          title="Xoay ngược chiều kim đồng hồ 90°"
-          aria-label="Xoay ngược chiều kim đồng hồ 90°"
-          tabIndex={isAligned ? 0 : -1}
+          onClick={(e) => { stopEvents(e); onRoll('ccw'); }}
         >
-          <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-            <path
-              d="M 18 16 A 13 13 0 0 0 6 7"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
-            <polygon
-              points="2,7.5 7.5,3.5 7.5,10"
-              fill="currentColor"
-              stroke="currentColor"
-              strokeWidth="0.8"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-
-        {/* Roll CW (right curved arrow) */}
-        <button
-          className="cube-roll-btn cw"
+          <title>Xoay ngược chiều kim đồng hồ 90°</title>
+          <path className="cube-roll-hit" d={rollArcPath(42, 23, 13)} />
+          <path className="cube-roll-arc" d={rollArcPath(42, 23, 13)} />
+        </g>
+        <g
+          className="cube-roll-item"
           onPointerDown={stopEvents}
           onPointerUp={stopEvents}
-          onClick={(e) => {
-            stopEvents(e);
-            onRoll('cw');
-          }}
-          title="Xoay theo chiều kim đồng hồ 90°"
-          aria-label="Xoay theo chiều kim đồng hồ 90°"
-          tabIndex={isAligned ? 0 : -1}
+          onClick={(e) => { stopEvents(e); onRoll('cw'); }}
         >
-          <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-            <path
-              d="M 6 6 A 13 13 0 0 1 15 17"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
-            <polygon
-              points="16,20.5 12,15 18,15.5"
-              fill="currentColor"
-              stroke="currentColor"
-              strokeWidth="0.8"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-      </div>
+          <title>Xoay theo chiều kim đồng hồ 90°</title>
+          <path className="cube-roll-hit" d={rollArcPath(48, 67, 77)} />
+          <path className="cube-roll-arc" d={rollArcPath(48, 67, 77)} />
+        </g>
+      </svg>
     </div>
   );
 };

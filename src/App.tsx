@@ -74,7 +74,6 @@ export default function App() {
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [alignedFace, setAlignedFace] = useState<string | null>(null);
   const [viewpoints, setViewpoints] = useState<Viewpoint[]>([]);
-  const [activeViewpointGuid, setActiveViewpointGuid] = useState<string | null>(null);
   const [fillColor, setFillColor] = useState('#ef4444');
   const [measureUnit, setMeasureUnit] = useState<MeasureUnit>('m');
   const [measurePrecision, setMeasurePrecision] = useState<MeasurePrecision>('Auto');
@@ -140,7 +139,6 @@ export default function App() {
       setSectionType(null);
       setExplode(0);
       setHasHidden(false);
-      setActiveViewpointGuid(null);
     }
     const client = new VsfxWorkerClient();
     clients.current.set(key, client);
@@ -366,11 +364,10 @@ export default function App() {
             onOpenFile={openFile}
             currentModelName={primaryLayer?.name || source || 'demo1.rvt'}
             viewpoints={viewpoints}
-            activeViewpointGuid={activeViewpointGuid}
             onSelectViewpoint={vp => {
-              setActiveViewpointGuid(vp.guid);
-              if (vp.orthogonal_camera) setFirstPerson(false);
+              const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
               viewerRef.current?.applyViewpoint?.(vp);
+              setFirstPerson(isPersp);
               if (vp.viewer_state) {
                 setSectionType(vp.viewer_state.section?.type ?? null);
                 setExplode(vp.viewer_state.explode ?? 0);
@@ -382,11 +379,9 @@ export default function App() {
               const vp = viewerRef.current?.captureViewpoint?.(`Viewpoint #${viewpoints.length + 1}`);
               if (!vp) return;
               setViewpoints(prev => [...prev, vp]);
-              setActiveViewpointGuid(vp.guid);
             }}
             onDeleteViewpoint={guid => {
               setViewpoints(prev => prev.filter(v => v.guid !== guid));
-              if (activeViewpointGuid === guid) setActiveViewpointGuid(null);
             }}
           />
         )}
@@ -467,7 +462,6 @@ export default function App() {
             const vp = viewerRef.current?.captureViewpoint?.(`Viewpoint #${viewpoints.length + 1}`);
             if (!vp) return;
             setViewpoints(prev => [...prev, vp]);
-            setActiveViewpointGuid(vp.guid);
           }}
         />
       </main>

@@ -17,7 +17,6 @@ interface ViewsPanelProps {
   onOpenFile?: (file: File) => void;
   currentModelName?: string;
   viewpoints?: Viewpoint[];
-  activeViewpointGuid?: string | null;
   onSelectViewpoint?: (vp: Viewpoint) => void;
   onSaveViewpoint?: () => void;
   onDeleteViewpoint?: (guid: string) => void;
@@ -31,7 +30,6 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
   onOpenFile,
   currentModelName,
   viewpoints = [],
-  activeViewpointGuid = null,
   onSelectViewpoint,
   onSaveViewpoint,
   onDeleteViewpoint,
@@ -179,18 +177,17 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
               <div className="accordion-content">
                 {filteredViewpoints.map((vp, idx) => {
                   const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
-                  const isActive = activeViewpointGuid === vp.guid;
                   const label = vp.description?.trim() || `Viewpoint #${idx + 1}`;
                   return (
                     <div
                       key={vp.guid}
-                      className={`view-item-row ${isActive ? 'selected' : ''}`}
+                      className="view-item-row"
                       onClick={() => onSelectViewpoint?.(vp)}
                       title={`${label} (${isPersp ? 'Perspective' : 'Orthogonal'})`}
                     >
                       <EyeIcon size={15} className="item-icon" />
                       <span className="item-title">#{idx + 1} · {label}</span>
-                      <span className="active-badge" style={{ opacity: isActive ? 1 : 0.7 }}>
+                      <span className="active-badge" style={{ opacity: 0.75 }}>
                         {isPersp ? 'Persp' : 'Ortho'}
                       </span>
                       {vp.viewer_state && onDeleteViewpoint && (

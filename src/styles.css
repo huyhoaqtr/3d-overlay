@@ -316,6 +316,15 @@ body,
   height: 130px;
   pointer-events: none;
   z-index: 25;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.viewcube-overlay-container button,
+.viewcube-overlay-container svg,
+.viewcube-overlay-container g,
+.viewcube-overlay-container path {
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
 }
 
 /* Home Button */
@@ -349,7 +358,8 @@ body,
   position: absolute;
   background: none;
   border: none;
-  padding: 0;
+  padding: 5px;
+  touch-action: manipulation;
   cursor: pointer;
   pointer-events: none;
   color: #64748b;
@@ -371,8 +381,15 @@ body,
   color: var(--autodesk-blue-active);
 }
 
+.cube-arrow-btn:focus,
+.cube-arrow-btn:focus-visible,
+.cube-arrow-btn:active {
+  background: none;
+  outline: none;
+}
+
 .cube-arrow-btn.up {
-  top: 27px;
+  top: 22px;
   left: 50%;
   transform: translateX(-50%);
 }
@@ -381,7 +398,7 @@ body,
 }
 
 .cube-arrow-btn.down {
-  bottom: 27px;
+  bottom: 22px;
   left: 50%;
   transform: translateX(-50%);
 }
@@ -390,7 +407,7 @@ body,
 }
 
 .cube-arrow-btn.left {
-  left: 27px;
+  left: 22px;
   top: 50%;
   transform: translateY(-50%);
 }
@@ -399,7 +416,7 @@ body,
 }
 
 .cube-arrow-btn.right {
-  right: 27px;
+  right: 22px;
   top: 50%;
   transform: translateY(-50%);
 }
@@ -407,14 +424,10 @@ body,
   transform: translateY(-50%) scale(1.25);
 }
 
-/* Curved Roll Arrows in top-right */
+/* Curved Roll Arrows (Autodesk style, ôm cung tròn góc trên phải ViewCube) */
 .cube-roll-group {
   position: absolute;
-  top: -10px;
-  right: -6px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  inset: 0;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.2s ease;
@@ -422,29 +435,37 @@ body,
 
 .cube-roll-group.is-visible {
   opacity: 1;
+}
+
+.cube-roll-item {
+  pointer-events: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.cube-roll-group.is-visible .cube-roll-item {
   pointer-events: auto;
 }
 
-.cube-roll-btn {
-  width: 24px;
-  height: 24px;
-  background: none;
-  border: none;
-  padding: 0;
-  color: #64748b;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.8;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.08));
-  transition: all 0.15s ease;
+.cube-roll-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+  stroke-linecap: round;
 }
 
-.cube-roll-btn:hover {
-  opacity: 1;
-  color: var(--autodesk-blue-active);
-  transform: scale(1.2);
+.cube-roll-arc {
+  fill: var(--surface-header, #e2e8f0);
+  stroke: var(--border-strong, #94a3b8);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.1));
+  transition: fill 0.15s ease, stroke 0.15s ease;
+}
+
+.cube-roll-item:hover .cube-roll-arc {
+  fill: var(--autodesk-blue-active, #0696d7);
+  stroke: var(--autodesk-blue-active, #0696d7);
 }
 
 /* Context Menu Button at bottom-right */
@@ -1545,12 +1566,6 @@ body,
     flex-shrink: 0;
   }
 
-  /* ViewCube: tinh chỉnh vị trí */
-  .viewcube-overlay-container {
-    top: 50px;
-    right: 12px;
-  }
-
   /* Selection HUD */
   .selection-hud-pill {
     top: 8px;
@@ -1661,12 +1676,6 @@ body,
 
   .hud-btn {
     padding: 4px 6px;
-  }
-
-  /* ViewCube overlay */
-  .viewcube-overlay-container {
-    top: 10px;
-    right: 8px;
   }
 
   /* Modal */

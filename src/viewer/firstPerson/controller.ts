@@ -6,6 +6,7 @@ import {
 } from './constants';
 import { createMinimap } from './minimap';
 import { createSpeedToast } from './speedToast';
+import { createTouchControls } from './touchControls';
 
 /**
  * 1st Person: mô phỏng người đi bộ. Camera perspective đặt ở độ cao mắt FP_EYE trong mô hình, near rất nhỏ để đi vào trong
@@ -15,7 +16,9 @@ import { createSpeedToast } from './speedToast';
  * (Orthographic từng thử: tiến lên chỉ như cắt mô hình, không có phối cảnh.)
  */
 export interface FirstPersonController {
-  enter(): void;
+  enter(keepView?: boolean): void;
+  /** đồng bộ lại yaw/pitch khi camera perspective bị đổi từ bên ngoài (vd áp viewpoint) */
+  syncFromCamera(): void;
   exit(): void;
   /** một bước mô phỏng (gọi mỗi khung hình khi đang ở 1st Person) */
   step(now: number): void;
@@ -36,6 +39,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     pitch: 0,
     last: 0,
     dragging: false,
+    lookPointerId: null as number | null,
     lx: 0,
     ly: 0,
     keys: new Set<string>(),
@@ -48,6 +52,12 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
 
   const minimap = createMinimap(c, () => fp.yaw);
   const toast = createSpeedToast(c.el);
+  const adjustSpeed = (up: boolean) => {
+    fp.speedMul = THREE.MathUtils.clamp(fp.speedMul * (up ? 1.25 : 1 / 1.25), 0.1, 20);
+    const v = FP_WALK_SPEED * c.state.fpScale * fp.speedMul;
+    toast.show(`Tốc độ đi: ${v >= 0.1 ? v.toFixed(1) : v.toPrecision(2)} m/s (×${fp.speedMul.toFixed(2)})`);
+  };
+  const touch = createTouchControls(c.el, adjustSpeed, () => c.invalidate());
 
   // ---- hướng nhìn
   const dir = new THREE.Vector3();
@@ -70,10 +80,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     const k = e.key.toLowerCase();
     if (k === '+' || k === '=' || k === 'add' || k === '-' || k === '_' || k === 'subtract') {
       // + / - đổi tốc độ di chuyển (nhân 1.25 mỗi lần), hiện nhãn tốc độ tạm thời
-      const up = k === '+' || k === '=' || k === 'add';
-      fp.speedMul = THREE.MathUtils.clamp(fp.speedMul * (up ? 1.25 : 1 / 1.25), 0.1, 20);
-      const v = FP_WALK_SPEED * c.state.fpScale * fp.speedMul;
-      toast.show(`Tốc độ đi: ${v >= 0.1 ? v.toFixed(1) : v.toPrecision(2)} m/s (×${fp.speedMul.toFixed(2)})`);
+      adjustSpeed(k === '+' || k === '=' || k === 'add');
       e.preventDefault();
       return;
     }
@@ -90,21 +97,24 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
   };
   const onBlur = () => fp.keys.clear();
 
-  // ---- chuột: kéo = quay đầu
+  // ---- chuột / chạm: kéo = quay đầu (theo dõi riêng pointerId để dùng song song với joystick cảm ứng)
   const onPointerDown = (e: PointerEvent) => {
     const rect = dom.getBoundingClientRect();
-    if (e.button !== 0 || cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top)) return;
-    fp.dragging = true; fp.lx = e.clientX; fp.ly = e.clientY;
+    if ((e.pointerType === 'mouse' && e.button !== 0) || cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top)) return;
+    if (fp.lookPointerId !== null) return;
+    fp.dragging = true; fp.lookPointerId = e.pointerId; fp.lx = e.clientX; fp.ly = e.clientY;
   };
   const onPointerMove = (e: PointerEvent) => {
-    if (!fp.dragging) return;
+    if (!fp.dragging || e.pointerId !== fp.lookPointerId) return;
     const dx = e.clientX - fp.lx, dy = e.clientY - fp.ly;
     fp.lx = e.clientX; fp.ly = e.clientY;
     fp.yaw += dx * FP_LOOK_SENS;
     fp.pitch = THREE.MathUtils.clamp(fp.pitch + dy * FP_LOOK_SENS, -FP_PITCH_LIMIT, FP_PITCH_LIMIT);
     applyView();
   };
-  const onPointerUp = () => { fp.dragging = false; };
+  const onPointerUp = (e: PointerEvent) => {
+    if (e.pointerId === fp.lookPointerId) { fp.dragging = false; fp.lookPointerId = null; }
+  };
 
   // ---- bám sàn: bắn tia xuống từ (chân + step) — bậc cao tới FP_STEP thì leo lên được (cầu thang), sàn thấp hơn thì
   // hạ xuống; tia xuất phát từ gần chân nên không trúng trần/mái phía trên đầu.
@@ -139,8 +149,11 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     const pos = perspCamera.position;
     const k = fp.keys;
     const fast = k.has('shift') ? 3 : 1;
-    const move = k.has('w') || k.has('s') || k.has('a') || k.has('d') || k.has('arrowup') || k.has('arrowdown') || k.has('arrowleft') || k.has('arrowright');
-    const vert = k.has('e') || k.has('q');
+    const tm = touch.move;
+    const keyMove = k.has('w') || k.has('s') || k.has('a') || k.has('d') || k.has('arrowup') || k.has('arrowdown') || k.has('arrowleft') || k.has('arrowright');
+    const move = keyMove || tm.x !== 0 || tm.y !== 0;
+    const vertUp = k.has('e') || touch.up, vertDown = k.has('q') || touch.down;
+    const vert = vertUp || vertDown;
     if (move) {
       const speed = FP_WALK_SPEED * sc * fp.speedMul * fast * dt; // Shift = chạy
       // đi theo mặt phẳng ngang (không bay theo hướng ngẩng/cúi)
@@ -150,12 +163,14 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
       if (k.has('s') || k.has('arrowdown')) pos.addScaledVector(walk, -speed);
       if (k.has('d') || k.has('arrowright')) pos.addScaledVector(right, speed);
       if (k.has('a') || k.has('arrowleft')) pos.addScaledVector(right, -speed);
+      if (tm.y !== 0) pos.addScaledVector(walk, speed * tm.y);
+      if (tm.x !== 0) pos.addScaledVector(right, speed * tm.x);
     }
     if (vert) {
-      // E nâng / Q hạ độ cao mắt, Q cho phép chìm xuyên sàn; khi thả phím mới xét lại sàn (xem dưới)
+      // E/▲ nâng, Q/▼ hạ độ cao mắt (cho phép chìm xuyên sàn; khi thả mới xét lại sàn)
       const v = FP_VERT_SPEED * sc * fp.speedMul * fast * dt;
-      if (k.has('e')) pos.y += v;
-      if (k.has('q')) { pos.y -= v; sunk = true; }
+      if (vertUp) pos.y += v;
+      if (vertDown) { pos.y -= v; sunk = true; }
       vy = 0; pending = true; air = false;
       applyView();
       return;
@@ -202,7 +217,20 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     return best;
   };
 
-  const enter = () => {
+  const syncFromCamera = () => {
+    const d = perspCamera.getWorldDirection(new THREE.Vector3());
+    fp.yaw = Math.atan2(d.x, d.z);
+    fp.pitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(d.y, -1, 1)), -FP_PITCH_LIMIT, FP_PITCH_LIMIT);
+    perspCamera.near = FP_NEAR * c.state.fpScale;
+    perspCamera.far = Math.max(10000, c.modelRadius * 50);
+    perspCamera.updateProjectionMatrix();
+    targetY = perspCamera.position.y;
+    vy = 0; air = false; pending = false; sunk = false; popping = false;
+    fp.last = performance.now();
+    applyView();
+  };
+
+  const enter = (keepView = false) => {
     if (c.state.fpActive) return;
     c.state.anim = null; c.state.rollAnim = null;
     c.state.fpScale = fpScaleFor(c.modelRadius);
@@ -215,21 +243,26 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     if (camera === perspCamera) { fp.saved.pos.copy(perspCamera.position); }
     const d = camera.getWorldDirection(new THREE.Vector3());
     fp.yaw = Math.atan2(d.x, d.z);
-    fp.pitch = 0; // bắt đầu nhìn ngang
-    // Đặt người xem lên mặt đỡ gần nhất dưới tâm (sàn/địa hình) cao FP_EYE; không có thì ở ngay tâm.
-    const eye = controls.target.clone();
-    const ground = surfaceBelow(eye);
-    if (ground) eye.set(eye.x, ground.y + FP_EYE * c.state.fpScale, eye.z);
-    perspCamera.fov = FP_FOV;
+    fp.pitch = keepView
+      ? THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(d.y, -1, 1)), -FP_PITCH_LIMIT, FP_PITCH_LIMIT)
+      : 0; // mặc định nhìn ngang
+    if (!keepView) {
+      // Đặt người xem lên mặt đỡ gần nhất dưới tâm (sàn/địa hình) cao FP_EYE; không có thì ở ngay tâm.
+      const eye = controls.target.clone();
+      const ground = surfaceBelow(eye);
+      if (ground) eye.set(eye.x, ground.y + FP_EYE * c.state.fpScale, eye.z);
+      perspCamera.fov = FP_FOV;
+      perspCamera.position.copy(eye);
+    }
     perspCamera.near = FP_NEAR * c.state.fpScale;
     perspCamera.far = Math.max(10000, c.modelRadius * 50);
-    perspCamera.position.copy(eye);
     perspCamera.updateProjectionMatrix();
     setActiveCamera(c, perspCamera);
     controls.enabled = false;
     c.state.fpActive = true;
     minimap.show();
-    targetY = eye.y;
+    touch.show();
+    targetY = perspCamera.position.y;
     vy = 0; air = false; pending = false; sunk = false; popping = false;
     cubeNav.visible = false;
     if (cubeNav.isHovering) cubeNav.setHover(null);
@@ -247,9 +280,11 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     if (!c.state.fpActive) return;
     c.state.fpActive = false;
     minimap.hide();
+    touch.hide();
     toast.hide();
     cubeNav.visible = true;
     fp.dragging = false;
+    fp.lookPointerId = null;
     fp.keys.clear();
     dom.removeEventListener('pointerdown', onPointerDown);
     window.removeEventListener('pointermove', onPointerMove);
@@ -276,12 +311,14 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
 
   return {
     enter,
+    syncFromCamera,
     exit,
     step,
     drawMinimapIfDirty: minimap.drawIfDirty,
     drawMinimap: minimap.draw,
     dispose() {
       exit();
+      touch.dispose();
       toast.dispose();
     },
   };

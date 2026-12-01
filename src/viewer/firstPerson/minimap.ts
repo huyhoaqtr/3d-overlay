@@ -45,7 +45,9 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
   let miniLastBake = 0;
   let miniRetry: number | null = null;
 
-  const enabled = () => !isLowMemoryDevice();
+  const lowMem = isLowMemoryDevice();
+  const miniSize = lowMem ? 124 : MINI_SIZE;
+  const bakePx = lowMem ? 320 : MINI_BAKE_PX;
   /** chữ ký các mặt phẳng cắt của cảnh chính (Section): đổi thì ảnh mặt bằng đã chụp không còn đúng */
   const clipSig = () => renderer.clippingPlanes.map(p => `${p.normal.x.toFixed(3)},${p.normal.y.toFixed(3)},${p.normal.z.toFixed(3)},${p.constant.toFixed(2)}`).join('|');
   /** các kích thước dưới đây là ở cỡ công trình thật (m); co theo cỡ model như người xem (xem `fpScaleFor`) */
@@ -53,17 +55,17 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
   const half0 = () => MINI_HALF0 * scale();
 
   const show = () => {
-    if (!enabled() || miniEl) return;
+    if (miniEl) return;
     miniEl = document.createElement('div');
     Object.assign(miniEl.style, {
-      position: 'absolute', top: `${MINI_MARGIN}px`, right: `${MINI_MARGIN}px`, width: `${MINI_SIZE}px`, height: `${MINI_SIZE}px`,
+      position: 'absolute', top: `${MINI_MARGIN}px`, right: `${MINI_MARGIN}px`, width: `${miniSize}px`, height: `${miniSize}px`,
       border: '2px solid var(--border-strong)', borderRadius: '6px', boxShadow: 'var(--shadow-subbar)',
       pointerEvents: 'auto', cursor: 'grab', touchAction: 'none', zIndex: '20', boxSizing: 'border-box', overflow: 'hidden',
       background: MINI_BG,
     } as Partial<CSSStyleDeclaration>);
     miniCanvas = document.createElement('canvas');
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    miniCanvas.width = miniCanvas.height = Math.round(MINI_SIZE * dpr);
+    miniCanvas.width = miniCanvas.height = Math.round(miniSize * dpr);
     Object.assign(miniCanvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none' } as Partial<CSSStyleDeclaration>);
     miniCtx = miniCanvas.getContext('2d');
     miniEl.appendChild(miniCanvas);
@@ -111,7 +113,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     });
     miniEl.addEventListener('pointermove', e => {
       if (!drag) return;
-      const mpp = (2 * miniHalf) / MINI_SIZE; // mét / px
+      const mpp = (2 * miniHalf) / miniSize; // mét / px
       miniOffX -= (e.clientX - drag.x) * mpp;
       miniOffZ -= (e.clientY - drag.y) * mpp;
       drag = { x: e.clientX, y: e.clientY };
@@ -151,7 +153,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
 
   /** chụp mặt bằng quanh (cx, cz) ở độ cao mắt y vào ảnh 2D — render 3D MỘT lần, không chiếm màn hình chính */
   const doBake = (cx: number, cz: number, y: number) => {
-    const W = MINI_BAKE_PX;
+    const W = bakePx;
     if (!miniRT) {
       miniRT = new THREE.WebGLRenderTarget(W, W, { depthBuffer: true });
       miniRT.texture.colorSpace = THREE.SRGBColorSpace; // render vào target cần tự mã hoá sRGB
@@ -216,8 +218,9 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
       ctx2.imageSmoothingQuality = 'high';
       ctx2.drawImage(miniBake, x, y, 2 * bake.half * k, 2 * bake.half * k);
     }
-    // hình quạt = góc nhìn ngang thật của camera (fov dọc + tỉ lệ khung)
-    const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(perspCamera.fov) / 2) * perspCamera.aspect);
+    // hình quạt = góc nhìn ngang của camera, nới rộng hơn một chút (tối thiểu ±32° trên màn hình dọc) để dễ quan sát hướng nhìn
+    const rawHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(perspCamera.fov) / 2) * perspCamera.aspect);
+    const half = Math.min(THREE.MathUtils.degToRad(65), Math.max(THREE.MathUtils.degToRad(32), rawHalf * 1.25));
     if (miniFan && Math.abs(half - miniFanHalf) > 1e-3) {
       miniFanHalf = half;
       const R = 52, sx = (R * Math.sin(half)).toFixed(1), sy = (-R * Math.cos(half)).toFixed(1);
