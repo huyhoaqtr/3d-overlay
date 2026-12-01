@@ -24,24 +24,19 @@ export function unitLabel(mm: number): string {
   return LABELS[mm] ?? `${mm} mm`;
 }
 
-/** File IFC KHÔNG có bản ghi đơn vị (vd file_10.vsfx): suy từ bảng extents (bbox world của từng đối tượng, theo đơn vị file).
- *  Công trình mm luôn rộng hàng nghìn đơn vị; nếu cả mô hình chỉ rộng < 1 000 đơn vị thì không thể là mm (< 1 m) mà là MÉT
- *  (file_10: 315 × 42 × 15 đơn vị, các ô cửa 1.6 × 0.8 → mét). Không có bảng extents thì giữ mặc định mm. */
+/** File IFC KHÔNG có bản ghi đơn vị (vd file_10.vsfx, file_12.vsfx): suy từ bảng extents (bbox của từng đối tượng, theo đơn vị file).
+ *  Dùng phân vị 90% (p90) kích thước từng đối tượng để miễn nhiễm với vài mục rác toạ độ/kích thước lớn (vd file_12 có 8 mục rác ~2000–4800,
+ *  file_10 có mục 5e9) lẫn công trình mm đặt ở toạ độ lớn (file_14 ở ~3e5). Hệ mét: p90 ~9–24; hệ mm: p90 hàng nghìn. */
 export function inferUnitMM(ext: { bb: number[] }[]): number {
   if (!ext.length) return 1;
-  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-  let used = 0;
+  const sizes: number[] = [];
   for (const { bb } of ext) {
-    // scanExtents có thể nhặt nhầm vài mục rác (file_10: một mục toạ độ 5e9) — bỏ mục toạ độ ≥ 1e8 (không dùng 1e5 vì công trình mm như file_14 ở toạ độ 3e5)
     if (bb.some(v => !Number.isFinite(v) || Math.abs(v) >= 1e8)) continue;
-    if (bb[3] - bb[0] <= 0 && bb[4] - bb[1] <= 0 && bb[5] - bb[2] <= 0) continue;
-    used++;
-    for (let i = 0; i < 3; i++) {
-      if (bb[i] < mn[i]) mn[i] = bb[i];
-      if (bb[3 + i] > mx[i]) mx[i] = bb[3 + i];
-    }
+    const s = Math.max(bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]);
+    if (s > 0) sizes.push(s);
   }
-  if (!used) return 1;
-  const size = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
-  return size > 0 && size < 1000 ? 1000 : 1;
+  if (!sizes.length) return 1;
+  sizes.sort((a, b) => a - b);
+  const p90 = sizes[Math.floor(sizes.length * 0.9)];
+  return p90 < 500 ? 1000 : 1;
 }
