@@ -9,6 +9,12 @@ import type { MeshData, SelectionInfo, Vec3 } from '../vsfx';
 import { CubeNavigator } from './viewport/cubeNavigator';
 import type { NavCommand, SectionType } from '../types/ui';
 import type { Viewpoint } from '../types/viewpoint';
+import {
+  MeasureManager,
+  type MeasurePrecision,
+  type MeasureState,
+  type MeasureUnit,
+} from '../measure/measureManager';
 
 /** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
 export interface ViewLayer {
@@ -46,6 +52,9 @@ export interface ViewerHandle {
   fillSelected?(color: number): void;
   clearSelectedColor?(): void;
   clearAllColors?(): void;
+  finishMeasure?(): void;
+  deleteSelectedMeasure?(): void;
+  clearAllMeasures?(): void;
 }
 
 interface Props {
@@ -58,11 +67,14 @@ interface Props {
   contrast: number;
   navCommand?: NavCommand;
   sectionType?: SectionType;
+  measureUnit?: MeasureUnit;
+  measurePrecision?: MeasurePrecision;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
   onLayerSize?: (key: number, size: Vec3) => void;
   onSelect?: (info: SelectionInfo | null) => void;
   onHiddenChange?: (hasHidden: boolean) => void;
   onFaceAlignedChange?: (face: string | null) => void;
+  onMeasureStateChange?: (state: MeasureState) => void;
 }
 
 interface LayerState {
@@ -99,6 +111,7 @@ interface ViewerContext {
   snapView: (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration?: number) => void;
   stepView: (dir: 'up' | 'down' | 'left' | 'right') => void;
   rollView: (dir: 'ccw' | 'cw') => void;
+  measure: MeasureManager;
 }
 
 const CLICK_SLOP_PX = 5;
@@ -107,15 +120,32 @@ const CLICK_SLOP_PX = 5;
  * tất cả quy về mét trong một gốc chung để chồng lên nhau. Chọn xuyên mọi layer (giao điểm gần nhất). Chỉ render khi
  * có thay đổi (camera, kích thước, tùy chọn, chọn/ẩn) nên lúc đứng yên GPU nghỉ. */
 const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
-  { layers, highlightKey, edges, light, contrast, navCommand = 'orbit', sectionType = null, onLayerSize, onSelect, onHiddenChange, onFaceAlignedChange }, ref,
+  {
+    layers,
+    highlightKey,
+    edges,
+    light,
+    contrast,
+    navCommand = 'orbit',
+    sectionType = null,
+    measureUnit = 'm',
+    measurePrecision = 'Auto',
+    onLayerSize,
+    onSelect,
+    onHiddenChange,
+    onFaceAlignedChange,
+    onMeasureStateChange,
+  },
+  ref,
 ) {
   const mountRef = useRef<HTMLDivElement>(null);
+  const measureLayerRef = useRef<HTMLDivElement>(null);
   const fpsRef = useRef<HTMLSpanElement>(null);
   const fpsDotRef = useRef<HTMLSpanElement>(null);
   const ctx = useRef<ViewerContext | null>(null);
   // callback giữ trong ref để đổi callback không làm dựng lại scene
-  const cbs = useRef({ onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange });
-  cbs.current = { onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange };
+  const cbs = useRef({ onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange, onMeasureStateChange });
+  cbs.current = { onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange, onMeasureStateChange };
 
   const reportHidden = () => {
     const c = ctx.current;
@@ -187,6 +217,9 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     fillSelected: color => handleRef.current.fillSelected?.(color),
     clearSelectedColor: () => handleRef.current.clearSelectedColor?.(),
     clearAllColors: () => handleRef.current.clearAllColors?.(),
+    finishMeasure: () => handleRef.current.finishMeasure?.(),
+    deleteSelectedMeasure: () => handleRef.current.deleteSelectedMeasure?.(),
+    clearAllMeasures: () => handleRef.current.clearAllMeasures?.(),
   }), []);
 
   // --- khởi tạo / dọn dẹp
@@ -571,8 +604,26 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         capGroup.add(capMesh);
       }
     };
+    const measureOverlayEl = measureLayerRef.current!;
+    const measure = new MeasureManager(
+      measureOverlayEl,
+      () => {
+        const cur = ctx.current;
+        if (!cur) return null;
+        return {
+          camera: cur.camera,
+          layers: [...cur.layers.values()],
+          clippingPlanes: cur.renderer.clippingPlanes,
+          width: cur.size[0],
+          height: cur.size[1],
+          controlsTarget: cur.controls.target,
+        };
+      },
+      state => cbs.current.onMeasureStateChange?.(state),
+    );
+
     const c: ViewerContext = {
-      renderer, scene, camera, perspCamera, orthoCamera, setActiveCamera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1], modelRadius: 50, cubeNav, capGroup, updateSectionCaps, snapView, stepView, rollView,
+      renderer, scene, camera, perspCamera, orthoCamera, setActiveCamera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1], modelRadius: 50, cubeNav, capGroup, updateSectionCaps, snapView, stepView, rollView, measure,
     };
 
     const updateCameraNear = (dist: number) => {
@@ -610,6 +661,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       if (idleTimer != null) { clearTimeout(idleTimer); idleTimer = null; }
       if (!interacting) {
         interacting = true;
+        if (measure.isArmed) measure.handleLeave();
         if (renderer.getPixelRatio() !== 1) {
           const dpr = Math.min(window.devicePixelRatio, 1.5)
           renderer.setPixelRatio(dpr);
@@ -753,6 +805,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         if (l.holder.visible && !l.data.sheet && !l.data.plan) l.model.setEdgeOpacity(edgeAlpha);
       }
       renderer.render(scene, camera);
+      measure.updateAll();
       cubeNav.syncToCamera(camera);
       const prevClips = renderer.clippingPlanes;
       if (prevClips.length) renderer.clippingPlanes = [];
@@ -819,13 +872,22 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         cubeNav.setHover(cubeNav.pick(x, y));
         invalidate();
         dom.style.cursor = 'pointer';
+        return;
       } else if (cubeNav.isHovering) {
         cubeNav.setHover(null);
         invalidate();
-        dom.style.cursor = '';
+        dom.style.cursor = measure.isArmed ? 'crosshair' : '';
+      }
+
+      if (measure.isArmed && !interacting && e.buttons === 0 && !anim && !rollAnim) {
+        measure.handleMove(x, y);
       }
     };
+    const onLeave = () => {
+      if (measure.isArmed) measure.handleLeave();
+    };
     dom.addEventListener('pointermove', onMove);
+    dom.addEventListener('pointerleave', onLeave);
 
     const onUp = (e: PointerEvent) => {
       if (performance.now() - lastUIActionTime < 500 || anim || rollAnim) {
@@ -887,6 +949,12 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         return;
       }
 
+      if (measure.isArmed) {
+        measure.handleClick(x, y, 1);
+        return;
+      }
+      measure.clearSelection();
+
       raycaster.setFromCamera(new THREE.Vector2(
         ((x) / rect.width) * 2 - 1, -((y) / rect.height) * 2 + 1), camera);
       const clipPlanes = c.renderer.clippingPlanes;
@@ -903,8 +971,17 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         selectIn(best?.l ?? null, best?.id ?? null);
       }
     };
+    const onDblClick = (e: MouseEvent) => {
+      if (!measure.isArmed) return;
+      const rect = dom.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (cubeNav.isOver(x, y)) return;
+      measure.handleClick(x, y, 2);
+    };
     dom.addEventListener('pointerdown', onDown, { capture: true });
     dom.addEventListener('pointerup', onUp);
+    dom.addEventListener('dblclick', onDblClick);
 
     // Zoom theo con trỏ chuột chuẩn CAD/BIM: raycast tới bề mặt dưới chuột, zoom mượt mà,
     // tự động cập nhật tiêu cự (target) và cho phép đi xuyên qua tường/vỏ ống khi đã vào sát.
@@ -1006,6 +1083,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+      if (measure.handleKeyDown(e)) return;
       const h = handleRef.current;
       if (e.key === 'Escape') h.clearSelection();
       else if (e.key === 'h' || e.key === 'H') e.shiftKey ? h.showAll() : h.hideSelected();
@@ -1024,13 +1102,16 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       window.removeEventListener('keydown', onKey);
       dom.removeEventListener('pointerdown', onDown, { capture: true } as EventListenerOptions);
       dom.removeEventListener('pointerup', onUp);
+      dom.removeEventListener('dblclick', onDblClick);
       dom.removeEventListener('pointermove', onMove);
+      dom.removeEventListener('pointerleave', onLeave);
       if (boxEl.parentNode) boxEl.parentNode.removeChild(boxEl);
       dom.removeEventListener('wheel', onWheel, { capture: true } as EventListenerOptions);
       controls.removeEventListener('start', onControlsStart);
       controls.removeEventListener('end', onControlsEnd);
       controls.removeEventListener('change', invalidate);
       controls.dispose();
+      measure.dispose();
       cubeNav.dispose();
       clearCaps();
       envTex.dispose(); pmrem.dispose();
@@ -1077,6 +1158,15 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       const c = ctx.current;
       if (!c) return;
       for (const l of c.layers.values()) l.selection.clearAllColors();
+    },
+    finishMeasure: () => {
+      ctx.current?.measure.finishActive(true);
+    },
+    deleteSelectedMeasure: () => {
+      ctx.current?.measure.deleteSelected();
+    },
+    clearAllMeasures: () => {
+      ctx.current?.measure.clearAll();
     },
     fitToView: () => {
       const c = ctx.current;
@@ -1319,14 +1409,31 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       c.controls.mouseButtons = { LEFT: THREE.MOUSE.DOLLY, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
       c.controls.touches = { ONE: THREE.TOUCH.DOLLY_PAN, TWO: THREE.TOUCH.DOLLY_PAN };
       dom.style.cursor = 'zoom-in';
+    } else if (navCommand === 'measure') {
+      c.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      c.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+      dom.style.cursor = 'crosshair';
     } else {
       c.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
       c.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
       dom.style.cursor = 'default';
     }
+    if (navCommand === 'measure') {
+      c.measure.activate();
+    } else {
+      c.measure.deactivate();
+    }
     // Zoom chuột con lăn luôn dùng chung được
     c.controls.enableZoom = true;
   }, [navCommand]);
+
+  // --- đơn vị & độ chính xác thước đo
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c) return;
+    c.measure.setUnit(measureUnit);
+    c.measure.setPrecision(measurePrecision);
+  }, [measureUnit, measurePrecision]);
 
   // --- mặt phẳng cắt (Section Cut)
   useEffect(() => {
@@ -1346,6 +1453,11 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
 
   return (
     <div ref={mountRef} className="viewer">
+      <div
+        ref={measureLayerRef}
+        id="measure-markup-layer"
+        style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }}
+      />
       <div className="viewer-fps-badge" title="Tốc độ khung hình (FPS)">
         <span ref={fpsDotRef} className="fps-dot" />
         <span ref={fpsRef} className="fps-value">-- FPS</span>

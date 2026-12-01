@@ -12,6 +12,7 @@ import {
   MarkupIcon,
 } from '../ui/Icons';
 import type { NavCommand, SectionType } from '../../types/ui';
+import type { MeasurePrecision, MeasureState, MeasureUnit } from '../../measure/measureManager';
 
 interface BottomToolbarProps {
   navCommand: NavCommand;
@@ -20,6 +21,14 @@ interface BottomToolbarProps {
   onFit: () => void;
   sectionType: SectionType;
   onSelectSectionType: (st: SectionType) => void;
+  measureUnit?: MeasureUnit;
+  onMeasureUnitChange?: (unit: MeasureUnit) => void;
+  measurePrecision?: MeasurePrecision;
+  onMeasurePrecisionChange?: (p: MeasurePrecision) => void;
+  measureState?: MeasureState;
+  onFinishMeasure?: () => void;
+  onDeleteSelectedMeasure?: () => void;
+  onClearAllMeasures?: () => void;
 }
 
 export const BottomToolbar: React.FC<BottomToolbarProps> = ({
@@ -29,9 +38,106 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onFit,
   sectionType,
   onSelectSectionType,
+  measureUnit = 'm',
+  onMeasureUnitChange,
+  measurePrecision = 'Auto',
+  onMeasurePrecisionChange,
+  measureState,
+  onFinishMeasure,
+  onDeleteSelectedMeasure,
+  onClearAllMeasures,
 }) => {
   return (
     <div className="autodesk-bottom-bar-wrapper">
+      {/* Sub-bar for Measure tool when active */}
+      {navCommand === 'measure' && (
+        <div className="section-sub-toolbar">
+          <label className="sub-tool-btn" style={{ cursor: 'default', gap: 6 }}>
+            <span>Đơn vị:</span>
+            <select
+              value={measureUnit}
+              onChange={e => onMeasureUnitChange?.(e.target.value as MeasureUnit)}
+              style={{
+                background: 'transparent',
+                color: 'inherit',
+                border: '1px solid var(--border-color)',
+                borderRadius: 4,
+                padding: '2px 4px',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              <option value="m">m</option>
+              <option value="cm">cm</option>
+              <option value="mm">mm</option>
+              <option value="ft">ft</option>
+              <option value="in">in</option>
+            </select>
+          </label>
+
+          <label className="sub-tool-btn" style={{ cursor: 'default', gap: 6 }}>
+            <span>Làm tròn:</span>
+            <select
+              value={String(measurePrecision)}
+              onChange={e => {
+                const v = e.target.value;
+                onMeasurePrecisionChange?.(v === 'Auto' ? 'Auto' : (Number(v) as MeasurePrecision));
+              }}
+              style={{
+                background: 'transparent',
+                color: 'inherit',
+                border: '1px solid var(--border-color)',
+                borderRadius: 4,
+                padding: '2px 4px',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              <option value="Auto">Auto</option>
+              <option value="0">0</option>
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+            </select>
+          </label>
+
+          <div className="sub-divider" />
+
+          <button
+            className="sub-tool-btn"
+            disabled={(measureState?.activePointCount ?? 0) < 2}
+            onClick={onFinishMeasure}
+            title="Hoàn thành đường đo hiện tại (Enter / Double-click)"
+            style={{ opacity: (measureState?.activePointCount ?? 0) >= 2 ? 1 : 0.45 }}
+          >
+            <span>Xong (Enter)</span>
+          </button>
+
+          <button
+            className="sub-tool-btn"
+            disabled={!measureState?.hasSelection}
+            onClick={onDeleteSelectedMeasure}
+            title="Xóa đường đo đang chọn (Delete)"
+            style={{ opacity: measureState?.hasSelection ? 1 : 0.45 }}
+          >
+            <span>Xóa chọn</span>
+          </button>
+
+          <button
+            className="sub-clear-btn"
+            disabled={!measureState?.measureCount && !measureState?.activePointCount}
+            onClick={onClearAllMeasures}
+            title="Xóa toàn bộ đường đo"
+            style={{
+              opacity: measureState?.measureCount || measureState?.activePointCount ? 1 : 0.45,
+            }}
+          >
+            CLEAR
+          </button>
+        </div>
+      )}
+
       {/* Sub-bar for Section tool when active */}
       {navCommand === 'section' && (
         <div className="section-sub-toolbar">

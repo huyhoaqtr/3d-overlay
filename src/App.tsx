@@ -16,6 +16,7 @@ import { HelpModal } from './components/modals/HelpModal';
 import type { ActiveTab, NavCommand, SectionType } from './types/ui';
 import type { Viewpoint } from './types/viewpoint';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
+import type { MeasurePrecision, MeasureState, MeasureUnit } from './measure/measureManager';
 
 // Các file mẫu đặt trong public/ (Vite phục vụ ở gốc site)
 const SAMPLES = Object.keys(
@@ -71,6 +72,14 @@ export default function App() {
   const [viewpoints, setViewpoints] = useState<Viewpoint[]>([]);
   const [activeViewpointGuid, setActiveViewpointGuid] = useState<string | null>(null);
   const [fillColor, setFillColor] = useState('#ef4444');
+  const [measureUnit, setMeasureUnit] = useState<MeasureUnit>('m');
+  const [measurePrecision, setMeasurePrecision] = useState<MeasurePrecision>('Auto');
+  const [measureState, setMeasureState] = useState<MeasureState>({
+    armed: false,
+    activePointCount: 0,
+    measureCount: 0,
+    hasSelection: false,
+  });
 
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}vp.json`)
@@ -263,10 +272,13 @@ export default function App() {
           contrast={options.contrast}
           navCommand={navCommand}
           sectionType={sectionType}
+          measureUnit={measureUnit}
+          measurePrecision={measurePrecision}
           onLayerSize={onLayerSize}
           onSelect={setSelection}
           onHiddenChange={setHasHidden}
           onFaceAlignedChange={setAlignedFace}
+          onMeasureStateChange={setMeasureState}
         />
 
         {/* Autodesk ViewCube Overlay Controls (Home, 4 Step Triangles, 2 Roll Curved Arrows, Context Menu) */}
@@ -387,6 +399,14 @@ export default function App() {
           onFit={handleHome}
           sectionType={sectionType}
           onSelectSectionType={setSectionType}
+          measureUnit={measureUnit}
+          onMeasureUnitChange={setMeasureUnit}
+          measurePrecision={measurePrecision}
+          onMeasurePrecisionChange={setMeasurePrecision}
+          measureState={measureState}
+          onFinishMeasure={() => viewerRef.current?.finishMeasure?.()}
+          onDeleteSelectedMeasure={() => viewerRef.current?.deleteSelectedMeasure?.()}
+          onClearAllMeasures={() => viewerRef.current?.clearAllMeasures?.()}
         />
       </main>
 
