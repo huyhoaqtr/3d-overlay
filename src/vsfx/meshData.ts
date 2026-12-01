@@ -235,8 +235,15 @@ export function triangulateShell(sh: Shell): number[] {
     const u = new THREE.Vector3(Math.abs(nrm.x) > .9 ? 0 : 1, Math.abs(nrm.x) > .9 ? 1 : 0, 0).cross(nrm).normalize();
     const w = new THREE.Vector3().crossVectors(nrm, u);
     const to2 = (i: number) => { const q = V(i); return new THREE.Vector2(q.dot(u), q.dot(w)); };
-    const all = [...outer, ...holes.flat()];
-    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(outer.map(to2), holes.map(h => h.map(to2))))
+    // Vòng ghi kín bằng điểm cuối trùng điểm đầu (file school.vsfx: các vòng lỗ của mặt địa hình): ShapeUtils tự bỏ điểm trùng đó
+    // và trả chỉ số theo vòng ĐÃ rút gọn, nên phải rút gọn cùng cách trước khi ghép chỉ số — nếu không, các vòng sau bị lệch chỉ số
+    // và tam giác nối sai đỉnh (ra mảnh thừa phủ vào lỗ).
+    const loops = [outer, ...holes].map(l => {
+      if (l.length > 3 && to2(l[0]).equals(to2(l[l.length - 1]))) return l.slice(0, -1);
+      return l;
+    });
+    const all = loops.flat();
+    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(loops[0].map(to2), loops.slice(1).map(h => h.map(to2))))
       tri.push(all[a], all[b], all[c]);
     mark();
   }
