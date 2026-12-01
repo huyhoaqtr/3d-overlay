@@ -8,6 +8,7 @@ import type { Viewpoint } from '../types/viewpoint';
 import type { MeasureManager, MeasurePrecision, MeasureState, MeasureUnit } from '../measure/measureManager';
 import type { FirstPersonController } from './firstPerson/controller';
 import type { SectionTool } from './section/sectionTool';
+import type { ExplodeTool } from './explode';
 
 /** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
 export interface ViewLayer {
@@ -54,6 +55,8 @@ export interface ViewerProps {
   navCommand?: NavCommand;
   firstPerson?: boolean;
   sectionType?: SectionType;
+  /** mức bung 0..1 (slider Explode) */
+  explode?: number;
   measureUnit?: MeasureUnit;
   measurePrecision?: MeasurePrecision;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
@@ -85,8 +88,23 @@ export interface LayerState {
 
 export type ViewerCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
-/** Hoạt ảnh xoay camera tới một hướng nhìn (ViewCube, Home…). */
+/** Đích tịnh tiến / zoom của hoạt ảnh góc nhìn, chạy song song với phần xoay (Home, Fit). */
+export interface ViewAnimTarget {
+  /** tâm nhìn cuối (target của OrbitControls) */
+  center: THREE.Vector3;
+  /** khoảng cách camera – tâm cuối */
+  radius: number;
+  /** ortho: nửa chiều cao khung nhìn cuối (zoom về 1); bỏ qua nếu camera là perspective */
+  orthoHalf?: number;
+  /** gọi một lần khi hoạt ảnh kết thúc (đặt near/far, bán kính mô hình…) */
+  finish?: () => void;
+}
+
+/** Hoạt ảnh xoay camera tới một hướng nhìn (ViewCube, Home, Fit…), tuỳ chọn kèm dời tâm / đổi khoảng cách / zoom. */
 export interface ViewAnim {
+  to?: ViewAnimTarget;
+  /** ortho: nửa chiều cao hiệu dụng (top / zoom) lúc bắt đầu */
+  fromOrtho?: number;
   start: number;
   duration: number;
   center: THREE.Vector3;
@@ -158,7 +176,9 @@ export interface ViewerContext {
   updateSectionCaps: () => void;
   /** mặt phẳng cắt có tay nắm (kéo / xoay) — X, Y, Z theo trục file */
   section: SectionTool;
-  snapView: (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration?: number) => void;
+  /** bung mô hình theo slider */
+  explode: ExplodeTool;
+  snapView: (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration?: number, to?: ViewAnimTarget) => void;
   stepView: (dir: 'up' | 'down' | 'left' | 'right') => void;
   rollView: (dir: 'ccw' | 'cw') => void;
   measure: MeasureManager;

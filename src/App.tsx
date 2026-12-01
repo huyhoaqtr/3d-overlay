@@ -69,6 +69,7 @@ export default function App() {
   // 1st Person là chế độ camera riêng, dùng kết hợp được với Measure/Section (không nằm trong navCommand)
   const [firstPerson, setFirstPerson] = useState(false);
   const [sectionType, setSectionType] = useState<SectionType>(null);
+  const [explode, setExplode] = useState(0);   // mức bung 0..1 (slider Explode)
   const [activeTreeLayerKey, setActiveTreeLayerKey] = useState<number | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [alignedFace, setAlignedFace] = useState<string | null>(null);
@@ -137,6 +138,7 @@ export default function App() {
       setNavCommand('orbit');
       setFirstPerson(false);
       setSectionType(null);
+      setExplode(0);
       setHasHidden(false);
       setActiveViewpointGuid(null);
     }
@@ -251,7 +253,12 @@ export default function App() {
 
   const primaryLayer = layers.find(l => l.key === highlightKey) ?? layers[0] ?? null;
 
+  /** Home: về góc nhìn mặc định (iso, vừa khung cả mô hình) */
   const handleHome = useCallback(() => {
+    viewerRef.current?.home?.();
+  }, []);
+  /** Fit: giữ hướng nhìn, căn vừa khung đối tượng đang chọn (hoặc cả mô hình) */
+  const handleFit = useCallback(() => {
     viewerRef.current?.fitToView?.();
   }, []);
 
@@ -283,6 +290,7 @@ export default function App() {
           navCommand={navCommand}
           firstPerson={firstPerson}
           sectionType={sectionType}
+          explode={explode}
           measureUnit={measureUnit}
           measurePrecision={measurePrecision}
           onLayerSize={onLayerSize}
@@ -413,9 +421,11 @@ export default function App() {
           onExitFirstPerson={() => setFirstPerson(false)}
           onSelectCommand={setNavCommand}
           onHome={handleHome}
-          onFit={handleHome}
+          onFit={handleFit}
           sectionType={sectionType}
           onSelectSectionType={setSectionType}
+          explode={explode}
+          onExplodeChange={setExplode}
           measureUnit={measureUnit}
           onMeasureUnitChange={setMeasureUnit}
           measurePrecision={measurePrecision}

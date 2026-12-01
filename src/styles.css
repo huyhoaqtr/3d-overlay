@@ -1889,3 +1889,40 @@ body,
 @keyframes load-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 @keyframes load-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes load-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* ==================== EXPLODE SLIDER ==================== */
+.explode-sub-toolbar { gap: 12px; padding: 8px 14px; }
+.explode-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: min(300px, 50vw);
+  height: 4px;
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(to right, var(--autodesk-blue) var(--explode-fill, 0%), var(--border-strong) var(--explode-fill, 0%));
+}
+.explode-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--autodesk-blue);
+  border: 2px solid var(--surface-toolbar);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.explode-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--autodesk-blue);
+  border: 2px solid var(--surface-toolbar);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.explode-value {
+  min-width: 28px;
+  text-align: right;
+  font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-muted);
+}

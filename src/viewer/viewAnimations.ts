@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import type { ViewerContext } from './types';
+import type { ViewAnimTarget, ViewerContext } from './types';
 
 /** Hoạt ảnh góc nhìn: xoay tới hướng cho trước (snapView), bước sang mặt kế (stepView), lăn 90° quanh trục nhìn (rollView). */
 export function createViewAnimations(c: ViewerContext) {
-  const snapView = (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration = 380) => {
+  const snapView = (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration = 380, to?: ViewAnimTarget) => {
     if (c.state.fpActive) return;
     c.state.lastUIActionTime = performance.now();
     c.state.rollAnim = null;
@@ -47,7 +47,10 @@ export function createViewAnimations(c: ViewerContext) {
       rotAxis.normalize();
     }
 
+    const cam = c.camera as THREE.OrthographicCamera;
     c.state.anim = {
+      to,
+      fromOrtho: cam.isOrthographicCamera ? cam.top / cam.zoom : undefined,
       start: performance.now(),
       duration,
       center,
@@ -167,45 +170,61 @@ export function createViewAnimations(c: ViewerContext) {
   return { snapView, stepView, rollView };
 }
 
+/** Ortho: đặt nửa chiều cao khung nhìn (zoom về 1) theo tỉ lệ khung hiện tại. */
+function setOrthoHalf(c: ViewerContext, half: number) {
+  const o = c.camera as THREE.OrthographicCamera;
+  if (!o.isOrthographicCamera) return;
+  const aspect = c.size[0] / Math.max(1, c.size[1]);
+  o.top = half; o.bottom = -half; o.left = -half * aspect; o.right = half * aspect; o.zoom = 1;
+  o.updateProjectionMatrix();
+}
+
 /** Một bước hoạt ảnh trong vòng lặp vẽ: nội suy xoay/lăn đang chạy; không có hoạt ảnh thì cho OrbitControls cập nhật (damping). */
 export function tickViewAnimations(c: ViewerContext) {
   const { camera, controls } = c;
   if (c.state.anim) {
-    const elapsed = performance.now() - c.state.anim.start;
-    const t = Math.min(elapsed / c.state.anim.duration, 1);
+    const a = c.state.anim, to = a.to;
+    const elapsed = performance.now() - a.start;
+    const t = Math.min(elapsed / a.duration, 1);
     // easeInOutCubic: siêu mượt theo phong cách Autodesk
     const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
-    const curDir = c.state.anim.startDir.clone();
-    if (c.state.anim.totalAngle > 1e-4) {
-      curDir.applyAxisAngle(c.state.anim.rotAxis, c.state.anim.totalAngle * e);
+    const curDir = a.startDir.clone();
+    if (a.totalAngle > 1e-4) {
+      curDir.applyAxisAngle(a.rotAxis, a.totalAngle * e);
     }
-    const curPos = c.state.anim.center.clone().addScaledVector(curDir, c.state.anim.radius);
+    // tâm + khoảng cách nội suy về đích (Home / Fit); hoạt ảnh xoay thuần thì giữ nguyên
+    const cen = to ? a.center.clone().lerp(to.center, e) : a.center;
+    const rad = to ? a.radius + (to.radius - a.radius) * e : a.radius;
+    const curPos = cen.clone().addScaledVector(curDir, rad);
 
     const curUp = new THREE.Vector3();
-    if (c.state.anim.startUp.dot(c.state.anim.targetUp) > 0.999) {
-      curUp.copy(c.state.anim.targetUp);
-    } else if (c.state.anim.startUp.dot(c.state.anim.targetUp) < -0.999) {
-      curUp.copy(c.state.anim.startUp).applyAxisAngle(curDir, Math.PI * e).normalize();
+    if (a.startUp.dot(a.targetUp) > 0.999) {
+      curUp.copy(a.targetUp);
+    } else if (a.startUp.dot(a.targetUp) < -0.999) {
+      curUp.copy(a.startUp).applyAxisAngle(curDir, Math.PI * e).normalize();
     } else {
-      curUp.copy(c.state.anim.startUp).lerp(c.state.anim.targetUp, e).normalize();
+      curUp.copy(a.startUp).lerp(a.targetUp, e).normalize();
     }
 
     camera.position.copy(curPos);
     camera.up.copy(curUp);
-    camera.lookAt(c.state.anim.center);
-    controls.target.copy(c.state.anim.center);
+    camera.lookAt(cen);
+    controls.target.copy(cen);
+    if (to?.orthoHalf !== undefined && a.fromOrtho !== undefined) setOrthoHalf(c, a.fromOrtho + (to.orthoHalf - a.fromOrtho) * e);
     controls.update();
     c.state.dirty = true;
 
     if (t >= 1) {
-      const finalPos = c.state.anim.center.clone().addScaledVector(c.state.anim.targetDir, c.state.anim.radius);
-      camera.position.copy(finalPos);
-      camera.up.copy(c.state.anim.targetUp);
-      camera.lookAt(c.state.anim.center);
-      controls.target.copy(c.state.anim.center);
+      const endCen = to?.center ?? a.center;
+      camera.position.copy(endCen).addScaledVector(a.targetDir, to?.radius ?? a.radius);
+      camera.up.copy(a.targetUp);
+      camera.lookAt(endCen);
+      controls.target.copy(endCen);
+      if (to?.orthoHalf !== undefined) setOrthoHalf(c, to.orthoHalf);
       controls.update();
       c.state.anim = null;
+      to?.finish?.();
     }
   } else if (c.state.rollAnim) {
     const elapsed = performance.now() - c.state.rollAnim.start;

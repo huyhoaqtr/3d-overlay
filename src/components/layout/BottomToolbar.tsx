@@ -24,6 +24,9 @@ interface BottomToolbarProps {
   onFit: () => void;
   sectionType: SectionType;
   onSelectSectionType: (st: SectionType) => void;
+  /** mức bung 0..1 (Explode) */
+  explode: number;
+  onExplodeChange: (v: number) => void;
   measureUnit?: MeasureUnit;
   onMeasureUnitChange?: (unit: MeasureUnit) => void;
   measurePrecision?: MeasurePrecision;
@@ -44,6 +47,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onFit,
   sectionType,
   onSelectSectionType,
+  explode,
+  onExplodeChange,
   measureUnit = 'm',
   onMeasureUnitChange,
   measurePrecision = 'Auto',
@@ -186,12 +191,39 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         </div>
       )}
 
+      {/* Sub-bar for Explode tool when active: kéo slider thì mô hình "bung ra" theo mức */}
+      {navCommand === 'explode' && (
+        <div className="section-sub-toolbar explode-sub-toolbar">
+          <input
+            type="range"
+            className="explode-range"
+            min={0}
+            max={100}
+            step={1}
+            value={Math.round(explode * 100)}
+            onChange={e => onExplodeChange(Number(e.target.value) / 100)}
+            style={{ ['--explode-fill' as string]: `${Math.round(explode * 100)}%` }}
+            aria-label="Mức bung mô hình"
+            title="Kéo để bung mô hình"
+          />
+          <span className="explode-value">{Math.round(explode * 100)}</span>
+          <div className="sub-divider" />
+          <button
+            className="sub-clear-btn"
+            onClick={() => onExplodeChange(0)}
+            title="Thu mô hình về vị trí ban đầu"
+          >
+            CLEAR
+          </button>
+        </div>
+      )}
+
       {/* Main Autodesk Bottom Bar */}
       <div className="autodesk-main-toolbar">
         <button
           className="tool-cmd-btn"
           onClick={onHome}
-          title="Vị trí camera mặc định (Home)"
+          title="Về góc nhìn mặc định: iso, vừa khung toàn bộ mô hình (Home)"
         >
           <HomeIcon size={20} />
           <span className="cmd-label">Home</span>
@@ -200,7 +232,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         <button
           className="tool-cmd-btn"
           onClick={onFit}
-          title="Căn vừa toàn bộ mô hình (Fit)"
+          title="Căn vừa đối tượng đang chọn, hoặc toàn bộ mô hình nếu chưa chọn (Fit) — giữ hướng nhìn"
         >
           <FitIcon size={20} />
           <span className="cmd-label">Fit</span>

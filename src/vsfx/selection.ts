@@ -106,6 +106,14 @@ export class SelectionController {
     return best;
   }
 
+  /** Hình học của model vừa dịch (bung): hộp bao theo đối tượng cũ không còn đúng, vẽ lại viền chọn và màu tô theo vị trí mới. */
+  refreshGeometry() {
+    this.entityBoxes = null;
+    this.rebuildHighlight();
+    if (this.colored.size) this.rebuildColors();
+    this.cb.invalidate();
+  }
+
   private commitSelection() {
     this.rebuildHighlight();
     this.cb.onSelect(this.selected.size ? this.info() : null);

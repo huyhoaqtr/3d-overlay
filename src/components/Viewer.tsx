@@ -24,6 +24,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     navCommand = 'orbit',
     firstPerson = false,
     sectionType = null,
+    explode = 0,
     measureUnit = 'm',
     measurePrecision = 'Auto',
     onLayerSize,
@@ -103,6 +104,12 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     engine.measure.setUnit(measureUnit);
     engine.measure.setPrecision(measurePrecision);
   }, [engine, measureUnit, measurePrecision]);
+
+  // --- bung mô hình (Explode): theo slider; gọi lại khi danh sách layer đổi để layer mới thêm vào cũng được bung theo mức hiện tại
+  useEffect(() => {
+    if (!engine) return;
+    engine.explode.set(explode);
+  }, [engine, explode, layers]);
 
   // --- mặt phẳng cắt (Section Cut): tay nắm kéo / xoay nằm trong engine (`engine.section`)
   useEffect(() => {

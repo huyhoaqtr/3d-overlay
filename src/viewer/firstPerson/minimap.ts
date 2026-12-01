@@ -41,11 +41,13 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
   let miniInfo: HTMLDivElement | null = null;
   let miniRT: THREE.WebGLRenderTarget | null = null;
   let miniBake: HTMLCanvasElement | null = null;     // ảnh mặt bằng đã chụp
-  let bake: { cx: number; cz: number; y: number; half: number; vis: number } | null = null; // vùng thế giới ảnh phủ (nửa cạnh = half)
+  let bake: { cx: number; cz: number; y: number; half: number; vis: number; clip: string } | null = null; // vùng thế giới ảnh phủ (nửa cạnh = half)
   let miniLastBake = 0;
   let miniRetry: number | null = null;
 
   const enabled = () => !isLowMemoryDevice();
+  /** chữ ký các mặt phẳng cắt của cảnh chính (Section): đổi thì ảnh mặt bằng đã chụp không còn đúng */
+  const clipSig = () => renderer.clippingPlanes.map(p => `${p.normal.x.toFixed(3)},${p.normal.y.toFixed(3)},${p.normal.z.toFixed(3)},${p.constant.toFixed(2)}`).join('|');
   /** các kích thước dưới đây là ở cỡ công trình thật (m); co theo cỡ model như người xem (xem `fpScaleFor`) */
   const scale = () => c.state.fpScale;
   const half0 = () => MINI_HALF0 * scale();
@@ -166,7 +168,11 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     const prevClips = renderer.clippingPlanes;
     const prevBg = scene.background;
     const prevRT = renderer.getRenderTarget();
-    renderer.clippingPlanes = [miniClip];
+    // mặt phẳng cắt của người dùng (Section) vẫn áp lên minimap để khớp cảnh chính; nắp mặt cắt (stencil) thì ẩn — nếu vẽ trong lượt
+    // này (không có stencil của cảnh chính) nó phủ cam vàng-đen lên toàn bản đồ
+    const capVisible = c.capGroup.visible;
+    c.capGroup.visible = false;
+    renderer.clippingPlanes = [miniClip, ...prevClips];
     scene.background = new THREE.Color(0xeef2f6);
     renderer.setRenderTarget(miniRT);
     renderer.render(scene, miniCam);
@@ -174,6 +180,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     renderer.readRenderTargetPixels(miniRT, 0, 0, W, W, buf);
     renderer.setRenderTarget(prevRT);
     scene.background = prevBg;
+    c.capGroup.visible = capVisible;
     renderer.clippingPlanes = prevClips;
     // readPixels trả hàng từ dưới lên -> lật dọc khi chép vào ảnh
     if (!miniBake) { miniBake = document.createElement('canvas'); miniBake.width = miniBake.height = W; }
@@ -182,7 +189,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     const row = W * 4;
     for (let r = 0; r < W; r++) img.data.set(buf.subarray((W - 1 - r) * row, (W - r) * row), r * row);
     bctx.putImageData(img, 0, 0);
-    bake = { cx, cz, y, half, vis: miniHalf };
+    bake = { cx, cz, y, half, vis: miniHalf, clip: clipSig() };
     miniLastBake = performance.now();
   };
 
@@ -192,7 +199,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     if (!miniEl || !miniCtx || !miniCanvas) return;
     const p = perspCamera.position;
     const cx = p.x + miniOffX, cz = p.z + miniOffZ;
-    const stale = !bake || Math.abs(p.y - bake.y) > 1.0 * scale() || miniHalf > bake.vis * 1.8 || miniHalf < bake.vis / 2.2
+    const stale = !bake || bake.clip !== clipSig() || Math.abs(p.y - bake.y) > 1.0 * scale() || miniHalf > bake.vis * 1.8 || miniHalf < bake.vis / 2.2
       || Math.max(Math.abs(cx - bake.cx), Math.abs(cz - bake.cz)) > bake.half - miniHalf;
     if (stale) {
       const wait = MINI_BAKE_GAP - (performance.now() - miniLastBake);

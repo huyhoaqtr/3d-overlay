@@ -7,6 +7,7 @@ import { createFrameTick, type FpsBadge } from './frameTick';
 import { createInteraction } from './interaction';
 import { createKeyboardShortcuts } from './keyboard';
 import { createSectionCaps } from './section/sectionCaps';
+import { createExplode } from './explode';
 import { createSectionTool } from './section/sectionTool';
 import type { SelectionApi } from './selectionApi';
 import type { ViewerCallbacks, ViewerCamera, ViewerContext, ViewerHandle } from './types';
@@ -89,6 +90,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
   c.updateSectionCaps = caps.update;
   // đăng ký TRƯỚC interaction để bắt cú nhấn lên tay nắm trước orbit / chọn
   c.section = createSectionTool(c);
+  c.explode = createExplode(c);
 
   const anims = createViewAnimations(c);
   c.snapView = anims.snapView;
@@ -129,6 +131,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
       keyboard.dispose();
       wheel.dispose();
       c.section.dispose();
+      c.explode.dispose();
       c.firstPerson.dispose();
       c.measure.dispose();
       caps.clear();

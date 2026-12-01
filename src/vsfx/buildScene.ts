@@ -380,6 +380,74 @@ export class SceneModel {
     for (const id of [...this.hidden]) this.setVisible(id, true);
   }
 
+  // ---- Bung (explode): dịch từng đối tượng ra xa tâm mô hình theo hệ số f (0 = nguyên vị trí).
+  // Vector bung của đối tượng = tâm hộp bao của nó − tâm hộp bao cả mô hình (hệ file); dịch trực tiếp đỉnh + cạnh trong buffer theo SỐ GIA
+  // (f − f_cũ) nên không cần giữ bản sao toạ độ gốc. Không hỗ trợ geometry nén Int16 (thiết bị ít RAM, model rất lớn).
+  private explodeVec: Map<number, [number, number, number]> | null = null;
+  private explodeApplied = 0;
+  private bvhStale = false;
+
+  get canExplode(): boolean {
+    return this.batches.every(b => !b.posQ && !b.edgeQ);
+  }
+
+  private computeExplodeVectors(): Map<number, [number, number, number]> {
+    const centers = new Map<number, [number, number, number]>();
+    const gmn = [Infinity, Infinity, Infinity], gmx = [-Infinity, -Infinity, -Infinity];
+    for (const [id, parts] of this.parts) {
+      const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      for (const { batch, range } of parts) {
+        const useV = range.vCount > 0;
+        const arr = useV ? batch.positions : batch.edgePositions;
+        const from = (useV ? range.vStart : range.eStart) * 3, to = from + (useV ? range.vCount : range.eCount) * 3;
+        for (let i = from; i < to; i += 3) for (let d = 0; d < 3; d++) {
+          const x = arr[i + d];
+          if (x < mn[d]) mn[d] = x;
+          if (x > mx[d]) mx[d] = x;
+        }
+      }
+      if (mn[0] > mx[0]) continue;
+      centers.set(id, [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2]);
+      for (let d = 0; d < 3; d++) { gmn[d] = Math.min(gmn[d], mn[d]); gmx[d] = Math.max(gmx[d], mx[d]); }
+    }
+    const c = [(gmn[0] + gmx[0]) / 2, (gmn[1] + gmx[1]) / 2, (gmn[2] + gmx[2]) / 2];
+    const vec = new Map<number, [number, number, number]>();
+    for (const [id, p] of centers) vec.set(id, [p[0] - c[0], p[1] - c[1], p[2] - c[2]]);
+    return vec;
+  }
+
+  /** Đặt hệ số bung. Trả false nếu không hỗ trợ (geometry nén). */
+  setExplode(f: number): boolean {
+    if (!this.canExplode) return false;
+    if (!this.explodeVec) this.explodeVec = this.computeExplodeVectors();
+    const d = f - this.explodeApplied;
+    if (d === 0) return true;
+    this.explodeApplied = f;
+    const touched = new Set<Batch>();
+    for (const [id, o] of this.explodeVec) {
+      const ox = o[0] * d, oy = o[1] * d, oz = o[2] * d;
+      for (const { batch, range } of this.parts.get(id) ?? []) {
+        const p = batch.positions, e = batch.edgePositions;
+        for (let i = range.vStart * 3, end = (range.vStart + range.vCount) * 3; i < end; i += 3) { p[i] += ox; p[i + 1] += oy; p[i + 2] += oz; }
+        for (let i = range.eStart * 3, end = (range.eStart + range.eCount) * 3; i < end; i += 3) { e[i] += ox; e[i + 1] += oy; e[i + 2] += oz; }
+        touched.add(batch);
+      }
+    }
+    for (const b of touched) {
+      b.mesh.geometry.attributes.position.needsUpdate = true;
+      b.lines.geometry.attributes.position.needsUpdate = true;
+      // hộp/ cầu bao đã tính cho vị trí gốc: khi đang bung thì không cắt theo khung nhìn (tính lại cho cả khối triệu đỉnh mỗi khung là quá đắt)
+      b.mesh.frustumCulled = f === 0;
+      b.lines.frustumCulled = f === 0;
+    }
+    this.bvhStale = true;
+    return true;
+  }
+
+  get explodeFactor(): number {
+    return this.explodeApplied;
+  }
+
   /** Dựng BVH (indirect: không đảo index buffer, nên bảng range vẫn đúng) cho batch chưa có. */
   private buildBvh(b: Batch) {
     if (b.bvh || b.kind === 'wire') return;
@@ -392,6 +460,10 @@ export class SceneModel {
   /** Bảo đảm mọi batch đã có BVH trước khi raycast. */
   ensureBvh() {
     this.batches.forEach(b => this.buildBvh(b));
+    if (this.bvhStale) {   // đỉnh đã dịch (bung): chỉ cập nhật hộp bao của cây BVH, không dựng lại
+      for (const b of this.batches) if (b.bvh) (b.mesh.geometry as THREE.BufferGeometry & { boundsTree?: { refit(): void } }).boundsTree?.refit();
+      this.bvhStale = false;
+    }
   }
 
   /** Dựng BVH dần lúc rảnh (mỗi batch một lần) để lần click đầu không bị khựng. */

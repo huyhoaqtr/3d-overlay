@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { applyCameraRange } from './cameraUtils';
 import type { SelectionApi } from './selectionApi';
+import { fitView, goHome } from './viewFit';
 import { applyViewpoint } from './viewpoint';
 import type { ViewerContext, ViewerHandle } from './types';
 
@@ -55,6 +55,7 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       if (!c) return;
       c.measure.clearAll();
       c.section.setType(null);
+      c.explode.set(0);
       c.renderer.clippingPlanes = [];
       c.updateSectionCaps();
       selection.selectIn(null, null);
@@ -62,26 +63,11 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
     },
     fitToView: () => {
       const c = getCtx();
-      if (!c) return;
-      const box = new THREE.Box3();
-      for (const l of c.layers.values()) {
-        if (l.holder.visible) box.expandByObject(l.holder);
-      }
-      if (box.isEmpty()) return;
-      const size = box.getSize(new THREE.Vector3());
-      const r = Math.max(size.x, size.y, size.z) || 1;
-      const center = box.getCenter(new THREE.Vector3());
-      c.modelRadius = r;
-      c.controls.target.copy(center);
-      c.camera.position.set(center.x + r * 0.55, center.y + r * 0.75, center.z + r * 0.75);
-      applyCameraRange(c, c.camera, r, true);
-      c.controls.update();
-      c.invalidate();
+      if (c) fitView(c);
     },
     home: () => {
       const c = getCtx();
-      if (!c) return;
-      c.snapView(new THREE.Vector3(1, 1, 1).normalize());
+      if (c) goHome(c);
     },
     stepView: dir => {
       getCtx()?.stepView(dir);
