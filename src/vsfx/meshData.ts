@@ -2,7 +2,7 @@
  * tính normal và cạnh. Kết quả là các mảng Float32Array thuần để chuyển giao về main thread. */
 import * as THREE from 'three';
 import { edgesFromTriangles, pruneCoplanarEdgesFast } from './edges';
-import type { BuildOptions, ChunkKind, MeshChunk, MeshData, SheetView, Shell, TextItem, Vec3, VsfxModel } from './types';
+import type { BuildOptions, ChunkKind, ImageItem, MeshChunk, MeshData, SheetView, Shell, TextItem, Vec3, VsfxModel } from './types';
 
 /** Viewport: ma trận mô hình -> giấy (nhìn theo +Y từ phía nam: X→x, Z→y, tỉ lệ s, dời (a, b));
  *  z' = −kz·(Y − y0) để vật gần camera (Y nhỏ) đứng trên khi nhìn từ trên xuống (đúng che khuất bằng depth test). */
@@ -480,6 +480,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   const { idOf, names: entities, handles, unselectable } = slice ? { idOf: slice.idOf, names: [] as string[], handles: [] as string[], unselectable: [] as number[] } : entityIds(instances);
   const base = slice?.base ?? 0;
   const texts: TextItem[] = [];
+  const images: ImageItem[] = [];
 
   // Ước tính kích thước mô hình để scale độ lệch dz cho IfcSite và ngưỡng lọc cạnh siêu nhỏ theo tỉ lệ model
   let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity, zMin = Infinity, zMax = -Infinity;
@@ -669,6 +670,17 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           const px = view.a + view.s * sh.verts[0], py = view.b + view.s * sh.verts[1];
           if (px < view.crop[0] || px > view.crop[2] || py < view.crop[1] || py > view.crop[3]) continue;
           texts.push({ entity: id, color: lineInk || color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, 0], ax: [Math.cos(sh.text.rot), Math.sin(sh.text.rot), 0], ay: [-Math.sin(sh.text.rot), Math.cos(sh.text.rot), 0] });
+          continue;
+        }
+        if (sh.image) {   // ảnh bitmap (logo khung tên): danh sách riêng, dựng bằng texture ở main thread; góc ảnh qua ma trận instance (như chữ)
+          if (view) continue;
+          const e = Mann.elements, v = sh.verts;
+          const wp = (k: number) => [e[0] * v[k * 3] + e[4] * v[k * 3 + 1] + e[8] * v[k * 3 + 2] + e[12] - ox, e[1] * v[k * 3] + e[5] * v[k * 3 + 1] + e[9] * v[k * 3 + 2] + e[13] - oy, e[2] * v[k * 3] + e[6] * v[k * 3 + 1] + e[10] * v[k * 3 + 2] + e[14] - oz];
+          const p0 = wp(0), p1 = wp(1), p3 = wp(3);
+          images.push({
+            entity: id, w: sh.image.w, h: sh.image.h, stride: sh.image.stride, bgr: sh.image.bgr,
+            origin: p0 as Vec3, ax: [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], ay: [p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]],
+          });
           continue;
         }
         if (sh.text) {   // chữ: đưa ra danh sách riêng (dựng bằng texture canvas ở main thread)
@@ -1002,7 +1014,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     ranges: new Uint32Array(a.ranges),
   }));
   if (quantEdges) for (const c of chunks) if (c.kind !== 'wire') quantizeChunk(c);
-  return { chunks, entities, handles, texts, sheet: !!model.sheet, plan: !!model.plan, unselectable, origin: origin ? [ox, oy, oz] : undefined };
+  return { chunks, entities, handles, texts, images, sheet: !!model.sheet, plan: !!model.plan, unselectable, origin: origin ? [ox, oy, oz] : undefined };
 }
 
 /** Nén chunk xuống Int16 chuẩn hoá quanh bbox đỉnh của chunk (sai số ≤ kích thước chunk / 65 534: ~mm với chunk trăm mét). Mặt và cạnh dùng chung lưới lượng tử.
@@ -1071,11 +1083,11 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
     }
     chunks.push({ cell: list[0].cell, kind: list[0].kind, color: list[0].color, opacity: list[0].opacity, positions, normals, colors, edges, ranges });
   }
-  return { chunks, entities, handles, texts: parts.flatMap(d => d.texts), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
+  return { chunks, entities, handles, texts: parts.flatMap(d => d.texts), images: parts.flatMap(d => d.images), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
 }
 
 /** Ghép danh sách MeshData KHÔNG nối chunk (không sao chép mảng): chỉ xếp các chunk của từng lát cạnh nhau. Nhiều draw call hơn (số chunk × số lát) nhưng không cần thêm bộ nhớ như mergeMeshData
  *  (đỉnh 2 × kích thước lưới) — dùng cho thiết bị ít RAM. Hiển thị giống hệt: mỗi chunk có bảng range riêng, entity trải trên nhiều chunk đã được hỗ trợ. */
 export function concatMeshData(parts: MeshData[], entities: string[], handles: string[], unselectable?: number[], origin?: Vec3): MeshData {
-  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: parts.flatMap(d => d.texts), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
+  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: parts.flatMap(d => d.texts), images: parts.flatMap(d => d.images), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
 }

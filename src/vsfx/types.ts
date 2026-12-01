@@ -26,6 +26,8 @@ export interface Shell {
   textM?: Matrix4;
   /** true = đường gấp khúc (hình học kiểu 05: ống/đường Revit), không có face; verts là các điểm nối tiếp */
   line?: boolean;
+  /** ảnh bitmap nhúng trong file bản vẽ (logo khung tên): verts = 4 góc (dưới-trái, dưới-phải, trên-phải, trên-trái) trong hệ local của instance */
+  image?: { w: number; h: number; /** false = file không lưu ma trận đặt ảnh: verts là hình vuông đơn vị tạm, parseTv sẽ đặt theo khung tên */ placed: boolean; /** byte mỗi hàng (căn 4) */ stride: number; /** điểm ảnh BGR, hàng ĐẦU TIÊN là hàng DƯỚI CÙNG */ bgr: Uint8Array };
   /** cache tam giác (chỉ số đỉnh), tạo khi dựng scene */
   tri?: number[];
   /** chỉ số face của từng tam giác (song song với tri / 3) */
@@ -182,6 +184,21 @@ export interface TextItem {
   height: number;
 }
 
+/** Ảnh bitmap của file bản vẽ đã quy về toạ độ world của file: gốc (góc dưới-trái) + hai vector bao trọn chiều rộng / chiều cao ảnh. */
+export interface ImageItem {
+  entity: number;
+  w: number;
+  h: number;
+  stride: number;
+  /** BGR, hàng đầu tiên = hàng dưới cùng */
+  bgr: Uint8Array;
+  origin: Vec3;
+  /** vector chiều rộng ảnh (không chuẩn hoá) */
+  ax: Vec3;
+  /** vector chiều cao ảnh (không chuẩn hoá) */
+  ay: Vec3;
+}
+
 export interface MeshData {
   /** mỗi chunk = một vật liệu (loại + màu), gộp mọi entity */
   chunks: MeshChunk[];
@@ -191,6 +208,8 @@ export interface MeshData {
   handles: string[];
   /** chữ (file bản vẽ); rỗng nếu file không có */
   texts: TextItem[];
+  /** ảnh bitmap (logo trong khung tên của bản vẽ); rỗng nếu không có */
+  images: ImageItem[];
   /** true = file bản vẽ: chỉ có phần trang giấy (nhìn thẳng từ trên xuống) */
   sheet: boolean;
   /** bản vẽ 2D không khung (xem VsfxModel.plan) */

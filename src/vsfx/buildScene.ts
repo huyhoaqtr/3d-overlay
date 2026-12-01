@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { RANGE_STRIDE } from './types';
-import type { ChunkKind, MeshData, TextItem } from './types';
+import type { ChunkKind, ImageItem, MeshData, TextItem } from './types';
 
 // Raycast tăng tốc bằng BVH (mesh chưa có cây thì three tự rơi về duyệt từng tam giác).
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -225,6 +225,7 @@ export class SceneModel {
       this.group.add(mesh, lines);
     }
     this.addTexts(data.texts);
+    this.addImages(data.images ?? []);
     if (data.origin) {
       this.group.position.set(data.origin[0], data.origin[1], data.origin[2]);
       this.group.updateMatrix();
@@ -235,6 +236,40 @@ export class SceneModel {
 
   private textures: THREE.Texture[] = [];
   private textMeshes = new Map<number, THREE.Mesh[]>();
+
+  /** Ảnh bitmap của file bản vẽ (logo khung tên): mỗi ảnh một mặt phẳng dán DataTexture. Dữ liệu BGR 24-bit, hàng đầu tiên = hàng DƯỚI CÙNG
+   *  (đúng quy ước hàng đầu của texture WebGL, không cần lật); đổi sang RGBA, bỏ phần căn 4 byte cuối mỗi hàng. */
+  private addImages(images: ImageItem[]) {
+    for (const im of images) {
+      const rgba = new Uint8Array(im.w * im.h * 4);
+      for (let y = 0; y < im.h; y++) {
+        for (let x = 0, s = y * im.stride, d = y * im.w * 4; x < im.w; x++, s += 3, d += 4) {
+          rgba[d] = im.bgr[s + 2]; rgba[d + 1] = im.bgr[s + 1]; rgba[d + 2] = im.bgr[s]; rgba[d + 3] = 255;
+        }
+      }
+      const tex = new THREE.DataTexture(rgba, im.w, im.h, THREE.RGBAFormat);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, depthWrite: false, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+      mesh.renderOrder = 1;
+      mesh.raycast = () => {};
+      const ax = new THREE.Vector3(...im.ax), ay = new THREE.Vector3(...im.ay);
+      const az = new THREE.Vector3().crossVectors(ax, ay).normalize();
+      const o = new THREE.Vector3(...im.origin).addScaledVector(ax, 0.5).addScaledVector(ay, 0.5);   // tâm mặt phẳng 1×1
+      mesh.matrix.makeBasis(ax, ay, az).setPosition(o);
+      this.textures.push(tex);
+      this.mats.push(mat);
+      this.group.add(mesh);
+      let list = this.textMeshes.get(im.entity);
+      if (!list) this.textMeshes.set(im.entity, list = []);
+      list.push(mesh);
+    }
+  }
 
   /** Chữ của file bản vẽ: mỗi dòng một mặt phẳng dán texture canvas. Gốc chữ canh trái, đường cơ sở; chiều cao Revit = chiều cao
    *  chữ hoa (Arial cao chữ hoa ≈ 0.716 em). Đặt trực tiếp ma trận vì mọi nút con tắt matrixAutoUpdate. */

@@ -443,6 +443,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     }
   }
   const plan = !sheet && hasTitleBlock(live);
+  if (sheet || plan) placeLooseImages(live);   // plan: bản vẽ không có khung giấy riêng nhưng có khung tên (school_sheet_1)
   let views = sheet ? markViews(live) : undefined;
   // Sheet không có view mặt đứng đã hiệu chỉnh: chỉ ép viewport mặt bằng khi có view mặt bằng đã hiệu chỉnh (school_sheet_1: '01 - Entry Level').
   // Các sheet khác (file_15_sheet_1, file_15_sheet_2) không ép mặt bằng để tránh đè lát cắt 3D lên toàn bộ khổ giấy.
@@ -513,6 +514,53 @@ function removeTextPlates(instances: Instance[]) {
  *  - trang giấy = mọi instance CÙNG handle với khung (chữ khung tên bị gán nhầm ma trận đặt tờ giấy vào không gian 3D (85.7, −7.2, 19.7)
  *    nên dùng toạ độ local = toạ độ giấy) + instance có đường/chữ mà bbox world (XY) nằm trong khung (nhãn "South", "1 : 100"…).
  * Trả true nếu tìm được khung. Suy luận từ một file (sheet3.vsfx), chưa có spec. */
+/** Ảnh logo không có ma trận đặt (school_sheet_1: người dùng xác nhận "cùng vị trí với sheet3"): đặt theo ô logo của khung tên, đúng cách bố cục của sheet3 —
+ *  ô logo = khoảng giữa hai đường ngang trên cùng của CỘT PHẢI khung tên (cùng đoạn x; sheet3: y 1.673–1.867, x 2.377–2.685; school_sheet_1: y 2.379–2.657,
+ *  x 3.374–3.801); logo rộng 94.5 % chiều rộng ô (sheet3: 0.2909 / 0.308), giữ tỉ lệ ảnh, nằm CHÍNH GIỮA ô (sheet3: tâm logo lệch tâm ô < 0.003 ft). */
+function findLogoBox(scope: Instance[]): { x0: number; x1: number; top: number; mid: number } | null {
+  const groups = new Map<string, { x0: number; x1: number; ys: number[] }>();
+  let maxX = -Infinity;
+  for (const ins of scope) {
+    for (const p of ins.parts) for (const s of p.shells) {
+      if (!s.line || s.verts.length !== 6) continue;
+      const v = s.verts;
+      maxX = Math.max(maxX, v[0], v[3]);
+      if (Math.abs(v[1] - v[4]) > 1e-6) continue;
+      const x0 = Math.min(v[0], v[3]), x1 = Math.max(v[0], v[3]);
+      if (x1 - x0 < 0.05 || x1 - x0 > 1.5) continue;
+      const key = `${x0.toFixed(3)}|${x1.toFixed(3)}`;
+      const g = groups.get(key);
+      if (g) g.ys.push(v[1]); else groups.set(key, { x0, x1, ys: [v[1]] });
+    }
+  }
+  let best: { x0: number; x1: number; top: number; mid: number } | null = null;
+  for (const g of groups.values()) {
+    if (g.ys.length < 3 || g.x1 < maxX * 0.85) continue;          // cột phải, có ≥ 3 đường ngang (đỉnh ô logo, đáy ô logo, hàng chữ web…)
+    const ys = [...g.ys].sort((a, b) => b - a);
+    if (!best || ys[0] > best.top) best = { x0: g.x0, x1: g.x1, top: ys[0], mid: ys[1] };
+  }
+  return best;
+}
+
+function placeLooseImages(instances: Instance[]) {
+  for (const ins of instances) {
+    const imgs = ins.parts.flatMap(p => p.shells).filter(s => s.image && !s.image.placed);
+    if (!imgs.length) continue;
+    // Ảnh và đường khung tên có thể nằm ở 2 instance tách biệt nhưng cùng handle / cùng paper space (vd school_sheet_1)
+    const sameHandle = ins.handle ? instances.filter(o => o.handle === ins.handle) : [ins];
+    const best = findLogoBox(sameHandle) ?? findLogoBox(ins.paper ? instances.filter(o => o.paper) : instances);
+    if (!best) continue;
+    for (const sh of imgs) {
+      const im = sh.image!;
+      const bw = best.x1 - best.x0, w = bw * 0.945, h = (w * im.h) / im.w;
+      const cx = (best.x0 + best.x1) / 2, cy = (best.top + best.mid) / 2;
+      const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - h / 2, y1 = cy + h / 2;
+      sh.verts = new Float64Array([x0, y0, 0, x1, y0, 0, x1, y1, 0, x0, y1, 0]);
+      im.placed = true;
+    }
+  }
+}
+
 function markPaperSpace(instances: Instance[]): boolean {
   let frame: Instance | null = null, fr: number[] = [], frameLines = 0;
   for (const ins of instances) {

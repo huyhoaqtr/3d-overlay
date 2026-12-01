@@ -200,6 +200,71 @@ export function scanCircles(raw: Uint8Array): Shell[] {
   return out;
 }
 
+/* Ảnh bitmap nhúng (file bản vẽ: logo Autodesk trong khung tên của sheet3.vsfx, 2026-12-01). Suy ra từ dữ liệu, đối chiếu với ảnh gốc:
+ *  - DỮ LIỆU ĐIỂM ẢNH: `u32 rộng | u32 cao | u32 4 | u64 N | N byte` — BGR 24-bit KHÔNG nén, mỗi hàng căn 4 byte (stride = (rộng·3 + 3) & ~3,
+ *    N = stride · cao), hàng đầu tiên là hàng DƯỚI CÙNG (kiểu BMP). sheet3: 1063 × 206, N = 657 552. Không có chữ ký PNG/JPEG hay zlib.
+ *  - THỰC THỂ ẢNH (nằm trong cây phần tử của trang, khác chỗ dữ liệu): `… | gốc (3 × f64) | u (3 × f64) | v (3 × f64) | rộng px (f64) | cao px (f64) | …`;
+ *    cặp (rộng, cao) dạng f64 xuất hiện hai lần (trong khối dữ liệu và trong thực thể) — lấy lần ở xa khối dữ liệu. u, v = vector đơn vị bao trọn ảnh.
+ *  - KÍCH THƯỚC / VỊ TRÍ THẬT nằm ở ma trận RIÊNG của phần tử chứa thực thể (không trực chuẩn — có tỉ lệ — nên scanTransforms bỏ qua): trong danh sách con của
+ *    phần tử cha: `12 00 00 00 00 08 00 00 00 00 [u64 handle] 00 00 | 01 01 | tịnh tiến (3 × f64) | 3×3 (9 f64, lưu theo hàng)`. sheet3: tịnh tiến (2.385, 1.739),
+ *    ma trận chéo (0.2909, 0.0563, 0.0162) → ảnh 0.2909 × 0.0563 ft (tỉ lệ 5.17 ≈ 1063/206), nằm gọn trong ô logo của khung tên.
+ *    school_sheet_1 có cùng ảnh 1063 × 206 nhưng mục của phần tử không có ma trận (flag 00 rồi sang bản ghi kế) -> `placed = false`, parseTv đặt theo ô logo của khung tên.
+ *  world = Σ vᵢ · hàngᵢ + tịnh tiến. Trả về giả-shell: verts = 4 góc đã nhân ma trận riêng; `image` giữ điểm ảnh. Chỉ gọi cho file bản vẽ. */
+export function scanImages(raw: Uint8Array): Shell[] {
+  const L = raw.length, { f64, u32 } = views(raw), out: Shell[] = [];
+  for (let q = 0; q + 20 < L; q++) {
+    if (raw[q + 8] !== 4 || raw[q + 9] || raw[q + 10] || raw[q + 11]) continue;
+    const w = u32(q), h = u32(q + 4);
+    if (w < 8 || h < 8 || w > 16384 || h > 16384) continue;
+    const stride = (w * 3 + 3) & ~3, n = stride * h;
+    if (u32(q + 12) !== n || u32(q + 16) !== 0) continue;
+    const data = q + 20;
+    if (data + n > L) continue;
+    // thực thể: cặp (rộng, cao) f64 nằm xa khối dữ liệu (cặp thứ nhất nằm ngay trước khối dữ liệu)
+    const wb = new DataView(new ArrayBuffer(8)); wb.setFloat64(0, w, true);
+    const b6 = wb.getUint8(6), b7 = wb.getUint8(7);
+    let p = -1;
+    for (let x = 80; x + 16 < L; x++) {
+      if (raw[x + 7] !== b7 || raw[x + 6] !== b6) continue;
+      if (f64(x) !== w || f64(x + 8) !== h) continue;
+      if (x > data - 600 && x < data) continue;           // cặp trong khối dữ liệu
+      p = x; break;
+    }
+    if (p < 0) continue;
+    const O = [f64(p - 72), f64(p - 64), f64(p - 56)], U = [f64(p - 48), f64(p - 40), f64(p - 32)], V = [f64(p - 24), f64(p - 16), f64(p - 8)];
+    if (![...O, ...U, ...V].every(Number.isFinite)) continue;
+    // phần tử chứa thực thể: bản ghi (40|50 00 11) gần nhất phía trước, handle = u32 sau `0C 02 00 00 00`
+    let rec = -1;
+    for (let x = p - 4; x > p - 700 && x > 0; x--) if ((raw[x] === 0x40 || raw[x] === 0x50) && !raw[x + 1] && raw[x + 2] === 0x11) { rec = x; break; }
+    let H = -1;
+    if (rec >= 0) for (let x = rec; x < p; x++) if (raw[x] === 0x0c && raw[x + 1] === 2 && !raw[x + 2] && !raw[x + 3] && !raw[x + 4]) { H = u32(x + 5); break; }
+    // ma trận riêng của phần tử H trong danh sách con của cha
+    let T = [0, 0, 0], R = [1, 0, 0, 0, 1, 0, 0, 0, 1], placed = false;
+    if (H >= 0) {
+      for (let x = 0; x + 40 < L; x++) {
+        if (raw[x] !== 0x12 || raw[x + 5] !== 8 || raw[x + 1] || raw[x + 2] || raw[x + 3] || raw[x + 4] || raw[x + 6] || raw[x + 7] || raw[x + 8] || raw[x + 9]) continue;
+        if (u32(x + 10) !== H || u32(x + 14) !== 0) continue;
+        let k = x + 18;
+        if (!raw[k] && !raw[k + 1]) k += 2;
+        if (raw[k] === 1 && raw[k + 1] === 1 && k + 2 + 96 <= L) {
+          const m = Array.from({ length: 12 }, (_, i) => f64(k + 2 + i * 8));
+          if (m.every(Number.isFinite)) { T = m.slice(0, 3); R = m.slice(3); placed = true; }
+        }
+        break;
+      }
+    }
+    // Không có ma trận riêng (school_sheet_1) -> `placed = false`: parseTv đặt ảnh theo ô logo của khung tên (placeLooseImages)
+    const at = (a: number, b: number) => {            // góc ảnh (a·u + b·v) quanh gốc, rồi nhân ma trận riêng
+      const v = [O[0] + a * U[0] + b * V[0], O[1] + a * U[1] + b * V[1], O[2] + a * U[2] + b * V[2]];
+      return [0, 1, 2].map(j => v[0] * R[j] + v[1] * R[3 + j] + v[2] * R[6 + j] + T[j]);
+    };
+    const verts = new Float64Array([...at(0, 0), ...at(1, 0), ...at(1, 1), ...at(0, 1)]);
+    out.push({ off: p, end: p + 16, verts, faces: new Int32Array(0), faceColors: null, image: { w, h, placed, stride, bgr: raw.slice(data, data + n) } });
+    q = data + n - 1;
+  }
+  return out;
+}
+
 /* Thực thể chữ (file bản vẽ Revit/sheet3.vsfx; suy luận từ 79 dòng chữ, đối chiếu vị trí với ảnh gốc):
  *   0C 00 [2 byte] 00 0D | x y x y (4 × f64, cặp sau lặp lại cặp đầu) | 01 | rộng-tỉ-lệ (f64, 1.0) | cao chữ (f64) | u16 số ký tự | UTF-16
 

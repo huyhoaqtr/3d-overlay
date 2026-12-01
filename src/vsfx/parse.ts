@@ -1,7 +1,7 @@
 /* Chọn nhánh parser theo biến thể file:
  *   - IFC (ODA sinh từ IFC2x3/IFC4): có marker node 40 10 11 … 72   -> parseIfc
  *   - OdTv (ODA Visualize xuất từ Revit): không có marker trên         -> parseTv */
-import { scanCircles, scanLines, scanShells, scanTexts } from './scan';
+import { scanCircles, scanImages, scanLines, scanShells, scanTexts } from './scan';
 import { parseIfc, scanIfcNodes } from './parseIfc';
 import { parseTv } from './parseTv';
 import type { ModelSummary, VsfxModel } from './types';
@@ -12,7 +12,8 @@ export function parseRaw(raw: Uint8Array): VsfxModel {
   // Đường gấp khúc (kiểu 05) chỉ nhận cho nhánh OdTv/Revit; nhánh IFC giữ nguyên (không file IFC mẫu nào có).
   if (nodes.length) return parseIfc(raw, shells, nodes);
   const texts = scanTexts(raw);   // file bản vẽ (nhiều chữ): nhận cả đường không có bản ghi màu (đường lưới/kích thước)
-  return parseTv(raw, [...shells, ...scanLines(raw, texts.length >= 50), ...scanCircles(raw), ...texts].sort((a, b) => a.off - b.off));
+  const sheetLike = texts.length >= 50;
+  return parseTv(raw, [...shells, ...scanLines(raw, sheetLike), ...scanCircles(raw), ...texts, ...(sheetLike ? scanImages(raw) : [])].sort((a, b) => a.off - b.off));
 }
 
 export function summarize(model: VsfxModel): ModelSummary {
