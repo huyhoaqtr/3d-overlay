@@ -25,6 +25,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     firstPerson = false,
     sectionType = null,
     explode = 0,
+    hideCube = false,
     measureUnit = 'm',
     measurePrecision = 'Auto',
     onLayerSize,
@@ -104,6 +105,13 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     engine.measure.setUnit(measureUnit);
     engine.measure.setPrecision(measurePrecision);
   }, [engine, measureUnit, measurePrecision]);
+
+  // --- ViewCube: ẩn ở bản vẽ 2D (1st Person tự ẩn / hiện nó trong engine)
+  useEffect(() => {
+    if (!engine) return;
+    engine.cubeNav.visible = !hideCube && !engine.state.fpActive;
+    engine.invalidate();
+  }, [engine, hideCube, layers]);
 
   // --- bung mô hình (Explode): theo slider; gọi lại khi danh sách layer đổi để layer mới thêm vào cũng được bung theo mức hiện tại
   useEffect(() => {

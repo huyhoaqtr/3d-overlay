@@ -17,7 +17,7 @@ export const FP_WALK_SPEED = 2.5;
 export const FP_VERT_SPEED = 2;
 /** Góc nhìn dọc và near của camera perspective ở chế độ 1st Person. */
 export const FP_FOV = 60;
-export const FP_NEAR = 0.05;
+export const FP_NEAR = 0.1;   // độ phân giải độ sâu tỉ lệ với near: 0.05 → 0.1 giảm nửa chớp mặt ở sát tường
 /** Độ nhạy quay đầu (rad / pixel) và giới hạn ngẩng/cúi (rad). */
 export const FP_LOOK_SENS = 0.004;
 export const FP_PITCH_LIMIT = 1.5;

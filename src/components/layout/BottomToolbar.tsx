@@ -27,6 +27,8 @@ interface BottomToolbarProps {
   /** mức bung 0..1 (Explode) */
   explode: number;
   onExplodeChange: (v: number) => void;
+  /** đang xem bản vẽ 2D (sheet/plan): ẩn các công cụ 3D */
+  is2D?: boolean;
   measureUnit?: MeasureUnit;
   onMeasureUnitChange?: (unit: MeasureUnit) => void;
   measurePrecision?: MeasurePrecision;
@@ -49,6 +51,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onSelectSectionType,
   explode,
   onExplodeChange,
+  is2D = false,
   measureUnit = 'm',
   onMeasureUnitChange,
   measurePrecision = 'Auto',
@@ -256,50 +259,55 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           <span className="cmd-label">Zoom</span>
         </button>
 
-        <button
-          className={`tool-cmd-btn ${navCommand === 'orbit' && !firstPerson ? 'active' : ''}`}
-          onClick={() => { onExitFirstPerson(); onSelectCommand('orbit'); }}
-          title="Xoay mô hình (Orbit - Chuột trái kéo)"
-        >
-          <OrbitIcon size={20} />
-          <span className="cmd-label">Orbit</span>
-        </button>
+        {/* Bản vẽ 2D (sheet/plan): chỉ giữ Home, Fit, Pan, Zoom, Markup — bỏ Orbit, 1st Person, Measure, Section, Explode */}
+        {!is2D && (
+          <>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'orbit' && !firstPerson ? 'active' : ''}`}
+            onClick={() => { onExitFirstPerson(); onSelectCommand('orbit'); }}
+            title="Xoay mô hình (Orbit - Chuột trái kéo)"
+          >
+            <OrbitIcon size={20} />
+            <span className="cmd-label">Orbit</span>
+          </button>
 
-        <button
-          className={`tool-cmd-btn ${firstPerson ? 'active' : ''}`}
-          onClick={onToggleFirstPerson}
-          title="Góc nhìn thứ nhất (1st Person)"
-        >
-          <PersonWalkIcon size={20} />
-          <span className="cmd-label">1st Person</span>
-        </button>
+          <button
+            className={`tool-cmd-btn ${firstPerson ? 'active' : ''}`}
+            onClick={onToggleFirstPerson}
+            title="Góc nhìn thứ nhất (1st Person)"
+          >
+            <PersonWalkIcon size={20} />
+            <span className="cmd-label">1st Person</span>
+          </button>
 
-        <button
-          className={`tool-cmd-btn ${navCommand === 'measure' ? 'active' : ''}`}
-          onClick={() => onSelectCommand(navCommand === 'measure' ? 'orbit' : 'measure')}
-          title="Thước đo khoảng cách (Measure)"
-        >
-          <MeasureIcon size={20} />
-          <span className="cmd-label">Measure</span>
-        </button>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'measure' ? 'active' : ''}`}
+            onClick={() => onSelectCommand(navCommand === 'measure' ? 'orbit' : 'measure')}
+            title="Thước đo khoảng cách (Measure)"
+          >
+            <MeasureIcon size={20} />
+            <span className="cmd-label">Measure</span>
+          </button>
 
-        <button
-          className={`tool-cmd-btn ${navCommand === 'section' ? 'active' : ''}`}
-          onClick={() => onSelectCommand(navCommand === 'section' ? 'orbit' : 'section')}
-          title="Mặt phẳng cắt mô hình (Section Plane)"
-        >
-          <SectionIcon size={20} />
-          <span className="cmd-label">Section</span>
-        </button>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'section' ? 'active' : ''}`}
+            onClick={() => onSelectCommand(navCommand === 'section' ? 'orbit' : 'section')}
+            title="Mặt phẳng cắt mô hình (Section Plane)"
+          >
+            <SectionIcon size={20} />
+            <span className="cmd-label">Section</span>
+          </button>
 
-        <button
-          className={`tool-cmd-btn ${navCommand === 'explode' ? 'active' : ''}`}
-          onClick={() => onSelectCommand(navCommand === 'explode' ? 'orbit' : 'explode')}
-          title="Bung tách cấu kiện (Explode)"
-        >
-          <ExplodeIcon size={20} />
-          <span className="cmd-label">Explode</span>
-        </button>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'explode' ? 'active' : ''}`}
+            onClick={() => onSelectCommand(navCommand === 'explode' ? 'orbit' : 'explode')}
+            title="Bung tách cấu kiện (Explode)"
+          >
+            <ExplodeIcon size={20} />
+            <span className="cmd-label">Explode</span>
+          </button>
+          </>
+        )}
 
         <button
           className={`tool-cmd-btn ${navCommand === 'markup' ? 'active' : ''}`}

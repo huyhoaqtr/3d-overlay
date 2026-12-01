@@ -237,6 +237,16 @@ export default function App() {
     .filter(l => l.data && l.summary)
     .map(l => ({ key: l.key, name: l.name, data: l.data!, unitMM: l.summary!.unitMM, visible: l.visible })), [layers]);
 
+  /** đang xem bản vẽ 2D (sheet/plan): ẩn công cụ 3D và ViewCube */
+  const is2D = viewLayers.length > 0 && viewLayers.every(l => l.data.sheet || l.data.plan);
+  useEffect(() => {
+    if (!is2D) return;
+    setFirstPerson(false);
+    setSectionType(null);
+    setExplode(0);
+    setNavCommand(cmd => (cmd === 'pan' || cmd === 'zoom' || cmd === 'markup' ? cmd : 'pan'));   // bản vẽ: kéo chuột trái = pan
+  }, [is2D]);
+
   const onLayerSize = useCallback((key: number, size: Vec3) => patch(key, { size }), [patch]);
 
   const panelLayers = useMemo<LayerView[]>(() => layers.map(l => ({
@@ -291,6 +301,7 @@ export default function App() {
           firstPerson={firstPerson}
           sectionType={sectionType}
           explode={explode}
+          hideCube={is2D}
           measureUnit={measureUnit}
           measurePrecision={measurePrecision}
           onLayerSize={onLayerSize}
@@ -305,7 +316,7 @@ export default function App() {
         {/* Autodesk ViewCube Overlay Controls (Home, 4 Step Triangles, 2 Roll Curved Arrows, Context Menu) */}
         <ViewCubeControls
           alignedFace={alignedFace}
-          hidden={firstPerson}
+          hidden={firstPerson || is2D}
           onStep={dir => viewerRef.current?.stepView?.(dir)}
           onRoll={dir => viewerRef.current?.rollView?.(dir)}
         />
@@ -426,6 +437,7 @@ export default function App() {
           onSelectSectionType={setSectionType}
           explode={explode}
           onExplodeChange={setExplode}
+          is2D={is2D}
           measureUnit={measureUnit}
           onMeasureUnitChange={setMeasureUnit}
           measurePrecision={measurePrecision}

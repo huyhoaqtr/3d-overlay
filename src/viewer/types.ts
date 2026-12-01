@@ -57,6 +57,8 @@ export interface ViewerProps {
   sectionType?: SectionType;
   /** mức bung 0..1 (slider Explode) */
   explode?: number;
+  /** ẩn ViewCube (bản vẽ 2D) */
+  hideCube?: boolean;
   measureUnit?: MeasureUnit;
   measurePrecision?: MeasurePrecision;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */

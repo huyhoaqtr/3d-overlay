@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setOrthoHalf } from './cameraUtils';
 import type { ViewAnimTarget, ViewerContext } from './types';
 
 /** Hoạt ảnh góc nhìn: xoay tới hướng cho trước (snapView), bước sang mặt kế (stepView), lăn 90° quanh trục nhìn (rollView). */
@@ -168,15 +169,6 @@ export function createViewAnimations(c: ViewerContext) {
   };
 
   return { snapView, stepView, rollView };
-}
-
-/** Ortho: đặt nửa chiều cao khung nhìn (zoom về 1) theo tỉ lệ khung hiện tại. */
-function setOrthoHalf(c: ViewerContext, half: number) {
-  const o = c.camera as THREE.OrthographicCamera;
-  if (!o.isOrthographicCamera) return;
-  const aspect = c.size[0] / Math.max(1, c.size[1]);
-  o.top = half; o.bottom = -half; o.left = -half * aspect; o.right = half * aspect; o.zoom = 1;
-  o.updateProjectionMatrix();
 }
 
 /** Một bước hoạt ảnh trong vòng lặp vẽ: nội suy xoay/lăn đang chạy; không có hoạt ảnh thì cho OrbitControls cập nhật (damping). */

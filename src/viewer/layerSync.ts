@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SceneModel, SelectionController } from '../vsfx';
 import { isLowMemoryDevice } from '../vsfx/device';
-import { applyCameraRange, setSheetControls } from './cameraUtils';
+import { applyCameraRange, flatFit, setOrthoHalf, setSheetControls } from './cameraUtils';
 import type { SelectionApi } from './selectionApi';
 import type { LayerState, ViewLayer, ViewerCallbacks, ViewerContext } from './types';
 
@@ -70,7 +70,10 @@ export function syncLayers(
       if (l.data.sheet || l.data.plan) { c.camera.position.set(0, r * 1.1, r * 0.002); setSheetControls(c, true); }
       else c.camera.position.set(1, 1, 1).normalize().multiplyScalar(r * 1.2);   // góc iso (1,1,1), cùng hướng với nút Home
       applyCameraRange(c, c.camera, r, true);
-      c.controls.target.set(0, 0, 0);
+      const flat = l.data.sheet || l.data.plan;
+      const fit = flat ? flatFit(size, new THREE.Vector3(), c.size[0], c.size[1]) : null;   // bản vẽ: vừa khít cả tờ trong vùng nhìn thực tế (trừ thanh công cụ)
+      if (fit) { setOrthoHalf(c, fit.half); c.camera.position.z += fit.center.z; }
+      c.controls.target.set(0, 0, fit ? fit.center.z : 0);
       c.controls.maxDistance = Math.max(r * 20, 5000);
       c.controls.minDistance = Math.min(0.01, Math.max(0.0005, r * 0.001));
       c.controls.update();

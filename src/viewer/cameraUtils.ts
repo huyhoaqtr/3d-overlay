@@ -61,3 +61,29 @@ export function updatePanSpeed(c: ViewerContext) {
     ? Math.min(5.0, minPanDist / Math.max(minPanDist * 0.05, dist))
     : 1.0;
 }
+
+/** Ortho: đặt nửa chiều cao khung nhìn (zoom về 1) theo tỉ lệ khung hiện tại. */
+export function setOrthoHalf(c: ViewerContext, half: number) {
+  const o = c.camera as THREE.OrthographicCamera;
+  if (!o.isOrthographicCamera) return;
+  const aspect = c.size[0] / Math.max(1, c.size[1]);
+  o.top = half; o.bottom = -half; o.left = -half * aspect; o.right = half * aspect; o.zoom = 1;
+  o.updateProjectionMatrix();
+}
+
+/** Lề (px) quanh vùng nhìn THỰC TẾ của bản vẽ: thanh công cụ dưới phủ lên canvas nên chừa đáy lớn hơn. */
+const FLAT_PAD = { bottom: 64, top: 12, side: 12 };
+
+/**
+ * Bản vẽ 2D nhìn thẳng từ trên xuống: tính nửa chiều cao khung ortho và tâm camera để cả tờ (rộng size.x, cao size.z trong hệ Three)
+ * vừa khít vùng nhìn thấy được — trừ lề (đáy chừa chỗ cho thanh công cụ) theo CẢ chiều rộng lẫn cao — và nằm giữa vùng đó.
+ * Màn hình xuống = +z (trục Y của giấy hướng lên màn hình), nên lề đáy lớn hơn thì tâm camera dời về +z.
+ */
+export function flatFit(size: THREE.Vector3, center: THREE.Vector3, w: number, h: number): { half: number; center: THREE.Vector3 } {
+  const effH = Math.max(50, h - FLAT_PAD.bottom - FLAT_PAD.top), effW = Math.max(50, w - 2 * FLAT_PAD.side);
+  const half = Math.max(1e-3, Math.max((size.z * h) / (2 * effH), (size.x * h) / (2 * effW)));
+  const wpp = (2 * half) / Math.max(1, h);                       // mét thế giới / pixel
+  const out = center.clone();
+  out.z += ((FLAT_PAD.bottom - FLAT_PAD.top) / 2) * wpp;
+  return { half, center: out };
+}

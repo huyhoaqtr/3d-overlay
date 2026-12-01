@@ -26,6 +26,26 @@ export const GLASS = {
   emissive: 0,
 };
 
+/** Chống z-fighting giữa các ĐỐI TƯỢNG: hai lớp tường / object chồng lên nhau trên cùng một mặt phẳng (vd hai phần tử Revit trùng nhau) có độ
+ *  sâu y hệt nên GPU chọn mặt thắng khác nhau theo từng pixel -> chớp khi di chuyển. Mỗi đỉnh mang `aBias` (1..DEPTH_BIAS_LEVELS, băm từ ID
+ *  đối tượng); shader đẩy xa thêm aBias × DEPTH_BIAS_NDC trong không gian clip, nên mỗi đối tượng có một độ sâu hơi khác và luôn có một mặt
+ *  thắng cố định. Độ lệch rất nhỏ (≈ vài đơn vị độ sâu: ~1 mm ở 10 m trong perspective, ~1 cm trong ortho) và không đổi giữa các khung hình.
+ *  Thử bằng độ lệch theo VẬT LIỆU không đủ: mô hình Revit chỉ có một vật liệu đục (màu theo mặt), các đối tượng nằm chung một lô vẽ. */
+const DEPTH_BIAS_LEVELS = 6;
+const DEPTH_BIAS_NDC = 3.6e-7;   // ≈ 3 đơn vị của depth buffer 24-bit (2 / 2^24 ≈ 1.2e-7 mỗi đơn vị)
+function entityBias(entity: number): number {
+  return 1 + (Math.imul(entity + 1, 0x9e3779b1) >>> 0) % DEPTH_BIAS_LEVELS;
+}
+function addEntityDepthBias(m: THREE.Material) {
+  m.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute float aBias;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>\n  gl_Position.z += aBias * ${DEPTH_BIAS_NDC.toExponential(3)} * gl_Position.w;`,
+    );
+  };
+  m.customProgramCacheKey = () => 'vsfx-entity-bias';
+}
+
 /** Đoạn của một entity trong một batch (đơn vị: đỉnh). */
 export interface PartRange {
   entity: number;
@@ -156,6 +176,7 @@ export class SceneModel {
             side: THREE.DoubleSide, flatShading: true,
             polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
           });
+        if (kind !== 'glass' && !(data.sheet || data.plan)) addEntityDepthBias(m);
         mats.set(key, m);
         this.mats.push(m);
       }
@@ -168,6 +189,11 @@ export class SceneModel {
       g.setAttribute('position', c.positionsQ ? new THREE.BufferAttribute(c.positionsQ, 3, true) : new THREE.BufferAttribute(c.positions, 3));
       if (c.normals.length) g.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));   // chỉ kính có (vật liệu đặc flatShading không đọc normal)
       if (!wire && c.colors) g.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, c.colors instanceof Uint16Array));
+      if (!wire && c.kind !== 'glass' && !(data.sheet || data.plan)) {   // độ lệch độ sâu theo đối tượng (xem addEntityDepthBias)
+        const bias = new Uint8Array(c.positionsQ ? c.positionsQ.length / 3 : c.positions.length / 3);
+        for (let k = 0; k < c.ranges.length; k += RANGE_STRIDE) bias.fill(entityBias(c.ranges[k]), c.ranges[k + 1], c.ranges[k + 1] + c.ranges[k + 2]);
+        g.setAttribute('aBias', new THREE.BufferAttribute(bias, 1));
+      }
       if (!wire) g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, wire ? edgeMat : getMat(c.kind, c.color, c.opacity));
       if (c.kind === 'glass') mesh.renderOrder = 1;
