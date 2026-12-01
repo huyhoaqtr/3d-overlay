@@ -37,6 +37,26 @@ function setSheetControls(c: ViewerContext, sheet: boolean) {
   ctl.screenSpacePanning = true;
 }
 
+/** Đặt khoảng nhìn cho camera đang dùng theo cỡ mô hình r (m). Ortho: kích thước khung nhìn do frustum + zoom quyết định,
+ *  near âm lớn để không cắt mô hình khi kéo/zoom; perspective: near/far theo r. */
+function applyCameraRange(c: ViewerContext, cam: THREE.PerspectiveCamera | THREE.OrthographicCamera, r: number, resetOrtho: boolean) {
+  if ((cam as THREE.OrthographicCamera).isOrthographicCamera) {
+    const o = cam as THREE.OrthographicCamera;
+    if (resetOrtho) {
+      const halfH = Math.max(0.5, r * 0.6);
+      const aspect = c.size[0] / Math.max(1, c.size[1]);
+      o.top = halfH; o.bottom = -halfH; o.left = -halfH * aspect; o.right = halfH * aspect;
+      o.zoom = 1;
+    }
+    o.near = -Math.max(1000, r * 20);
+    o.far = Math.max(10000, r * 50);
+  } else {
+    cam.near = Math.min(0.25, Math.max(0.001, r * 0.02));
+    cam.far = Math.max(r * 50, 10000);
+  }
+  cam.updateProjectionMatrix();
+}
+
 export interface ViewerHandle {
   hideSelected(): void;
   isolateSelected(): void;
@@ -66,6 +86,7 @@ interface Props {
   /** độ tương phản hình (1 = mặc định) */
   contrast: number;
   navCommand?: NavCommand;
+  firstPerson?: boolean;
   sectionType?: SectionType;
   measureUnit?: MeasureUnit;
   measurePrecision?: MeasurePrecision;
@@ -112,6 +133,7 @@ interface ViewerContext {
   stepView: (dir: 'up' | 'down' | 'left' | 'right') => void;
   rollView: (dir: 'ccw' | 'cw') => void;
   measure: MeasureManager;
+  firstPerson: { enter: () => void; exit: () => void };
 }
 
 const CLICK_SLOP_PX = 5;
@@ -127,6 +149,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     light,
     contrast,
     navCommand = 'orbit',
+    firstPerson = false,
     sectionType = null,
     measureUnit = 'm',
     measurePrecision = 'Auto',
@@ -236,7 +259,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     const scene = new THREE.Scene();
     const perspCamera = new THREE.PerspectiveCamera(40, 1, 0.25, 1e6);
     const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e5, 1e5);
-    let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = perspCamera;
+    let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = orthoCamera; // mặc định orthographic; 1st Person dùng perspective
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.minDistance = 0.01;
@@ -293,8 +316,10 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     let anim: ViewAnim | null = null;
     let rollAnim: RollAnim | null = null;
     let lastUIActionTime = 0;
+    let fpActive = false;
 
     const snapView = (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration = 380) => {
+      if (fpActive) return;
       lastUIActionTime = performance.now();
       rollAnim = null;
       const center = controls.target.clone();
@@ -353,6 +378,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     };
 
     const stepView = (dir: 'up' | 'down' | 'left' | 'right') => {
+      if (fpActive) return;
       lastUIActionTime = performance.now();
       const camRight = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
       const camUp = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize();
@@ -377,6 +403,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     };
 
     const rollView = (dir: 'ccw' | 'cw') => {
+      if (fpActive) return;
       lastUIActionTime = performance.now();
       const center = controls.target.clone();
       const currentOffset = camera.position.clone().sub(center);
@@ -633,6 +660,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
 
     const c: ViewerContext = {
       renderer, scene, camera, perspCamera, orthoCamera, setActiveCamera, controls, invalidate, world, anchored: false, layers: new Map(), active: null, size: [1, 1], modelRadius: 50, cubeNav, capGroup, updateSectionCaps, snapView, stepView, rollView, measure,
+      firstPerson: { enter: () => {}, exit: () => {} },
     };
 
     const updateCameraNear = (dist: number) => {
@@ -742,6 +770,441 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     let frameCount = 0;
     let lastFpsTime = performance.now();
 
+
+    // --- 1st Person: mô phỏng người đi bộ. Camera perspective đặt ở độ cao mắt 1.65 m trong mô hình, near rất nhỏ để
+    // đi vào trong nhà; tắt OrbitControls. Kéo chuột = quay đầu, W/S đi tới/lùi theo mặt phẳng ngang, A/D bước ngang,
+    // bám sàn tự động (leo được bậc cầu thang ≤ 0.6 m), E/Q nâng/hạ độ cao mắt (Q chìm được xuyên sàn; thả ra: chìm nông thì trồi lên sàn, nâng cao thì rơi nhẹ xuống sàn bên dưới), Shift = chạy, +/− đổi tốc độ. Không zoom bằng con lăn. (Orthographic từng thử: tiến lên chỉ như cắt mô hình, không có phối cảnh.)
+    const fp = {
+      speedMul: 1,
+      yaw: 0,
+      pitch: 0,
+      last: 0,
+      dragging: false,
+      lx: 0,
+      ly: 0,
+      keys: new Set<string>(),
+      saved: null as null | {
+        cam: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+        pos: THREE.Vector3; up: THREE.Vector3; target: THREE.Vector3;
+        fov: number; near: number; far: number;
+      },
+    };
+    const fpDir = new THREE.Vector3();
+    const fpDirFromAngles = () => fpDir.set(
+      Math.cos(fp.pitch) * Math.sin(fp.yaw), Math.sin(fp.pitch), Math.cos(fp.pitch) * Math.cos(fp.yaw),
+    );
+    const fpApplyView = () => {
+      fpDirFromAngles();
+      perspCamera.up.set(0, 1, 0);
+      perspCamera.lookAt(perspCamera.position.clone().add(fpDir));
+      controls.target.copy(perspCamera.position).addScaledVector(fpDir, 5);
+      invalidate();
+    };
+    // --- Minimap 2D (chỉ ở 1st Person): chụp MẶT BẰNG một lần (nhìn từ trên xuống, cắt bỏ phần cao hơn đầu) vào ảnh 2D,
+    // rồi mọi thao tác (đi bộ, pan, zoom, xoay quạt) chỉ là vẽ ảnh đó lên canvas 2D — không dựng lại cảnh 3D mỗi khung hình.
+    // Chụp lại (một lần render + đọc pixel) chỉ khi: đổi tầng (> 1 m), vùng nhìn thấy vượt ra ngoài vùng đã chụp, hoặc zoom lệch quá 2×.
+    const MINI_SIZE = 190, MINI_MARGIN = 12, MINI_HALF0 = 20; // px, px, m (nửa cạnh vùng hiển thị mặc định)
+    const MINI_BAKE_PX = 640, MINI_BAKE_GAP = 220;            // kích thước ảnh chụp (px); giãn cách tối thiểu giữa 2 lần chụp (ms)
+    let miniHalf = MINI_HALF0, miniOffX = 0, miniOffZ = 0;   // tâm bản đồ = vị trí người + (miniOffX, miniOffZ)
+    let miniDirty = false;
+    const miniCam = new THREE.OrthographicCamera(-MINI_HALF0, MINI_HALF0, MINI_HALF0, -MINI_HALF0, 0.1, 5000);
+    const miniClip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+    let miniEl: HTMLDivElement | null = null;
+    let miniCanvas: HTMLCanvasElement | null = null;
+    let miniCtx: CanvasRenderingContext2D | null = null;
+    let miniArrow: SVGSVGElement | null = null;
+    let miniFan: SVGPathElement | null = null;
+    let miniFanHalf = -1;
+    let miniPos: SVGGElement | null = null;
+    let miniReset: HTMLButtonElement | null = null;
+    let miniInfo: HTMLDivElement | null = null;
+    let miniRT: THREE.WebGLRenderTarget | null = null;
+    let miniBake: HTMLCanvasElement | null = null;     // ảnh mặt bằng đã chụp
+    let bake: { cx: number; cz: number; y: number; half: number; vis: number } | null = null; // vùng thế giới ảnh phủ (nửa cạnh = half)
+    let miniLastBake = 0;
+    let miniRetry: number | null = null;
+    const miniEnabled = () => !isLowMemoryDevice();
+    const miniShow = () => {
+      if (!miniEnabled() || miniEl) return;
+      miniEl = document.createElement('div');
+      Object.assign(miniEl.style, {
+        position: 'absolute', top: `${MINI_MARGIN}px`, right: `${MINI_MARGIN}px`, width: `${MINI_SIZE}px`, height: `${MINI_SIZE}px`,
+        border: '2px solid var(--border-strong)', borderRadius: '6px', boxShadow: 'var(--shadow-subbar)',
+        pointerEvents: 'auto', cursor: 'grab', touchAction: 'none', zIndex: '20', boxSizing: 'border-box', overflow: 'hidden',
+        background: '#eef2f6',
+      } as Partial<CSSStyleDeclaration>);
+      miniCanvas = document.createElement('canvas');
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      miniCanvas.width = miniCanvas.height = Math.round(MINI_SIZE * dpr);
+      Object.assign(miniCanvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none' } as Partial<CSSStyleDeclaration>);
+      miniCtx = miniCanvas.getContext('2d');
+      miniEl.appendChild(miniCanvas);
+      miniEl.insertAdjacentHTML('beforeend', `<svg width="100%" height="100%" viewBox="-50 -50 100 100" style="position:absolute;inset:0;overflow:hidden;pointer-events:none">
+        <g class="mini-pos"><g class="mini-arrow"><path class="mini-fan" d="M0 0 L-17 -34 A38 38 0 0 1 17 -34 Z" fill="rgba(0,153,229,0.22)" stroke="rgba(0,153,229,0.6)" stroke-width="0.8"/>
+        <circle r="7" fill="#0099e5" stroke="#fff" stroke-width="2.5"/></g></g></svg>`);
+      miniArrow = miniEl.querySelector('.mini-arrow') as unknown as SVGSVGElement;
+      miniFan = miniEl.querySelector('.mini-fan') as SVGPathElement | null;
+      miniFanHalf = -1;
+      miniPos = miniEl.querySelector('.mini-pos') as unknown as SVGGElement;
+      miniHalf = MINI_HALF0; miniOffX = 0; miniOffZ = 0; bake = null; miniLastBake = 0;
+      miniReset = document.createElement('button');
+      miniReset.textContent = '◎';
+      miniReset.title = 'Về vị trí của tôi / mặc định (nhấp đúp bản đồ)';
+      Object.assign(miniReset.style, {
+        position: 'absolute', right: '3px', bottom: '3px', width: '22px', height: '22px', padding: '0', lineHeight: '20px',
+        font: '14px/20px sans-serif', borderRadius: '4px', cursor: 'pointer', color: 'var(--text-main)',
+        background: 'var(--surface-toolbar)', border: '1px solid var(--border-color)', opacity: '0', transition: 'opacity 0.15s',
+        pointerEvents: 'auto',
+      } as Partial<CSSStyleDeclaration>);
+      miniEl.appendChild(miniReset);
+      miniInfo = document.createElement('div');
+      Object.assign(miniInfo.style, {
+        position: 'absolute', left: '4px', bottom: '4px', padding: '2px 6px', borderRadius: '4px', pointerEvents: 'none',
+        font: '600 10.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace', color: 'var(--text-main)', whiteSpace: 'pre',
+        background: 'color-mix(in srgb, var(--surface-toolbar) 88%, transparent)', border: '1px solid var(--border-color)',
+      } as Partial<CSSStyleDeclaration>);
+      miniEl.appendChild(miniInfo);
+      const resetMini = () => { miniHalf = MINI_HALF0; miniOffX = 0; miniOffZ = 0; miniDirty = true; };
+      miniReset.addEventListener('click', e => { e.stopPropagation(); resetMini(); });
+      miniReset.addEventListener('pointerdown', e => e.stopPropagation());
+      miniEl.addEventListener('dblclick', e => { e.stopPropagation(); resetMini(); });
+      // kéo = pan (bản đồ đi theo con trỏ)
+      let drag: { x: number; y: number } | null = null;
+      miniEl.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        drag = { x: e.clientX, y: e.clientY };
+        miniEl!.setPointerCapture(e.pointerId);
+        miniEl!.style.cursor = 'grabbing';
+      });
+      miniEl.addEventListener('pointermove', e => {
+        if (!drag) return;
+        const mpp = (2 * miniHalf) / MINI_SIZE; // mét / px
+        miniOffX -= (e.clientX - drag.x) * mpp;
+        miniOffZ -= (e.clientY - drag.y) * mpp;
+        drag = { x: e.clientX, y: e.clientY };
+        miniDirty = true;
+      });
+      const endDrag = (e: PointerEvent) => {
+        if (!drag) return;
+        drag = null;
+        miniEl!.style.cursor = 'grab';
+        if (miniEl!.hasPointerCapture(e.pointerId)) miniEl!.releasePointerCapture(e.pointerId);
+      };
+      miniEl.addEventListener('pointerup', endDrag);
+      miniEl.addEventListener('pointercancel', endDrag);
+      // con lăn = zoom quanh con trỏ
+      miniEl.addEventListener('wheel', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = miniEl!.getBoundingClientRect();
+        const fx = (e.clientX - r.left) / r.width - 0.5, fy = (e.clientY - r.top) / r.height - 0.5;
+        const oldHalf = miniHalf;
+        miniHalf = THREE.MathUtils.clamp(oldHalf * Math.pow(1.002, e.deltaY), 2, 400);
+        miniOffX += fx * 2 * (oldHalf - miniHalf);   // giữ điểm dưới con trỏ đứng yên
+        miniOffZ += fy * 2 * (oldHalf - miniHalf);
+        miniDirty = true;
+      }, { passive: false });
+      el.appendChild(miniEl);
+      miniDirty = true;
+    };
+    const miniHide = () => {
+      miniEl?.remove(); miniEl = null; miniCanvas = null; miniCtx = null; miniArrow = null; miniFan = null; miniPos = null; miniReset = null; miniInfo = null;
+      miniRT?.dispose(); miniRT = null; miniBake = null; bake = null;
+      if (miniRetry != null) { clearTimeout(miniRetry); miniRetry = null; }
+    };
+    /** chụp mặt bằng quanh (cx, cz) ở độ cao mắt y vào ảnh 2D — render 3D MỘT lần, không chiếm màn hình chính */
+    const miniDoBake = (cx: number, cz: number, y: number) => {
+      const W = MINI_BAKE_PX;
+      if (!miniRT) {
+        miniRT = new THREE.WebGLRenderTarget(W, W, { depthBuffer: true });
+        miniRT.texture.colorSpace = THREE.SRGBColorSpace; // render vào target cần tự mã hoá sRGB
+      }
+      const half = miniHalf * 2;                          // ảnh phủ vùng rộng gấp 2 vùng nhìn thấy -> đi bộ/pan được một đoạn không phải chụp lại
+      miniCam.left = -half; miniCam.right = half; miniCam.top = half; miniCam.bottom = -half;
+      miniCam.position.set(cx, y + 500, cz);
+      miniCam.up.set(0, 0, -1);
+      miniCam.lookAt(cx, y, cz);
+      miniCam.updateProjectionMatrix();
+      miniClip.constant = y + 0.8;
+      const prevClips = renderer.clippingPlanes;
+      const prevBg = scene.background;
+      const prevRT = renderer.getRenderTarget();
+      renderer.clippingPlanes = [miniClip];
+      scene.background = new THREE.Color(0xeef2f6);
+      renderer.setRenderTarget(miniRT);
+      renderer.render(scene, miniCam);
+      const buf = new Uint8Array(W * W * 4);
+      renderer.readRenderTargetPixels(miniRT, 0, 0, W, W, buf);
+      renderer.setRenderTarget(prevRT);
+      scene.background = prevBg;
+      renderer.clippingPlanes = prevClips;
+      // readPixels trả hàng từ dưới lên -> lật dọc khi chép vào ảnh
+      if (!miniBake) { miniBake = document.createElement('canvas'); miniBake.width = miniBake.height = W; }
+      const bctx = miniBake.getContext('2d')!;
+      const img = bctx.createImageData(W, W);
+      const row = W * 4;
+      for (let r = 0; r < W; r++) img.data.set(buf.subarray((W - 1 - r) * row, (W - r) * row), r * row);
+      bctx.putImageData(img, 0, 0);
+      bake = { cx, cz, y, half, vis: miniHalf };
+      miniLastBake = performance.now();
+    };
+    /** vẽ minimap bằng canvas 2D; chụp lại mặt bằng nếu cần (giới hạn tần suất) */
+    const miniDraw = () => {
+      if (!miniEl || !miniCtx || !miniCanvas) return;
+      const p = perspCamera.position;
+      const cx = p.x + miniOffX, cz = p.z + miniOffZ;
+      const stale = !bake || Math.abs(p.y - bake.y) > 1.0 || miniHalf > bake.vis * 1.8 || miniHalf < bake.vis / 2.2
+        || Math.max(Math.abs(cx - bake.cx), Math.abs(cz - bake.cz)) > bake.half - miniHalf;
+      if (stale) {
+        const wait = MINI_BAKE_GAP - (performance.now() - miniLastBake);
+        if (!bake || wait <= 0) miniDoBake(cx, cz, p.y);
+        else if (miniRetry == null) miniRetry = window.setTimeout(() => { miniRetry = null; miniDirty = true; }, wait);
+      }
+      const ctx2 = miniCtx, S = miniCanvas.width;
+      ctx2.setTransform(1, 0, 0, 1, 0, 0);
+      ctx2.fillStyle = '#eef2f6';
+      ctx2.fillRect(0, 0, S, S);
+      if (bake && miniBake) {
+        const k = S / (2 * miniHalf);                     // px canvas / mét
+        const x = (bake.cx - bake.half - cx) * k + S / 2, y = (bake.cz - bake.half - cz) * k + S / 2;
+        ctx2.imageSmoothingQuality = 'high';
+        ctx2.drawImage(miniBake, x, y, 2 * bake.half * k, 2 * bake.half * k);
+      }
+      // hình quạt = góc nhìn ngang thật của camera (fov dọc + tỉ lệ khung)
+      const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(perspCamera.fov) / 2) * perspCamera.aspect);
+      if (miniFan && Math.abs(half - miniFanHalf) > 1e-3) {
+        miniFanHalf = half;
+        const R = 52, sx = (R * Math.sin(half)).toFixed(1), sy = (-R * Math.cos(half)).toFixed(1);
+        miniFan.setAttribute('d', `M0 0 L-${sx} ${sy} A${R} ${R} 0 0 1 ${sx} ${sy} Z`);
+      }
+      // vị trí người trên bản đồ (khi đã pan/zoom): 100 đơn vị viewBox = 2·miniHalf mét; màn hình xuống = +z
+      miniPos?.setAttribute('transform', `translate(${((-miniOffX / (2 * miniHalf)) * 100).toFixed(2)} ${((-miniOffZ / (2 * miniHalf)) * 100).toFixed(2)})`);
+      if (miniReset) miniReset.style.opacity = miniHalf !== MINI_HALF0 || miniOffX || miniOffZ ? '1' : '0';
+      // Z của BÀN CHÂN theo toạ độ file (m)
+      if (miniInfo) {
+        const foot = p.y - FP_EYE;                         // bàn chân = mắt − chiều cao người
+        const elev = foot - c.world.position.y;
+        const txt = `Z = ${elev.toFixed(2)} m`;
+        if (miniInfo.textContent !== txt) miniInfo.textContent = txt;
+      }
+      // hướng nhìn (sin y, cos y) trong (x, z); màn hình: phải = +x, lên = −z  =>  góc cùng chiều kim đồng hồ = π − yaw
+      miniArrow?.setAttribute('transform', `rotate(${((Math.PI - fp.yaw) * 180 / Math.PI).toFixed(1)}) scale(0.32)`);
+    };
+    let fpToast: HTMLDivElement | null = null;
+    let fpToastTimer: number | null = null;
+    const fpShowSpeed = () => {
+      if (!fpToast) {
+        fpToast = document.createElement('div');
+        Object.assign(fpToast.style, {
+          position: 'absolute', left: '50%', top: '14px', transform: 'translateX(-50%)', zIndex: '35',
+          padding: '5px 12px', borderRadius: '6px', font: '600 12px/1.3 sans-serif', pointerEvents: 'none',
+          background: 'var(--surface-toolbar)', color: 'var(--text-main)', border: '1px solid var(--border-color)',
+          boxShadow: 'var(--shadow-subbar)', transition: 'opacity 0.25s',
+        } as Partial<CSSStyleDeclaration>);
+        el.appendChild(fpToast);
+      }
+      fpToast.textContent = `Tốc độ đi: ${(2.5 * fp.speedMul).toFixed(1)} m/s (×${fp.speedMul.toFixed(2)})`;
+      fpToast.style.opacity = '1';
+      if (fpToastTimer != null) clearTimeout(fpToastTimer);
+      fpToastTimer = window.setTimeout(() => { if (fpToast) fpToast.style.opacity = '0'; }, 1300);
+    };
+    const fpKeyDown = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === '+' || k === '=' || k === 'add' || k === '-' || k === '_' || k === 'subtract') {
+        // + / - đổi tốc độ di chuyển (nhân 1.25 mỗi lần), hiện nhãn tốc độ tạm thời
+        const up = k === '+' || k === '=' || k === 'add';
+        fp.speedMul = THREE.MathUtils.clamp(fp.speedMul * (up ? 1.25 : 1 / 1.25), 0.1, 20);
+        fpShowSpeed();
+        e.preventDefault();
+        return;
+      }
+      if ('wasdqe'.includes(k) && k.length === 1 || k.startsWith('arrow')) {
+        fp.keys.add(k);
+        if (e.shiftKey) fp.keys.add('shift'); else fp.keys.delete('shift');
+        e.preventDefault();
+        invalidate();
+      }
+    };
+    const fpKeyUp = (e: KeyboardEvent) => {
+      fp.keys.delete(e.key.toLowerCase());
+      if (!e.shiftKey) fp.keys.delete('shift');
+    };
+    const fpBlur = () => fp.keys.clear();
+    const fpDown = (e: PointerEvent) => {
+      if (e.button !== 0 || cubeNav.isOver(e.clientX - fpDom.getBoundingClientRect().left, e.clientY - fpDom.getBoundingClientRect().top)) return;
+      fp.dragging = true; fp.lx = e.clientX; fp.ly = e.clientY;
+    };
+    const fpMove = (e: PointerEvent) => {
+      if (!fp.dragging) return;
+      const dx = e.clientX - fp.lx, dy = e.clientY - fp.ly;
+      fp.lx = e.clientX; fp.ly = e.clientY;
+      fp.yaw += dx * 0.004;
+      fp.pitch = THREE.MathUtils.clamp(fp.pitch + dy * 0.004, -1.5, 1.5);
+      fpApplyView();
+    };
+    const fpUp = () => { fp.dragging = false; };
+    const fpDom = renderer.domElement;
+    // Bám sàn: bắn tia xuống từ (chân + FP_STEP) — bậc cao tới FP_STEP thì leo lên được (cầu thang), sàn thấp hơn thì
+    // hạ xuống; tia xuất phát từ gần chân nên không trúng trần/mái phía trên đầu.
+    const FP_EYE = 1.65, FP_STEP = 0.6;
+    const fpRay = new THREE.Raycaster();
+    (fpRay as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;
+    const fpDown3 = new THREE.Vector3(0, -1, 0);
+    let fpTargetY: number | null = null;
+    const FP_POP = 1.0;   // chìm nông hơn mức này (so với mặt sàn) rồi thả Q thì trồi lên sàn
+    const fpFloorY = (step = FP_STEP): number | null => {
+      const p = perspCamera.position;
+      fpRay.set(new THREE.Vector3(p.x, p.y - FP_EYE + step, p.z), fpDown3);
+      const planes = renderer.clippingPlanes;
+      let best = Infinity, y: number | null = null;
+      for (const l of c.layers.values()) {
+        if (!l.holder.visible) continue;
+        const h = l.selection.hitTest(fpRay, planes);
+        if (h && h.point && h.distance < best) { best = h.distance; y = h.point.y; }
+      }
+      return y;
+    };
+    let fpVy = 0;          // vận tốc rơi (m/s)
+    let fpAir = false;     // đang ở cao hơn sàn (do E nâng lên) -> rơi nhẹ xuống sàn bên dưới
+    let fpPending = false; // vừa thả Q/E: cần xét lại sàn một lần
+    let fpSunk = false;    // Q đã được giữ (có thể đang chìm vào sàn)
+    let fpPopping = false; // đang trồi lên sàn sau khi chìm: giữ tầm tìm sàn FP_POP cho tới khi lên hẳn
+    const fpStep = (now: number) => {
+      const dt = Math.min(0.1, (now - fp.last) / 1000);
+      fp.last = now;
+      const pos = perspCamera.position;
+      const k = fp.keys;
+      const fast = k.has('shift') ? 3 : 1;
+      const move = k.has('w') || k.has('s') || k.has('a') || k.has('d') || k.has('arrowup') || k.has('arrowdown') || k.has('arrowleft') || k.has('arrowright');
+      const vert = k.has('e') || k.has('q');
+      if (move) {
+        const speed = 2.5 * fp.speedMul * fast * dt; // ~ tốc độ đi bộ (m/s), Shift = chạy
+        // đi theo mặt phẳng ngang (không bay theo hướng ngẩng/cúi)
+        const walk = new THREE.Vector3(Math.sin(fp.yaw), 0, Math.cos(fp.yaw));
+        const right = new THREE.Vector3().crossVectors(walk, new THREE.Vector3(0, 1, 0)).normalize();
+        if (k.has('w') || k.has('arrowup')) pos.addScaledVector(walk, speed);
+        if (k.has('s') || k.has('arrowdown')) pos.addScaledVector(walk, -speed);
+        if (k.has('d') || k.has('arrowright')) pos.addScaledVector(right, speed);
+        if (k.has('a') || k.has('arrowleft')) pos.addScaledVector(right, -speed);
+      }
+      if (vert) {
+        // E nâng / Q hạ độ cao mắt, Q cho phép chìm xuyên sàn; khi thả phím mới xét lại sàn (xem dưới)
+        const v = 2 * fp.speedMul * fast * dt;
+        if (k.has('e')) pos.y += v;
+        if (k.has('q')) { pos.y -= v; fpSunk = true; }
+        fpVy = 0; fpPending = true; fpAir = false;
+        fpApplyView();
+        return;
+      }
+      const settling = fpTargetY !== null && Math.abs(fpTargetY - pos.y) > 1e-3;
+      if (!move && !fpAir && !settling && !fpPending) return;
+      // Vừa chìm bằng Q: nếu mặt sàn còn trong tầm FP_POP phía trên chân thì trồi lên; chìm sâu hơn thì chỉ xét sàn bên dưới.
+      const usePop = (fpSunk && fpPending) || fpPopping;
+      const fy = fpFloorY(usePop ? FP_POP : FP_STEP);
+      fpPending = false; fpSunk = false;
+      if (fy !== null) {
+        const t = fy + FP_EYE;
+        fpTargetY = t;
+        if (pos.y > t + 1e-3) {
+          // rơi có gia tốc: nhanh dần để từ độ cao lớn xuống sàn không phải chờ lâu (tối đa 30 m/s), theo hệ số tốc độ +/-
+          fpVy = Math.min(fpVy + 15 * Math.max(1, fp.speedMul) * dt, 30 * Math.max(1, fp.speedMul));
+          pos.y = Math.max(t, pos.y - fpVy * dt);
+        } else if (pos.y < t - 1e-3) {
+          pos.y += (t - pos.y) * Math.min(1, 12 * dt);    // leo bậc / trồi lên mượt
+        }
+        if (pos.y <= t + 1e-3) fpVy = 0;
+        fpAir = pos.y > t + 1e-3;
+        fpPopping = usePop && pos.y < t - 1e-3;
+      } else {
+        fpPopping = false;
+        fpAir = false;                                    // không có sàn: giữ nguyên độ cao
+        fpTargetY = pos.y;
+      }
+      fpApplyView();
+    };
+    c.firstPerson.enter = () => {
+      if (fpActive) return;
+      anim = null; rollAnim = null;
+      c.world.updateMatrixWorld(true);
+      fp.saved = {
+        cam: camera, pos: camera.position.clone(), up: camera.up.clone(), target: controls.target.clone(),
+        fov: perspCamera.fov, near: perspCamera.near, far: perspCamera.far,
+      };
+      if (camera === perspCamera) { fp.saved.pos.copy(perspCamera.position); }
+      const d = camera.getWorldDirection(new THREE.Vector3());
+      fp.yaw = Math.atan2(d.x, d.z);
+      fp.pitch = 0; // bắt đầu nhìn ngang
+      // Đặt người xem lên mặt đỡ gần nhất dưới tâm (sàn/địa hình) cao 1.7 m; không có thì ở ngay tâm.
+      const eye = controls.target.clone();
+      {
+        const rc = new THREE.Raycaster();
+        rc.set(eye.clone().add(new THREE.Vector3(0, Math.max(10, c.modelRadius * 4), 0)), new THREE.Vector3(0, -1, 0));
+        (rc as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;
+        let best: THREE.Vector3 | null = null, bestD = Infinity;
+        for (const l of c.layers.values()) {
+          if (!l.holder.visible) continue;
+          const h = l.selection.hitTest(rc, []);
+          if (h && h.point && h.distance < bestD) { bestD = h.distance; best = h.point.clone(); }
+        }
+        if (best) eye.set(eye.x, best.y + FP_EYE, eye.z);
+      }
+      perspCamera.fov = 60;
+      perspCamera.near = 0.05;
+      perspCamera.far = Math.max(10000, c.modelRadius * 50);
+      perspCamera.position.copy(eye);
+      perspCamera.updateProjectionMatrix();
+      setActiveCamera(perspCamera);
+      controls.enabled = false;
+      fpActive = true;
+      miniShow();
+      fpTargetY = eye.y;
+      fpVy = 0; fpAir = false; fpPending = false; fpSunk = false; fpPopping = false;
+      cubeNav.visible = false;
+      if (cubeNav.isHovering) cubeNav.setHover(null);
+      fp.last = performance.now();
+      fpApplyView();
+      fpDom.addEventListener('pointerdown', fpDown);
+      window.addEventListener('pointermove', fpMove);
+      window.addEventListener('pointerup', fpUp);
+      window.addEventListener('keydown', fpKeyDown);
+      window.addEventListener('keyup', fpKeyUp);
+      window.addEventListener('blur', fpBlur);
+    };
+    c.firstPerson.exit = () => {
+      if (!fpActive) return;
+      fpActive = false;
+      miniHide();
+      if (fpToast) fpToast.style.opacity = '0';
+      cubeNav.visible = true;
+      fp.dragging = false;
+      fp.keys.clear();
+      fpDom.removeEventListener('pointerdown', fpDown);
+      window.removeEventListener('pointermove', fpMove);
+      window.removeEventListener('pointerup', fpUp);
+      window.removeEventListener('keydown', fpKeyDown);
+      window.removeEventListener('keyup', fpKeyUp);
+      window.removeEventListener('blur', fpBlur);
+      const sv = fp.saved;
+      fp.saved = null;
+      if (sv) {
+        // trả perspCamera về thông số cũ, rồi quay lại camera trước đó (có thể là view ortho từ viewpoint)
+        perspCamera.fov = sv.fov; perspCamera.near = sv.near; perspCamera.far = sv.far;
+        perspCamera.updateProjectionMatrix();
+        setActiveCamera(sv.cam);
+        sv.cam.position.copy(sv.pos);
+        sv.cam.up.copy(sv.up);
+        sv.cam.lookAt(sv.target);
+        controls.target.copy(sv.target);
+      }
+      controls.enabled = true;
+      controls.update();
+      invalidate();
+    };
+
     renderer.setAnimationLoop(() => {
       frameCount++;
       const now = performance.now();
@@ -760,6 +1223,8 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         frameCount = 0;
         lastFpsTime = now;
       }
+
+      if (fpActive) fpStep(now);
 
       if (anim) {
         const elapsed = performance.now() - anim.start;
@@ -820,6 +1285,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         controls.update();                       // có damping: phát 'change' khi còn đang trôi
       }
 
+      if (fpActive && miniDirty && !dirty) { miniDirty = false; miniDraw(); }   // pan/zoom minimap: không dựng lại cảnh chính
       if (!dirty) return;
       dirty = false;
       // Giảm độ đậm cạnh khi zoom xa để tránh mảng đen dày đặc, giữ rõ khi soi gần
@@ -831,6 +1297,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       }
       renderer.render(scene, camera);
       measure.updateAll();
+      if (fpActive) { miniDirty = false; miniDraw(); }
       cubeNav.syncToCamera(camera);
       const prevClips = renderer.clippingPlanes;
       if (prevClips.length) renderer.clippingPlanes = [];
@@ -1024,6 +1491,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (fpActive) return; // 1st Person: không zoom, di chuyển bằng WASD
       if (anim) anim = null;
       if (rollAnim) rollAnim = null;
       beginInteraction(150);
@@ -1053,8 +1521,21 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       const zoomFactor = Math.min(Math.max(Math.abs(e.deltaY) / 100, 0.1), 2.0);
       if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
         const scale = Math.pow(1.15, zoomFactor);
-        camera.zoom = THREE.MathUtils.clamp(camera.zoom * (isZoomIn ? scale : 1 / scale), 0.01, 1000);
-        camera.updateProjectionMatrix();
+        const o = camera as THREE.OrthographicCamera;
+        const oldZoom = o.zoom;
+        o.zoom = THREE.MathUtils.clamp(oldZoom * (isZoomIn ? scale : 1 / scale), 0.001, 1000);
+        // zoom bám theo con trỏ: giữ điểm dưới chuột đứng yên trên màn hình
+        const k = o.zoom / oldZoom;
+        if (k !== 1) {
+          const rightV = new THREE.Vector3().setFromMatrixColumn(o.matrixWorld, 0).normalize();
+          const upV = new THREE.Vector3().setFromMatrixColumn(o.matrixWorld, 1).normalize();
+          const shift = rightV.multiplyScalar(mouseX * (o.right - o.left) / 2 / oldZoom)
+            .add(upV.multiplyScalar(mouseY * (o.top - o.bottom) / 2 / oldZoom))
+            .multiplyScalar(1 - 1 / k);
+          o.position.add(shift);
+          controls.target.add(shift);
+        }
+        o.updateProjectionMatrix();
         controls.update();
         invalidate();
         return;
@@ -1148,6 +1629,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       controls.removeEventListener('end', onControlsEnd);
       controls.removeEventListener('change', onControlsChange);
       controls.dispose();
+      c.firstPerson.exit();
       measure.dispose();
       cubeNav.dispose();
       clearCaps();
@@ -1219,8 +1701,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       c.modelRadius = r;
       c.controls.target.copy(center);
       c.camera.position.set(center.x + r * 0.55, center.y + r * 0.75, center.z + r * 0.75);
-      const fitNear = Math.min(0.25, Math.max(0.001, r * 0.02));
-      if (c.camera.near !== fitNear) { c.camera.near = fitNear; c.camera.updateProjectionMatrix(); }
+      applyCameraRange(c, c.camera, r, true);
       c.controls.update();
       c.invalidate();
     },
@@ -1394,9 +1875,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         // file bản vẽ (sheet): nhìn thẳng từ trên xuống, trục Y của giấy hướng lên màn hình (y file = −z Three)
         if (l.data.sheet || l.data.plan) { c.camera.position.set(0, r * 1.1, r * 0.002); setSheetControls(c, true); }
         else c.camera.position.set(r * .55, r * .75, r * .75);
-        c.camera.near = Math.min(0.25, Math.max(0.001, r * 0.02));
-        c.camera.far = Math.max(r * 50, 10000);
-        c.camera.updateProjectionMatrix();
+        applyCameraRange(c, c.camera, r, true);
         c.controls.target.set(0, 0, 0);
         c.controls.maxDistance = Math.max(r * 20, 5000);
         c.controls.minDistance = Math.min(0.01, Math.max(0.0005, r * 0.001));
@@ -1455,6 +1934,9 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       c.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
       dom.style.cursor = 'default';
     }
+    if (firstPerson) {
+      if (navCommand !== 'measure') dom.style.cursor = 'grab';
+    }
     if (navCommand === 'measure') {
       c.measure.activate();
     } else {
@@ -1462,7 +1944,14 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     }
     // Zoom chuột con lăn luôn dùng chung được
     c.controls.enableZoom = true;
-  }, [navCommand]);
+  }, [navCommand, firstPerson]);
+
+  // --- 1st Person (camera perspective, đi bộ) — độc lập với công cụ đang chọn nên đo được khi đang đi
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c) return;
+    if (firstPerson) c.firstPerson.enter(); else c.firstPerson.exit();
+  }, [firstPerson]);
 
   // --- đơn vị & độ chính xác thước đo
   useEffect(() => {

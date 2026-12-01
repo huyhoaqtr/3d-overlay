@@ -2,15 +2,18 @@ import React from 'react';
 
 interface ViewCubeControlsProps {
   alignedFace?: string | null;
+  hidden?: boolean;
   onStep: (dir: 'up' | 'down' | 'left' | 'right') => void;
   onRoll: (dir: 'ccw' | 'cw') => void;
 }
 
 export const ViewCubeControls: React.FC<ViewCubeControlsProps> = ({
   alignedFace,
+  hidden,
   onStep,
   onRoll,
 }) => {
+  if (hidden) return null;
   const isAligned = Boolean(alignedFace);
 
   const stopEvents = (e: React.SyntheticEvent) => {

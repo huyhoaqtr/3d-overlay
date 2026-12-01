@@ -16,6 +16,9 @@ import type { MeasurePrecision, MeasureState, MeasureUnit } from '../../measure/
 
 interface BottomToolbarProps {
   navCommand: NavCommand;
+  firstPerson: boolean;
+  onToggleFirstPerson: () => void;
+  onExitFirstPerson: () => void;
   onSelectCommand: (cmd: NavCommand) => void;
   onHome: () => void;
   onFit: () => void;
@@ -33,6 +36,9 @@ interface BottomToolbarProps {
 
 export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   navCommand,
+  firstPerson,
+  onToggleFirstPerson,
+  onExitFirstPerson,
   onSelectCommand,
   onHome,
   onFit,
@@ -210,8 +216,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         </button>
 
         <button
-          className={`tool-cmd-btn ${navCommand === 'pan' ? 'active' : ''}`}
-          onClick={() => onSelectCommand('pan')}
+          className={`tool-cmd-btn ${navCommand === 'pan' && !firstPerson ? 'active' : ''}`}
+          onClick={() => { onExitFirstPerson(); onSelectCommand('pan'); }}
           title="Trượt tịnh tiến khung nhìn (Pan - Chuột trái kéo)"
         >
           <PanIcon size={20} />
@@ -219,8 +225,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         </button>
 
         <button
-          className={`tool-cmd-btn ${navCommand === 'zoom' ? 'active' : ''}`}
-          onClick={() => onSelectCommand('zoom')}
+          className={`tool-cmd-btn ${navCommand === 'zoom' && !firstPerson ? 'active' : ''}`}
+          onClick={() => { onExitFirstPerson(); onSelectCommand('zoom'); }}
           title="Phóng to / Thu nhỏ (Zoom)"
         >
           <ZoomIcon size={20} />
@@ -228,8 +234,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         </button>
 
         <button
-          className={`tool-cmd-btn ${navCommand === 'orbit' ? 'active' : ''}`}
-          onClick={() => onSelectCommand('orbit')}
+          className={`tool-cmd-btn ${navCommand === 'orbit' && !firstPerson ? 'active' : ''}`}
+          onClick={() => { onExitFirstPerson(); onSelectCommand('orbit'); }}
           title="Xoay mô hình (Orbit - Chuột trái kéo)"
         >
           <OrbitIcon size={20} />
@@ -237,8 +243,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         </button>
 
         <button
-          className={`tool-cmd-btn ${navCommand === 'firstPerson' ? 'active' : ''}`}
-          onClick={() => onSelectCommand(navCommand === 'firstPerson' ? 'orbit' : 'firstPerson')}
+          className={`tool-cmd-btn ${firstPerson ? 'active' : ''}`}
+          onClick={onToggleFirstPerson}
           title="Góc nhìn thứ nhất (1st Person)"
         >
           <PersonWalkIcon size={20} />

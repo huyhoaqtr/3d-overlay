@@ -252,7 +252,11 @@ export class CubeNavigator {
     }
   }
 
+  /** false: ẩn cube (không vẽ, không bắt chuột) — dùng ở chế độ 1st Person */
+  visible = true;
+
   private ndcFromClient(clientX: number, clientY: number): THREE.Vector2 | null {
+    if (!this.visible) return null;
     const originX = this.width - CUBE_CONFIG.marginRight - CUBE_CONFIG.size;
     const originY = CUBE_CONFIG.marginTop;
     const lx = clientX - originX;
@@ -347,6 +351,7 @@ export class CubeNavigator {
   }
 
   render(renderer: THREE.WebGLRenderer) {
+    if (!this.visible) return;
     const vpX = this.width - CUBE_CONFIG.marginRight - CUBE_CONFIG.size;
     const vpY = this.height - CUBE_CONFIG.marginTop - CUBE_CONFIG.size;
     renderer.setScissorTest(true);

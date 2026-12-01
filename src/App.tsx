@@ -66,6 +66,8 @@ export default function App() {
   // Autodesk UI State
   const [activeTab, setActiveTab] = useState<ActiveTab>('views'); // Mặc định mở Views như Autodesk
   const [navCommand, setNavCommand] = useState<NavCommand>('orbit'); // Mặc định Orbit như Autodesk
+  // 1st Person là chế độ camera riêng, dùng kết hợp được với Measure/Section (không nằm trong navCommand)
+  const [firstPerson, setFirstPerson] = useState(false);
   const [sectionType, setSectionType] = useState<SectionType>(null);
   const [activeTreeLayerKey, setActiveTreeLayerKey] = useState<number | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -272,6 +274,7 @@ export default function App() {
           light={options.light}
           contrast={options.contrast}
           navCommand={navCommand}
+          firstPerson={firstPerson}
           sectionType={sectionType}
           measureUnit={measureUnit}
           measurePrecision={measurePrecision}
@@ -287,6 +290,7 @@ export default function App() {
         {/* Autodesk ViewCube Overlay Controls (Home, 4 Step Triangles, 2 Roll Curved Arrows, Context Menu) */}
         <ViewCubeControls
           alignedFace={alignedFace}
+          hidden={firstPerson}
           onStep={dir => viewerRef.current?.stepView?.(dir)}
           onRoll={dir => viewerRef.current?.rollView?.(dir)}
         />
@@ -397,6 +401,9 @@ export default function App() {
         {/* Autodesk Bottom Toolbar */}
         <BottomToolbar
           navCommand={navCommand}
+          firstPerson={firstPerson}
+          onToggleFirstPerson={() => setFirstPerson(v => !v)}
+          onExitFirstPerson={() => setFirstPerson(false)}
           onSelectCommand={setNavCommand}
           onHome={handleHome}
           onFit={handleHome}
