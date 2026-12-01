@@ -545,9 +545,21 @@ export class SceneModel {
     b.bvh = true;
   }
 
-  /** Bảo đảm mọi batch đã có BVH trước khi raycast. */
-  ensureBvh() {
-    this.batches.forEach(b => this.buildBvh(b));
+  private static _sphere = new THREE.Sphere();
+
+  /** Bảo đảm các batch giao tia `ray` (hoặc toàn bộ nếu không truyền `ray`) đã có BVH trước khi raycast. */
+  ensureBvh(ray?: THREE.Ray) {
+    for (const b of this.batches) {
+      if (b.bvh || b.kind === 'wire') continue;
+      if (ray && !this.explodeApplied) {
+        const bs = b.mesh.geometry.boundingSphere;
+        if (bs) {
+          SceneModel._sphere.copy(bs).applyMatrix4(b.mesh.matrixWorld);
+          if (!ray.intersectsSphere(SceneModel._sphere)) continue;
+        }
+      }
+      this.buildBvh(b);
+    }
     if (this.bvhStale) {   // đỉnh đã dịch (bung): chỉ cập nhật hộp bao của cây BVH, không dựng lại
       for (const b of this.batches) if (b.bvh) (b.mesh.geometry as THREE.BufferGeometry & { boundsTree?: { refit(): void } }).boundsTree?.refit();
       this.bvhStale = false;

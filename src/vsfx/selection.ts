@@ -93,10 +93,10 @@ export class SelectionController {
   /** Giao điểm gần nhất của tia với model này (bỏ đối tượng đang ẩn và mặt trong suốt 100%, vd khối 延焼ライン ở
    *  file_2.vsfx, để còn chọn được vật phía sau). Viewer gọi cho mọi model rồi chọn cái gần nhất (overlay). */
   hitTest(raycaster: THREE.Raycaster, clippingPlanes: readonly THREE.Plane[] = []): { id: number; distance: number; point?: THREE.Vector3 } | null {
-    this.model.ensureBvh();
+    this.model.ensureBvh(raycaster.ray);
     let best: { id: number; distance: number; point?: THREE.Vector3 } | null = null;
     const isClipped = (pt: THREE.Vector3) => clippingPlanes.some(p => p.distanceToPoint(pt) < 0);
-    const pickable = this.model.batches.filter(b => b.kind !== 'wire' && !(b.kind === 'glass' && b.opacity === 0)).map(b => b.mesh);
+    const pickable = this.model.batches.filter(b => b.kind !== 'wire' && !(b.kind === 'glass' && b.opacity === 0) && b.bvh).map(b => b.mesh);
     for (const h of raycaster.intersectObjects(pickable, false)) {
       if (clippingPlanes.length && isClipped(h.point)) continue;
       const batch = this.model.batches.find(b => b.mesh === h.object);

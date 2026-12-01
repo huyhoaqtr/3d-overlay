@@ -300,7 +300,7 @@ export function computeSnapPoint(params: {
 
   for (const l of layers) {
     if (!l.holder.visible) continue;
-    l.model.ensureBvh();
+    l.model.ensureBvh(raycaster.ray);
 
     for (const batch of l.model.batches) {
       if (batch.kind === 'glass' && batch.opacity === 0) continue;

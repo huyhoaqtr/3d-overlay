@@ -5,20 +5,20 @@ import type { SelectionApi } from './selectionApi';
 import type { LayerState, ViewerContext } from './types';
 
 export interface Interaction {
-  /** đánh dấu đang tương tác (hạ pixel ratio cho mượt); `autoEndMs` = tự kết thúc sau ngần ấy ms không có thao tác mới */
+  /** đánh dấu đang tương tác (tạm dừng snap của Measure); `autoEndMs` = tự kết thúc sau ngần ấy ms không có thao tác mới */
   begin(autoEndMs?: number): void;
   dispose(): void;
 }
 
 /**
- * Tương tác chuột trên canvas: OrbitControls (hạ độ phân giải khi đang kéo), click chọn / Ctrl+Shift chọn thêm /
+ * Tương tác chuột trên canvas: OrbitControls, click chọn / Ctrl+Shift chọn thêm /
  * Shift+kéo khoanh vùng, click ViewCube, di chuột + click khi đang đo (Measure).
  */
 export function createInteraction(c: ViewerContext, selection: SelectionApi): Interaction {
   const { renderer, controls, cubeNav, measure } = c;
   const dom = renderer.domElement;
 
-  // ---- trạng thái tương tác (để hạ pixel ratio khi kéo và tạm dừng snap của Measure)
+  // ---- trạng thái tương tác (để tạm dừng snap của Measure khi đang kéo)
   let interacting = false;
   let idleTimer: number | null = null;
   let measureCooldownUntil = 0;
@@ -44,11 +44,6 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
         measure.handleMove(lastHoverPos.x, lastHoverPos.y);
       }
     }, 100);
-    const dpr = Math.min(window.devicePixelRatio, 2);
-    if (renderer.getPixelRatio() !== dpr) {
-      renderer.setPixelRatio(dpr);
-      renderer.setSize(c.size[0], c.size[1], false);
-    }
     c.invalidate();
   };
 
@@ -58,11 +53,6 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     if (!interacting) {
       interacting = true;
       if (measure.isArmed) measure.handleLeave();
-      if (renderer.getPixelRatio() !== 1) {
-        const dpr = Math.min(window.devicePixelRatio, 1.5);
-        renderer.setPixelRatio(dpr);
-        renderer.setSize(c.size[0], c.size[1], false);
-      }
     }
     if (autoEndMs != null) {
       idleTimer = window.setTimeout(endInteraction, autoEndMs);
