@@ -98,7 +98,8 @@ export function createViewAnimations(c: ViewerContext) {
     const currentOffset = c.camera.position.clone().sub(center);
     const radius = Math.max(currentOffset.length(), Math.min(0.5, c.modelRadius * 0.2));
     const normOffset = currentOffset.clone().normalize();
-    const angle = dir === 'ccw' ? -Math.PI / 2 : Math.PI / 2;
+    // Xoay camera.up ngược chiều mũi tên để mô hình & ViewCube trên màn hình xoay ĐÚNG chiều mũi tên
+    const angle = dir === 'ccw' ? Math.PI / 2 : -Math.PI / 2;
 
     // TH1: Đang ở TOP hoặc BOTTOM (|normOffset.y| > 0.98)
     // Tại cực, tia nhìn và c.camera.up song song nên không thể xoay c.camera.up quanh tia nhìn.

@@ -62,18 +62,19 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   // ---- OrbitControls
   let pendingBegin = false;
   const onControlsStart = () => {
-    // Khi người dùng tương tác kéo chuột orbit tự do:
-    // Chuẩn hoá camera.up về (0, 1, 0) nếu đang bị lệch (ví dụ do roll trước đó),
-    // giúp chuyển động orbit luôn xoay quanh trục đứng tự nhiên của toà nhà.
-    if (Math.abs(c.camera.up.y - 1) > 0.01) {
-      c.camera.up.set(0, 1, 0);
-    }
     updatePanSpeed(c);
-    // Chưa đổi pixel ratio ngay: click đơn (không kéo) không được resize canvas → tránh chớp khi click liên tục.
+    // Chưa xử lý ngay: click đơn (không kéo) không được reset camera.up hay resize canvas.
     pendingBegin = true;
   };
   const onControlsChange = () => {
-    if (pendingBegin) { pendingBegin = false; begin(); }
+    if (pendingBegin) {
+      pendingBegin = false;
+      // Chỉ chuẩn hoá camera.up về (0, 1, 0) khi người dùng thực sự KÉO để orbit tự do (không reset khi click đơn hay đang Pan)
+      if (controls.mouseButtons.LEFT === THREE.MOUSE.ROTATE && Math.abs(c.camera.up.y - 1) > 0.01) {
+        c.camera.up.set(0, 1, 0);
+      }
+      begin();
+    }
     c.invalidate();
   };
   const onControlsEnd = () => {
