@@ -54,6 +54,7 @@ body,
   position: relative;
   overflow: hidden;
   background: var(--bg-app);
+  color: var(--text-main);
 }
 
 /* ==================== AUTODESK HEADER ==================== */
@@ -2099,6 +2100,28 @@ body,
   padding: 10px 12px;
   margin-bottom: 8px;
   pointer-events: auto;
+}
+
+.mobile-more-popover {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(56px, 1fr));
+  gap: 4px;
+  background: var(--surface-toolbar);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: var(--shadow-subbar);
+  padding: 6px;
+  margin-bottom: 8px;
+  pointer-events: auto;
+  animation: subbarIn 0.15s ease;
+}
+
+.mobile-style-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(260px, 88vw);
+  animation: subbarIn 0.15s ease;
 }
 
 .markup-width-popover {

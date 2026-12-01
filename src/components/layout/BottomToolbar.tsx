@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   HomeIcon,
   FitIcon,
@@ -10,9 +10,11 @@ import {
   SectionIcon,
   ExplodeIcon,
   MarkupIcon,
+  MoreDotsIcon,
   SaveViewIcon,
   OrientationCubeIcon,
 } from '../ui/Icons';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import type { NavCommand, SectionType, ViewOrientation } from '../../types/ui';
 import type { MeasurePrecision, MeasureState, MeasureUnit } from '../../measure/measureManager';
 
@@ -67,6 +69,16 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onSaveViewpoint,
   onSelectOrientation,
 }) => {
+  const isMobile = useIsMobile(768);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const isSecondaryActive =
+    firstPerson ||
+    navCommand === 'zoom' ||
+    navCommand === 'measure' ||
+    navCommand === 'section' ||
+    navCommand === 'explode' ||
+    navCommand === 'view';
+
   return (
     <div className="autodesk-bottom-bar-wrapper">
       {/* Sub-bar for Measure tool when active */}
@@ -252,7 +264,110 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         </div>
       )}
 
+      {/* Mobile More Popover (secondary 3D tools) */}
+      {isMobile && !is2D && moreOpen && (
+        <div className="mobile-more-popover">
+          <button
+            className={`tool-cmd-btn ${navCommand === 'zoom' && !firstPerson ? 'active' : ''}`}
+            onClick={() => { onExitFirstPerson(); onSelectCommand('zoom'); setMoreOpen(false); }}
+          >
+            <ZoomIcon size={20} />
+            <span className="cmd-label">Zoom</span>
+          </button>
+          <button
+            className={`tool-cmd-btn ${firstPerson ? 'active' : ''}`}
+            onClick={() => { onToggleFirstPerson(); setMoreOpen(false); }}
+          >
+            <PersonWalkIcon size={20} />
+            <span className="cmd-label">1st Person</span>
+          </button>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'measure' ? 'active' : ''}`}
+            onClick={() => { onSelectCommand(navCommand === 'measure' ? 'orbit' : 'measure'); setMoreOpen(false); }}
+          >
+            <MeasureIcon size={20} />
+            <span className="cmd-label">Measure</span>
+          </button>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'section' ? 'active' : ''}`}
+            onClick={() => { onSelectCommand(navCommand === 'section' ? 'orbit' : 'section'); setMoreOpen(false); }}
+          >
+            <SectionIcon size={20} />
+            <span className="cmd-label">Section</span>
+          </button>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'explode' ? 'active' : ''}`}
+            onClick={() => { onSelectCommand(navCommand === 'explode' ? 'orbit' : 'explode'); setMoreOpen(false); }}
+          >
+            <ExplodeIcon size={20} />
+            <span className="cmd-label">Explode</span>
+          </button>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'view' ? 'active' : ''}`}
+            onClick={() => { onSelectCommand(navCommand === 'view' ? 'orbit' : 'view'); setMoreOpen(false); }}
+          >
+            <OrientationCubeIcon dir="iso" size={20} />
+            <span className="cmd-label">Views</span>
+          </button>
+          {onSaveViewpoint && (
+            <button
+              className="tool-cmd-btn"
+              onClick={() => { onSaveViewpoint(); setMoreOpen(false); }}
+            >
+              <SaveViewIcon size={20} />
+              <span className="cmd-label">Save View</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Main Autodesk Bottom Bar */}
+      {isMobile && !is2D ? (
+        <div className="dock-groups-row">
+          <div className="autodesk-main-toolbar dock-group">
+            <button className="tool-cmd-btn" onClick={() => { setMoreOpen(false); onHome(); }} title="Home">
+              <HomeIcon size={20} />
+              <span className="cmd-label">Home</span>
+            </button>
+            <button className="tool-cmd-btn" onClick={() => { setMoreOpen(false); onFit(); }} title="Fit">
+              <FitIcon size={20} />
+              <span className="cmd-label">Fit</span>
+            </button>
+            <button
+              className={`tool-cmd-btn ${navCommand === 'pan' && !firstPerson ? 'active' : ''}`}
+              onClick={() => { setMoreOpen(false); onExitFirstPerson(); onSelectCommand('pan'); }}
+              title="Pan"
+            >
+              <PanIcon size={20} />
+              <span className="cmd-label">Pan</span>
+            </button>
+            <button
+              className={`tool-cmd-btn ${navCommand === 'orbit' && !firstPerson ? 'active' : ''}`}
+              onClick={() => { setMoreOpen(false); onExitFirstPerson(); onSelectCommand('orbit'); }}
+              title="Orbit"
+            >
+              <OrbitIcon size={20} />
+              <span className="cmd-label">Orbit</span>
+            </button>
+            <button
+              className={`tool-cmd-btn ${navCommand === 'markup' ? 'active' : ''}`}
+              onClick={() => { setMoreOpen(false); onSelectCommand(navCommand === 'markup' ? 'orbit' : 'markup'); }}
+              title="Markup"
+            >
+              <MarkupIcon size={20} />
+              <span className="cmd-label">Markup</span>
+            </button>
+            <button
+              className={`tool-cmd-btn ${moreOpen || isSecondaryActive ? 'active' : ''}`}
+              onClick={() => setMoreOpen(o => !o)}
+              title="Thêm công cụ"
+            >
+              <MoreDotsIcon size={20} />
+              <span className="cmd-label">More</span>
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="dock-groups-row">
         {/* Nhóm 1: Điều hướng */}
         <div className="autodesk-main-toolbar dock-group">
@@ -379,6 +494,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };
