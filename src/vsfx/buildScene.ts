@@ -1,8 +1,11 @@
 /* Main thread: tạo Three.js object từ MeshData (worker đã triangulate, tính normal và cạnh). */
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
+import { isLowMemoryDevice } from './device';
 import { RANGE_STRIDE } from './types';
 import type { ChunkKind, ImageItem, MeshData, TextItem } from './types';
+
+const LOW_MEM = isLowMemoryDevice();
 
 // Raycast tăng tốc bằng BVH (mesh chưa có cây thì three tự rơi về duyệt từng tam giác).
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -176,7 +179,7 @@ export class SceneModel {
             side: THREE.DoubleSide, flatShading: true,
             polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
           });
-        if (kind !== 'glass' && !(data.sheet || data.plan)) addEntityDepthBias(m);
+        if (!LOW_MEM && kind !== 'glass' && !(data.sheet || data.plan)) addEntityDepthBias(m);
         mats.set(key, m);
         this.mats.push(m);
       }
@@ -189,7 +192,7 @@ export class SceneModel {
       g.setAttribute('position', c.positionsQ ? new THREE.BufferAttribute(c.positionsQ, 3, true) : new THREE.BufferAttribute(c.positions, 3));
       if (c.normals.length) g.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));   // chỉ kính có (vật liệu đặc flatShading không đọc normal)
       if (!wire && c.colors) g.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, c.colors instanceof Uint16Array));
-      if (!wire && c.kind !== 'glass' && !(data.sheet || data.plan)) {   // độ lệch độ sâu theo đối tượng (xem addEntityDepthBias)
+      if (!LOW_MEM && !wire && c.kind !== 'glass' && !(data.sheet || data.plan)) {   // độ lệch độ sâu theo đối tượng (xem addEntityDepthBias)
         const bias = new Uint8Array(c.positionsQ ? c.positionsQ.length / 3 : c.positions.length / 3);
         for (let k = 0; k < c.ranges.length; k += RANGE_STRIDE) bias.fill(entityBias(c.ranges[k]), c.ranges[k + 1], c.ranges[k + 1] + c.ranges[k + 2]);
         g.setAttribute('aBias', new THREE.BufferAttribute(bias, 1));

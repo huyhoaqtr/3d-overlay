@@ -89,7 +89,8 @@ interface SliceReply { id: number; data?: MeshData; error?: string }
 const helpers: Worker[] = [];
 let jobId = 0;
 const PARALLEL_MIN_VERTS = 400_000, PARALLEL_MIN_INSTANCES = 1000;
-const LOWMEM_NO_EDGES_VERTS = 1_500_000;
+const LOWMEM_QUANT_VERTS = 1_500_000;
+const LOWMEM_NO_EDGES_VERTS = 3_000_000;
 
 const modelCosts = (m: VsfxModel) => m.instances.map(i => i.parts.reduce((a, p) => a + p.shells.reduce((b, s) => b + s.verts.length / 3, 0), 0));
 
@@ -177,8 +178,10 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       let data: MeshData | null = null;
       const costs = !model.sheet && !model.plan ? modelCosts(model) : null;
       const totalVerts = costs ? costs.reduce((a, b) => a + b, 0) : 0;
-      // thiết bị ít RAM + model rất lớn (file_14 ≈ 4 triệu đỉnh shell): nén cạnh xuống Int16 (~45 MB CPU + 45 MB GPU thay vì 90 + 90) để tab iOS không bị giết
-      let options: BuildOptions = lowMemory && totalVerts >= LOWMEM_NO_EDGES_VERTS ? { ...req.options, quantEdges: true } : req.options;
+      // thiết bị ít RAM + model rất lớn (file_14 ≈ 4 triệu đỉnh shell): nén đỉnh/cạnh xuống Int16 và bỏ cạnh mặt khi ≥ 3 triệu đỉnh để tab iOS không bị giết
+      let options: BuildOptions = lowMemory && totalVerts >= LOWMEM_QUANT_VERTS
+        ? { ...req.options, quantEdges: true, ...(totalVerts >= LOWMEM_NO_EDGES_VERTS ? { noEdges: true } : {}) }
+        : req.options;
       if (!options.origin && !model.sheet && !model.plan) {
         const origin = computeModelOrigin(model);
         if (origin) options = { ...options, origin };
@@ -187,7 +190,10 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         try { data = await buildParallel(model, options, costs); } catch (err) { console.warn('Dựng song song lỗi, dựng tuần tự:', err); dropHelpers(); data = null; }
       }
       if (!data) data = buildMeshData(model, options);
-      if (lowMemory && keptBuffer) model = null;
+      if (lowMemory) {
+        dropHelpers();   // giải phóng bộ nhớ 2 worker phụ ngay trước khi main thread tạo buffer WebGL
+        if (keptBuffer) model = null;
+      }
       post({ type: 'built', id: req.id, data }, meshDataTransferables(data));
     }
   } catch (err) {
