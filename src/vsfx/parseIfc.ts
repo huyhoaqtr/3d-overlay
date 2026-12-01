@@ -126,8 +126,9 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     const part: Part = { color: e.color, shells: [] };
     // Cờ 41 một mình KHÔNG đủ: ghế #46 (616676 xám-xanh, vải) cũng mang cờ 41 nhưng đặc. Chỉ nhận là kính khi màu cũng là màu kính (xanh rõ hoặc rất nhạt ngả cyan).
     const cr = e.color >> 16 & 255, cg = e.color >> 8 & 255, cb = e.color & 255;
-    // Đặt độ trong suốt cho mọi vật liệu kính (cờ glass hoặc màu phù hợp)
-    const isGlass = e.glass || (cb > cr + 40 || (cr >= 0xd0 && cb > cr && cg > cr));
+    // Đặt độ trong suốt cho vật liệu kính: có cờ glass kèm màu kính, hoặc màu kính mặc định Revit (0x007fbf / 0x0080c0)
+    const revitGlass = cr === 0 && (cg === 0x7f || cg === 0x80) && (cb === 0xbf || cb === 0xc0);
+    const isGlass = revitGlass || (e.glass && (cb > cr + 40 || (cr >= 0xd0 && cb > cr && cg > cr)));
     if (isGlass) part.opacity = 0.35;
     for (let k = si; k < shells.length && shells[k].off < bound; k++) part.shells.push(shells[k]);
     const parent = top[top.length - 1];
@@ -147,6 +148,13 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     const k = lastLE(srcRecs, p, r => r.o) + 1;
     return k < srcRecs.length ? String(srcRecs[k].id) : undefined;
   };
+  const markWindowGlass = (pts: Part[], name: string) => {
+    if (!/(?:IfcWindow|IfcDoor)$/.test(name)) return;
+    for (const pt of pts) {
+      const cr = (pt.color >> 16) & 255, cb = pt.color & 255;
+      if (cb > cr + 40 && pt.opacity === undefined) pt.opacity = 0.35;
+    }
+  };
   const defs = new Map<number, Part[]>(), instances: Instance[] = [], blocks: number[] = [];
   let xi = 0, skipped = 0, lastM: THREE.Matrix4 | null = null, lastGroup = -1;
   for (const e of top) {
@@ -155,7 +163,10 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
       const h = e.insert.h;
       if (parts.length && !defs.has(h)) defs.set(h, parts);
       const geo = parts.length ? parts : (defs.get(h) ?? []);
-      if (geo.length) instances.push({ parts: geo, M: insertMatrix(e.insert), name: e.name, insert: e.insert, group: instances.length, handle: nodeHandleAfter(e.p) });
+      if (geo.length) {
+        markWindowGlass(geo, e.name);
+        instances.push({ parts: geo, M: insertMatrix(e.insert), name: e.name, insert: e.insert, group: instances.length, handle: nodeHandleAfter(e.p) });
+      }
       continue;
     }
     if (!parts.length) continue;
@@ -163,6 +174,7 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     if (owner !== modelOwner && e.name === '') {
       if (!lastM) { skipped += parts.reduce((a, pt) => a + pt.shells.length, 0); continue; }
       // thân block là một phần của entity model-space liền trước (bảng extents gộp chung bbox) -> cùng nhóm chọn
+      markWindowGlass(parts, instances[lastGroup]?.name ?? '');
       blocks.push(instances.length);
       instances.push({ parts, M: lastM, name: '(block)', group: lastGroup, handle: instances[instances.length - 1]?.handle });
       continue;
@@ -172,6 +184,7 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     for (let k = xi; k < xfs.length && xfs[k].off < e.end; k++) M = xfs[k].M;
     lastM = M ?? new THREE.Matrix4();
     lastGroup = instances.length;
+    markWindowGlass(parts, e.name);
     instances.push({ parts, M: lastM, name: e.name, group: lastGroup, handle: nodeHandleAfter(e.p) });
   }
   const unitMM = (pre?.unitMM !== undefined ? pre.unitMM : detectUnitMM(raw)) ?? 1;

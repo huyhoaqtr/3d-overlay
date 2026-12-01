@@ -8,6 +8,8 @@ import { edgeRange, posRange, type SceneModel } from './buildScene';
 import type { Vec3 } from './types';
 
 const COLOR = 0xff9800;
+/** độ dày viền bao quanh (pixel) cho hình khối — khớp với linewidth = 1 của LineMaterial */
+const OUTLINE_PX = 1;
 /** ngưỡng thô (mét, world) khi dò đường gấp khúc; lọc tinh lại theo pixel */
 const WIRE_THRESHOLD = 0.5;
 /** dung sai chọn đường gấp khúc (pixel) */
@@ -176,28 +178,107 @@ export class SelectionController {
       eo += range.eCount * 3;
     }
 
-    const fg = new THREE.BufferGeometry();
-    fg.setAttribute('position', new THREE.BufferAttribute(fill, 3));
-    const mesh = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
-      color: COLOR, transparent: true, opacity: .35, depthWrite: false, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    }));
-    mesh.raycast = () => {};
-    mesh.renderOrder = 998;
-    this.highlights.push(mesh);
+    if (vN) {
+      const fg = new THREE.BufferGeometry();
+      fg.setAttribute('position', new THREE.BufferAttribute(fill, 3));
+
+      // 1. Ghi stencil = 1 tại toàn bộ hình chiếu của đối tượng (kể cả khi bị model che khuất)
+      const maskMesh = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
+        colorWrite: false, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+        stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc,
+        stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
+      }));
+      maskMesh.raycast = () => {};
+      maskMesh.renderOrder = 997;
+      this.highlights.push(maskMesh);
+
+      // 2. Viền bao quanh (silhouette) đẩy theo pháp tuyến mượt: vẽ ngoài vùng stencil = 1 để ống tròn/mặt cong luôn có viền
+      const og = new THREE.BufferGeometry();
+      og.setAttribute('position', new THREE.BufferAttribute(fill, 3));
+      og.setAttribute('smoothNormal', new THREE.BufferAttribute(computeSmoothNormals(fill), 3));
+      const outlineMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(COLOR) },
+          uResolution: { value: this.resolution },
+          uWidth: { value: OUTLINE_PX },
+        },
+        vertexShader: `
+          attribute vec3 smoothNormal;
+          uniform vec2 uResolution;
+          uniform float uWidth;
+          void main() {
+            vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            vec3 viewNormal = normalMatrix * smoothNormal;
+            vec2 screenN = vec2(projectionMatrix[0][0] * viewNormal.x, projectionMatrix[1][1] * viewNormal.y);
+            float len = length(screenN);
+            if (len > 1e-5) {
+              clipPos.xy += (screenN / len) * (uWidth * 2.0 / uResolution) * clipPos.w;
+            }
+            gl_Position = clipPos;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          void main() {
+            gl_FragColor = vec4(uColor, 1.0);
+            #include <colorspace_fragment>
+          }
+        `,
+        side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+        stencilWrite: true, stencilWriteMask: 0x00, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
+        stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp,
+      });
+      const outlineMesh = new THREE.Mesh(og, outlineMat);
+      outlineMesh.raycast = () => {};
+      outlineMesh.renderOrder = 998;
+      this.highlights.push(outlineMesh);
+
+      const mesh = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
+        color: COLOR, transparent: true, opacity: .35, depthWrite: false, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      }));
+      mesh.raycast = () => {};
+      mesh.renderOrder = 999;
+      this.highlights.push(mesh);
+    }
 
     if (eN) {
       const lg = new LineSegmentsGeometry();
       lg.setPositions(edge);
-      // depthTest bật: cạnh bị che (vd mặt đáy khối đường chôn dưới địa hình) không vẽ xuyên lên trên.
-      // Không z-fight với mặt vì vật liệu đặc đã có polygonOffset đẩy ra sau.
-      const mat = new LineMaterial({ color: COLOR, linewidth: vN ? 1 : 3, worldUnits: false, depthTest: true, transparent: true });
+      // depthTest tắt: cạnh highlight luôn vẽ nổi trên model ở mọi góc nhìn (không bị che khuất).
+      const mat = new LineMaterial({ color: COLOR, linewidth: vN ? 1 : 3, worldUnits: false, depthTest: false, depthWrite: false, transparent: true });
       mat.resolution.copy(this.resolution);
       const line = new LineSegments2(lg, mat);
       line.raycast = () => {};
-      line.renderOrder = 999;
+      line.renderOrder = 1000;
       this.highlights.push(line);
     }
     for (const o of this.highlights) this.model.group.add(o);
   }
+}
+
+/** Tính pháp tuyến mượt theo từng vị trí đỉnh (cộng dồn pháp tuyến tam giác có trọng số diện tích). */
+function computeSmoothNormals(pos: Float32Array): Float32Array {
+  const out = new Float32Array(pos.length);
+  const acc = new Map<string, [number, number, number]>();
+  const u32 = new Uint32Array(pos.buffer, pos.byteOffset, pos.length);
+  const key = (i: number) => `${u32[i]},${u32[i + 1]},${u32[i + 2]}`;
+  for (let i = 0; i + 8 < pos.length; i += 9) {
+    const ax = pos[i + 3] - pos[i], ay = pos[i + 4] - pos[i + 1], az = pos[i + 5] - pos[i + 2];
+    const bx = pos[i + 6] - pos[i], by = pos[i + 7] - pos[i + 1], bz = pos[i + 8] - pos[i + 2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    for (let v = 0; v < 9; v += 3) {
+      const k = key(i + v);
+      const s = acc.get(k);
+      if (s) { s[0] += nx; s[1] += ny; s[2] += nz; }
+      else acc.set(k, [nx, ny, nz]);
+    }
+  }
+  for (let i = 0; i + 2 < pos.length; i += 3) {
+    const s = acc.get(key(i));
+    if (!s) continue;
+    const len = Math.hypot(s[0], s[1], s[2]);
+    if (len > 1e-12) { out[i] = s[0] / len; out[i + 1] = s[1] / len; out[i + 2] = s[2] / len; }
+  }
+  return out;
 }

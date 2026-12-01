@@ -258,7 +258,34 @@ export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
   for (let k = 0; k < v.length; k += 3) for (let d = 0; d < 3; d++) { mn[d] = Math.min(mn[d], v[k + d]); mx[d] = Math.max(mx[d], v[k + d]); }
   const ext = mx.map((x, d) => (x - mn[d]) * unitMM).sort((a, c) => a - c);
   // Hỗ trợ cả file IFC hệ mét bị fallback unitMM = 1 (vd file_10.vsfx: tấm kính dày ~0.02m, rộng ~0.71m)
-  return (ext[0] <= 30 && ext[1] >= 200) || (unitMM === 1 && ext[0] <= 0.05 && ext[1] >= 0.2 && ext[1] >= ext[0] * 8);
+  const thin = (t: number) => (t <= 30 && ext[1] >= 200) || (unitMM === 1 && t <= 0.05 && ext[1] >= 0.2 && ext[1] >= t * 8);
+  if (thin(ext[0])) return true;
+  if (!(ext[1] >= 200 || (unitMM === 1 && ext[1] >= 0.2))) return false;
+  // Tấm kính đặt nghiêng (vd lá kính cửa chớp 368201 ở mp.vsfx): AABB bị phình theo góc nghiêng -> đo bề dày theo pháp tuyến của mặt lớn nhất
+  const f = sh.faces;
+  let bestArea = 0, nx = 0, ny = 0, nz = 0;
+  for (let k = 0; k < f.length; ) {
+    const n = Math.abs(f[k]);
+    if (f[k] > 0 && n >= 3) {
+      const i0 = f[k + 1] * 3, i1 = f[k + 2] * 3, i2 = f[k + 3] * 3;
+      const ax = v[i1] - v[i0], ay = v[i1 + 1] - v[i0 + 1], az = v[i1 + 2] - v[i0 + 2];
+      const bx = v[i2] - v[i0], by = v[i2 + 1] - v[i0 + 1], bz = v[i2 + 2] - v[i0 + 2];
+      const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+      const area = cx * cx + cy * cy + cz * cz;
+      if (area > bestArea) { bestArea = area; nx = cx; ny = cy; nz = cz; }
+    }
+    k += 1 + n;
+  }
+  if (!bestArea) return false;
+  const inv = 1 / Math.sqrt(bestArea);
+  nx *= inv; ny *= inv; nz *= inv;
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < v.length; k += 3) {
+    const d = v[k] * nx + v[k + 1] * ny + v[k + 2] * nz;
+    if (d < lo) lo = d;
+    if (d > hi) hi = d;
+  }
+  return thin((hi - lo) * unitMM);
 }
 
 interface Acc {
