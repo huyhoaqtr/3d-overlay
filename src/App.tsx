@@ -132,6 +132,13 @@ export default function App() {
       clients.current.clear();
       setHighlightKey(null);
       setSelection(null);
+      // đổi model: xoá hết công cụ / hành động của model cũ (đo, mặt cắt, 1st Person, ẩn, viewpoint đang chọn…)
+      viewerRef.current?.resetTools?.();
+      setNavCommand('orbit');
+      setFirstPerson(false);
+      setSectionType(null);
+      setHasHidden(false);
+      setActiveViewpointGuid(null);
     }
     const client = new VsfxWorkerClient();
     clients.current.set(key, client);

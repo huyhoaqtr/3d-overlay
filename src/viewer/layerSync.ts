@@ -1,0 +1,91 @@
+import * as THREE from 'three';
+import { SceneModel, SelectionController } from '../vsfx';
+import { isLowMemoryDevice } from '../vsfx/device';
+import { applyCameraRange, setSheetControls } from './cameraUtils';
+import type { SelectionApi } from './selectionApi';
+import type { LayerState, ViewLayer, ViewerCallbacks, ViewerContext } from './types';
+
+/**
+ * Đồng bộ danh sách layer React → scene: tạo / thay / gỡ SceneModel theo (key, data); cập nhật hiện/ẩn.
+ * Layer đầu tiên quyết định gốc chung và vị trí camera; các file chồng sau giữ nguyên toạ độ dự án.
+ */
+export function syncLayers(
+  c: ViewerContext,
+  layers: ViewLayer[],
+  edges: boolean,
+  selection: SelectionApi,
+  callbacks: () => ViewerCallbacks,
+) {
+  const wanted = new Map(layers.map(l => [l.key, l]));
+  // còn giữ lại layer nào từ trước không? Không (mở file mới thay toàn bộ) -> đặt lại gốc + camera theo file mới.
+  // Có (thêm file chồng, dựng lại lưới khi đổi tùy chọn) -> giữ nguyên gốc và camera.
+  const keepsAny = [...c.layers.keys()].some(k => wanted.has(k));
+  let changed = false;
+
+  for (const [key, st] of c.layers) {
+    const w = wanted.get(key);
+    if (w && w.data === st.data) continue;
+    // bị gỡ hoặc dựng lại lưới (đổi tùy chọn kính / màu debug)
+    if (c.active === st) { c.active = null; callbacks().onSelect?.(null); }
+    c.world.remove(st.holder);
+    st.selection.dispose();
+    st.model.dispose();
+    c.layers.delete(key);
+    changed = true;
+  }
+  if (!keepsAny) { c.anchored = false; c.world.position.set(0, 0, 0); setSheetControls(c, false); }
+
+  for (const l of layers) {
+    if (c.layers.has(l.key)) continue;
+    const s = l.unitMM / 1000;               // số mét của 1 đơn vị file
+    const model = new SceneModel(l.data);
+    const holder = new THREE.Group();
+    holder.scale.setScalar(s);
+    holder.add(model.group);
+    c.world.add(holder);
+    const st: LayerState = { key: l.key, name: l.name, data: l.data, holder, model, selection: null as unknown as SelectionController };
+    st.selection = new SelectionController(model, {
+      onSelect: () => selection.reportSelection(),
+      onHiddenChange: () => selection.reportHidden(),
+      invalidate: c.invalidate,
+    }, s);
+    st.selection.setResolution(...c.size);
+    model.setEdgesVisible(edges);
+    c.layers.set(l.key, st);
+    changed = true;
+
+    // kích thước của riêng layer (m), theo trục file: Box3 trong hệ `world` rồi đổi (x, z, y) -> (dài, rộng, cao)
+    c.world.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(holder);
+    const size = box.getSize(new THREE.Vector3());
+    callbacks().onLayerSize?.(l.key, [size.x, size.z, size.y]);
+
+    if (!c.anchored) {
+      // Layer đầu tiên quyết định gốc chung (các file chồng sau giữ nguyên toạ độ dự án) và vị trí camera
+      const center = box.getCenter(new THREE.Vector3());
+      c.world.position.sub(center);
+      const r = Math.max(size.x, size.y, size.z) || 1;
+      c.modelRadius = r;
+      // file bản vẽ (sheet): nhìn thẳng từ trên xuống, trục Y của giấy hướng lên màn hình (y file = −z Three)
+      if (l.data.sheet || l.data.plan) { c.camera.position.set(0, r * 1.1, r * 0.002); setSheetControls(c, true); }
+      else c.camera.position.set(r * .55, r * .75, r * .75);
+      applyCameraRange(c, c.camera, r, true);
+      c.controls.target.set(0, 0, 0);
+      c.controls.maxDistance = Math.max(r * 20, 5000);
+      c.controls.minDistance = Math.min(0.01, Math.max(0.0005, r * 0.001));
+      c.controls.update();
+      c.anchored = true;
+    }
+    c.world.updateMatrixWorld(true);         // mesh con tắt matrixAutoUpdate nên phải cập nhật tường minh
+    if (!isLowMemoryDevice()) model.warmBvh();   // điện thoại: BVH dựng lúc chọn lần đầu (dựng sẵn cho file lớn tốn thêm trăm MB RAM)
+  }
+  for (const l of layers) {
+    const st = c.layers.get(l.key);
+    if (st && st.holder.visible !== l.visible) {
+      st.holder.visible = l.visible;
+      if (!l.visible && c.active === st) selection.selectIn(null, null);
+      changed = true;
+    }
+  }
+  if (changed) { selection.reportHidden(); c.invalidate(); }
+}

@@ -1,0 +1,159 @@
+import type * as THREE from 'three';
+import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { SceneModel, SelectionController } from '../vsfx';
+import type { MeshData, SelectionInfo, Vec3 } from '../vsfx';
+import type { CubeNavigator } from '../components/viewport/cubeNavigator';
+import type { NavCommand, SectionType } from '../types/ui';
+import type { Viewpoint } from '../types/viewpoint';
+import type { MeasureManager, MeasurePrecision, MeasureState, MeasureUnit } from '../measure/measureManager';
+import type { FirstPersonController } from './firstPerson/controller';
+
+/** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
+export interface ViewLayer {
+  /** định danh lần tải — đổi key = model mới */
+  key: number;
+  name: string;
+  data: MeshData;
+  /** số mm của 1 đơn vị file: mọi layer được quy về MÉT để chồng khớp nhau */
+  unitMM: number;
+  visible: boolean;
+}
+
+/** Thao tác chọn/ẩn/điều hướng mà App gọi vào Viewer. */
+export interface ViewerHandle {
+  hideSelected(): void;
+  isolateSelected(): void;
+  showAll(): void;
+  clearSelection(): void;
+  fitToView?(): void;
+  home?(): void;
+  setOrientation?(dir: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso'): void;
+  stepView?(dir: 'up' | 'down' | 'left' | 'right'): void;
+  rollView?(dir: 'ccw' | 'cw'): void;
+  selectEntity?(key: number, entityId: number): void;
+  applyViewpoint?(vp: Viewpoint): void;
+  fillSelected?(color: number): void;
+  clearSelectedColor?(): void;
+  clearAllColors?(): void;
+  finishMeasure?(): void;
+  deleteSelectedMeasure?(): void;
+  clearAllMeasures?(): void;
+  /** xoá mọi công cụ/hành động đang bật trong khung nhìn: số đo, mặt phẳng cắt, đối tượng đang chọn (dùng khi đổi model) */
+  resetTools?(): void;
+}
+
+export interface ViewerProps {
+  layers: ViewLayer[];
+  /** key của layer đang được tô sáng cả model (chọn tên file); null = không */
+  highlightKey: number | null;
+  edges: boolean;
+  light: boolean;
+  /** độ tương phản hình (1 = mặc định) */
+  contrast: number;
+  navCommand?: NavCommand;
+  firstPerson?: boolean;
+  sectionType?: SectionType;
+  measureUnit?: MeasureUnit;
+  measurePrecision?: MeasurePrecision;
+  /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
+  onLayerSize?: (key: number, size: Vec3) => void;
+  onSelect?: (info: SelectionInfo | null) => void;
+  onHiddenChange?: (hasHidden: boolean) => void;
+  onFaceAlignedChange?: (face: string | null) => void;
+  onMeasureStateChange?: (state: MeasureState) => void;
+}
+
+/** Các callback React → engine; giữ trong ref để đổi callback không làm dựng lại scene. */
+export interface ViewerCallbacks {
+  onSelect?: ViewerProps['onSelect'];
+  onHiddenChange?: ViewerProps['onHiddenChange'];
+  onLayerSize?: ViewerProps['onLayerSize'];
+  onFaceAlignedChange?: ViewerProps['onFaceAlignedChange'];
+  onMeasureStateChange?: ViewerProps['onMeasureStateChange'];
+}
+
+export interface LayerState {
+  key: number;
+  name: string;
+  data: MeshData;
+  /** nhóm scale đơn vị file -> mét, nằm trong `world` */
+  holder: THREE.Group;
+  model: SceneModel;
+  selection: SelectionController;
+}
+
+export type ViewerCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
+
+/** Hoạt ảnh xoay camera tới một hướng nhìn (ViewCube, Home…). */
+export interface ViewAnim {
+  start: number;
+  duration: number;
+  center: THREE.Vector3;
+  radius: number;
+  startDir: THREE.Vector3;
+  targetDir: THREE.Vector3;
+  rotAxis: THREE.Vector3;
+  totalAngle: number;
+  startUp: THREE.Vector3;
+  targetUp: THREE.Vector3;
+}
+
+/** Hoạt ảnh lăn camera quanh trục nhìn (nút xoay 90° của ViewCube). */
+export interface RollAnim {
+  start: number;
+  duration: number;
+  axis: THREE.Vector3;
+  startUp: THREE.Vector3;
+  targetUp: THREE.Vector3;
+  totalAngle: number;
+}
+
+/** Trạng thái thay đổi liên tục, dùng chung giữa các module của engine. */
+export interface ViewerState {
+  /** cần vẽ lại khung hình kế tiếp (render-on-demand) */
+  dirty: boolean;
+  anim: ViewAnim | null;
+  rollAnim: RollAnim | null;
+  /** thời điểm thao tác UI gần nhất (chặn click lọt từ nút/ViewCube xuống canvas) */
+  lastUIActionTime: number;
+  /** đang ở chế độ 1st Person */
+  fpActive: boolean;
+}
+
+export interface ViewerLights {
+  ambient: THREE.AmbientLight;
+  main: THREE.DirectionalLight;
+}
+
+/** Ngữ cảnh dùng chung của engine: mọi module nhận `c` này thay vì dùng biến cục bộ trong một closure khổng lồ. */
+export interface ViewerContext {
+  /** phần tử DOM chứa canvas + các lớp phủ */
+  el: HTMLDivElement;
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: ViewerCamera;
+  perspCamera: THREE.PerspectiveCamera;
+  orthoCamera: THREE.OrthographicCamera;
+  lights: ViewerLights;
+  setActiveCamera: (cam: ViewerCamera) => void;
+  controls: OrbitControls;
+  invalidate: () => void;
+  state: ViewerState;
+  /** gốc chung: xoay Z-lên -> Y-lên và dời về tâm của layer đầu tiên */
+  world: THREE.Group;
+  /** đã đặt gốc + căn camera theo layer đầu tiên chưa (reset khi không còn layer nào) */
+  anchored: boolean;
+  layers: Map<number, LayerState>;
+  /** layer đang có đối tượng được chọn */
+  active: LayerState | null;
+  size: [number, number];
+  modelRadius: number;
+  cubeNav: CubeNavigator;
+  capGroup: THREE.Group;
+  updateSectionCaps: () => void;
+  snapView: (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration?: number) => void;
+  stepView: (dir: 'up' | 'down' | 'left' | 'right') => void;
+  rollView: (dir: 'ccw' | 'cw') => void;
+  measure: MeasureManager;
+  firstPerson: FirstPersonController;
+}
