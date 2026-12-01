@@ -34,6 +34,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     onHiddenChange,
     onFaceAlignedChange,
     onMeasureStateChange,
+    onCameraSync,
   },
   ref,
 ) {
@@ -49,7 +50,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
 
   // callback giữ trong ref để đổi callback không làm dựng lại scene
   const cbs = useRef<ViewerCallbacks>({});
-  cbs.current = { onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange, onMeasureStateChange };
+  cbs.current = { onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange, onMeasureStateChange, onCameraSync };
 
   const selection = useMemo(() => createSelectionApi(() => ctx.current, () => cbs.current), []);
   const handle = useMemo(() => createViewerHandle(() => ctx.current, selection), [selection]);
@@ -132,6 +133,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         <Canvas
           flat                                   // không tone mapping (R3F mặc định ACES) — giữ màu như renderer thuần
           frameloop="always"                     // engine tự giữ cờ `dirty` và chỉ dựng khi cần (xem ViewerScene)
+          resize={{ scroll: false, debounce: 0 }}
           dpr={isLowMemoryDevice() ? 1.5 : Math.min(window.devicePixelRatio, 2)}
           gl={{ antialias: true, powerPreference: 'high-performance' }}
         >

@@ -9,12 +9,15 @@ import {
   HelpIcon,
   SunIcon,
   MoonIcon,
+  CompareIcon,
 } from '../ui/Icons';
 import type { ActiveTab } from '../../types/ui';
 
 interface HeaderProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  compareMode?: boolean;
+  onToggleCompare?: () => void;
   light: boolean;
   onToggleLight: () => void;
   onOpenHelp: () => void;
@@ -23,6 +26,8 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onSelectTab,
+  compareMode = false,
+  onToggleCompare,
   light,
   onToggleLight,
   onOpenHelp,
@@ -47,6 +52,17 @@ export const Header: React.FC<HeaderProps> = ({
             <ViewsIcon size={15} />
             <span className="nav-tab-text">Views</span>
           </button>
+
+          {onToggleCompare && (
+            <button
+              className={`nav-tab-btn ${compareMode ? 'active' : ''}`}
+              onClick={onToggleCompare}
+              title="So sánh 2 mô hình song song (Compare)"
+            >
+              <CompareIcon size={15} />
+              <span className="nav-tab-text">Compare</span>
+            </button>
+          )}
 
           <button
             className={`nav-tab-btn ${activeTab === 'overlay' ? 'active' : ''}`}

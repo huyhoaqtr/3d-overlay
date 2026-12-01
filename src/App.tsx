@@ -15,6 +15,7 @@ import { ModelTreePanel } from './components/panels/ModelTreePanel';
 import { SettingsPanel } from './components/panels/SettingsPanel';
 import { SelectionHUD } from './components/viewport/SelectionHUD';
 import { ViewCubeControls } from './components/viewport/ViewCubeControls';
+import { CompareWorkspace } from './components/viewport/CompareWorkspace';
 import { HelpModal } from './components/modals/HelpModal';
 import type { ActiveTab, NavCommand, SectionType } from './types/ui';
 import type { Viewpoint } from './types/viewpoint';
@@ -68,6 +69,7 @@ export default function App() {
 
   // Autodesk UI State
   const [activeTab, setActiveTab] = useState<ActiveTab>('views'); // Mặc định mở Views như Autodesk
+  const [compareMode, setCompareMode] = useState(false);
   const [navCommand, setNavCommand] = useState<NavCommand>('orbit'); // Mặc định Orbit như Autodesk
   // 1st Person là chế độ camera riêng, dùng kết hợp được với Measure/Section (không nằm trong navCommand)
   const [firstPerson, setFirstPerson] = useState(false);
@@ -298,8 +300,16 @@ export default function App() {
     <div className={`app-container ${options.light ? 'theme-light' : 'theme-dark'}`}>
       {/* Top Header */}
       <Header
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        activeTab={compareMode ? null : activeTab}
+        onSelectTab={tab => {
+          setCompareMode(false);
+          setActiveTab(tab);
+        }}
+        compareMode={compareMode}
+        onToggleCompare={() => {
+          setCompareMode(v => !v);
+          setActiveTab(null);
+        }}
         light={options.light}
         onToggleLight={() => setOptions(o => ({ ...o, light: !o.light }))}
         onOpenHelp={() => setIsHelpOpen(true)}
@@ -307,6 +317,24 @@ export default function App() {
 
       {/* Main Autodesk Workspace */}
       <main className="viewer-workspace">
+        {compareMode ? (
+          <CompareWorkspace
+            samples={SAMPLES}
+            initialModelA={
+              primaryLayer?.data && primaryLayer?.summary
+                ? {
+                    name: primaryLayer.name,
+                    data: primaryLayer.data,
+                    summary: primaryLayer.summary,
+                    size: primaryLayer.size,
+                  }
+                : null
+            }
+            viewOptions={options}
+            onExit={() => setCompareMode(false)}
+          />
+        ) : (
+        <>
         {/* Core Three.js WebGL Canvas with Integrated CubeNavigator */}
         <Viewer
           ref={viewerRef}
@@ -544,6 +572,8 @@ export default function App() {
               viewerRef.current?.setOrientation?.(dir);
             }}
           />
+        )}
+        </>
         )}
       </main>
 

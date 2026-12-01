@@ -252,6 +252,7 @@ body,
   height: 100%;
   position: absolute;
   inset: 0;
+  overflow: hidden;
 }
 
 .viewer canvas {
@@ -2363,4 +2364,252 @@ body,
   text-align: right;
   font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--text-muted);
+}
+
+/* ==================== COMPARE WORKSPACE ==================== */
+.compare-workspace {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-app);
+}
+
+.compare-workspace.horizontal {
+  flex-direction: row;
+}
+
+.compare-workspace.vertical {
+  flex-direction: column;
+}
+
+.compare-workspace.dragging {
+  user-select: none;
+}
+
+.compare-workspace.dragging .compare-pane {
+  pointer-events: none;
+}
+
+.compare-pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.compare-splitter {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--border-color);
+  z-index: 20;
+  touch-action: none;
+  transition: background 0.15s ease;
+}
+
+.compare-splitter.horizontal {
+  width: 2px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.compare-splitter.horizontal::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -4px;
+}
+
+.compare-splitter.vertical {
+  width: 100%;
+  height: 2px;
+  cursor: row-resize;
+}
+
+.compare-splitter.vertical::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  bottom: -4px;
+}
+
+.compare-splitter-grip {
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.compare-splitter.horizontal .compare-splitter-grip {
+  width: 4px;
+  height: 28px;
+}
+
+.compare-splitter.vertical .compare-splitter-grip {
+  width: 28px;
+  height: 4px;
+}
+
+.compare-pane .viewer-fps-badge {
+  display: none;
+}
+
+.compare-pane .load-overlay {
+  z-index: 10;
+}
+
+.compare-pane-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--surface-toolbar);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: var(--shadow-subbar);
+  max-width: calc(100% - 20px);
+}
+
+.compare-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.compare-tag.tag-a {
+  background: #0284c7;
+}
+
+.compare-tag.tag-b {
+  background: #7c3aed;
+}
+
+.compare-model-select {
+  height: 24px;
+  max-width: 170px;
+  padding: 0 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.compare-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.compare-upload-btn:hover {
+  background: var(--autodesk-blue-light);
+  color: var(--autodesk-blue-active);
+}
+
+.compare-loading-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--autodesk-blue-active);
+  animation: pulse 1s infinite ease-in-out;
+}
+
+.compare-error-text {
+  font-size: 11px;
+  color: #ef4444;
+  font-weight: 600;
+}
+
+.compare-status-strip {
+  position: absolute;
+  bottom: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+
+.compare-sel-toast-inline {
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.compare-compat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-toolbar);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-subbar);
+}
+
+.compare-compat-pill .compat-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.compare-compat-pill.ok .compat-dot {
+  background: #10b981;
+}
+
+.compare-compat-pill.diff .compat-dot {
+  background: #f59e0b;
+}
+
+@media (max-width: 768px) {
+  .compare-pane-badge {
+    top: 8px;
+    left: 8px;
+    padding: 3px 6px;
+  }
+
+  .compare-model-select {
+    max-width: 130px;
+    font-size: 11px;
+  }
+
+  .compare-status-strip {
+    bottom: 60px;
+  }
 }

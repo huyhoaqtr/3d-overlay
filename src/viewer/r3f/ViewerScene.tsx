@@ -21,6 +21,8 @@ export function ViewerScene({ background, onEngine, host, measureEl, fps, select
   const scene = useThree(s => s.scene);
   const set = useThree(s => s.set);
   const size = useThree(s => s.size);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   const engine = useRef<ViewerEngine | null>(null);
 
   useEffect(() => {
@@ -51,7 +53,17 @@ export function ViewerScene({ background, onEngine, host, measureEl, fps, select
     engine.current?.ctx.invalidate();
   }, [scene, background]);
 
-  useFrame(() => engine.current?.tick(performance.now()), 1);
+  useFrame(() => {
+    const e = engine.current;
+    if (!e) return;
+    const w = host.clientWidth || sizeRef.current.width;
+    const h = host.clientHeight || sizeRef.current.height;
+    if (w > 0 && h > 0 && (e.ctx.size[0] !== w || e.ctx.size[1] !== h)) {
+      gl.setSize(w, h, false);
+      e.resize(w, h);
+    }
+    e.tick(performance.now());
+  }, 1);
 
   return <hemisphereLight args={[0xffffff, 0xf1f5f9, 2.1]} />;
 }

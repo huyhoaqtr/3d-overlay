@@ -21,6 +21,16 @@ export interface ViewLayer {
   visible: boolean;
 }
 
+/** Ảnh chụp camera dùng để đồng bộ giữa 2 khung nhìn trong chế độ Compare. */
+export interface CameraSnapshot {
+  pos: [number, number, number];
+  target: [number, number, number];
+  up: [number, number, number];
+  zoom: number;
+  isOrtho: boolean;
+  orthoHalf: number;
+}
+
 /** Thao tác chọn/ẩn/điều hướng mà App gọi vào Viewer. */
 export interface ViewerHandle {
   hideSelected(): void;
@@ -35,6 +45,8 @@ export interface ViewerHandle {
   selectEntity?(key: number, entityId: number): void;
   applyViewpoint?(vp: Viewpoint): void;
   captureViewpoint?(description?: string): Viewpoint | null;
+  getCameraSnapshot?(): CameraSnapshot | null;
+  applyCameraSnapshot?(snap: CameraSnapshot): void;
   fillSelected?(color: number): void;
   clearSelectedColor?(): void;
   clearAllColors?(): void;
@@ -68,6 +80,7 @@ export interface ViewerProps {
   onHiddenChange?: (hasHidden: boolean) => void;
   onFaceAlignedChange?: (face: string | null) => void;
   onMeasureStateChange?: (state: MeasureState) => void;
+  onCameraSync?: (snap: CameraSnapshot) => void;
 }
 
 /** Các callback React → engine; giữ trong ref để đổi callback không làm dựng lại scene. */
@@ -77,6 +90,7 @@ export interface ViewerCallbacks {
   onLayerSize?: ViewerProps['onLayerSize'];
   onFaceAlignedChange?: ViewerProps['onFaceAlignedChange'];
   onMeasureStateChange?: ViewerProps['onMeasureStateChange'];
+  onCameraSync?: ViewerProps['onCameraSync'];
 }
 
 export interface LayerState {
@@ -142,6 +156,8 @@ export interface ViewerState {
   fpActive: boolean;
   /** hệ số co kích thước người/tốc độ của 1st Person theo cỡ model (1 = cỡ công trình thật, nhỏ hơn cho vật thể bé) */
   fpScale: number;
+  /** bỏ qua phát sự kiện onCameraSync ở khung hình kế tiếp (tránh vòng lặp khi nhận sync từ khung nhìn khác) */
+  suppressCameraSync?: boolean;
 }
 
 export interface ViewerLights {

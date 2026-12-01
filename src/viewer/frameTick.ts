@@ -16,6 +16,7 @@ export interface FpsBadge {
 export function createFrameTick(c: ViewerContext, fps: FpsBadge, callbacks: () => ViewerCallbacks) {
   const { renderer, scene, cubeNav, measure, state } = c;
   let lastAlignedFace: string | null = null;
+  let lastCamKey = '';
 
   // Đo và cập nhật FPS thời gian thực
   let frameCount = 0;
@@ -70,6 +71,25 @@ export function createFrameTick(c: ViewerContext, fps: FpsBadge, callbacks: () =
     if (currentAligned !== lastAlignedFace) {
       lastAlignedFace = currentAligned;
       callbacks().onFaceAlignedChange?.(currentAligned);
+    }
+
+    const isOrtho = c.camera === c.orthoCamera;
+    const p = c.camera.position, t = c.controls.target, u = c.camera.up;
+    const camKey = `${p.x.toFixed(4)},${p.y.toFixed(4)},${p.z.toFixed(4)}|${t.x.toFixed(4)},${t.y.toFixed(4)},${t.z.toFixed(4)}|${u.x.toFixed(4)},${u.y.toFixed(4)},${u.z.toFixed(4)}|${c.camera.zoom.toFixed(4)}|${isOrtho ? 1 : 0}|${c.orthoCamera.top.toFixed(4)}`;
+    if (camKey !== lastCamKey) {
+      lastCamKey = camKey;
+      if (state.suppressCameraSync) {
+        state.suppressCameraSync = false;
+      } else {
+        callbacks().onCameraSync?.({
+          pos: [p.x, p.y, p.z],
+          target: [t.x, t.y, t.z],
+          up: [u.x, u.y, u.z],
+          zoom: c.camera.zoom,
+          isOrtho,
+          orthoHalf: c.orthoCamera.top,
+        });
+      }
     }
   };
 }

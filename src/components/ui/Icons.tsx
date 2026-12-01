@@ -616,3 +616,14 @@ export function MoreDotsIcon({ size = 20, className = '', ...props }: IconProps)
   );
 }
 
+export function CompareIcon({ size = 16, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <line x1="12" y1="3" x2="12" y2="21" />
+      <polyline points="8 9.5 5.5 12 8 14.5" />
+      <polyline points="16 9.5 18.5 12 16 14.5" />
+    </svg>
+  );
+}
+

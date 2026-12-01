@@ -109,5 +109,44 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       const c = getCtx();
       return c ? captureViewpoint(c, description) : null;
     },
+    getCameraSnapshot: () => {
+      const c = getCtx();
+      if (!c) return null;
+      const isOrtho = c.camera === c.orthoCamera;
+      return {
+        pos: [c.camera.position.x, c.camera.position.y, c.camera.position.z],
+        target: [c.controls.target.x, c.controls.target.y, c.controls.target.z],
+        up: [c.camera.up.x, c.camera.up.y, c.camera.up.z],
+        zoom: c.camera.zoom,
+        isOrtho,
+        orthoHalf: c.orthoCamera.top,
+      };
+    },
+    applyCameraSnapshot: snap => {
+      const c = getCtx();
+      if (!c) return;
+      c.state.anim = null;
+      c.state.rollAnim = null;
+      c.state.suppressCameraSync = true;
+      const targetCam = snap.isOrtho ? c.orthoCamera : c.perspCamera;
+      if (c.camera !== targetCam) c.setActiveCamera(targetCam);
+      c.camera.position.set(snap.pos[0], snap.pos[1], snap.pos[2]);
+      c.camera.up.set(snap.up[0], snap.up[1], snap.up[2]);
+      c.controls.target.set(snap.target[0], snap.target[1], snap.target[2]);
+      if (snap.isOrtho) {
+        const aspect = c.size[0] / Math.max(1, c.size[1]);
+        c.orthoCamera.top = snap.orthoHalf;
+        c.orthoCamera.bottom = -snap.orthoHalf;
+        c.orthoCamera.left = -snap.orthoHalf * aspect;
+        c.orthoCamera.right = snap.orthoHalf * aspect;
+      }
+      c.camera.zoom = snap.zoom;
+      c.camera.updateProjectionMatrix();
+      const prevDamp = c.controls.enableDamping;
+      c.controls.enableDamping = false;
+      c.controls.update();
+      c.controls.enableDamping = prevDamp;
+      c.invalidate();
+    },
   };
 }
