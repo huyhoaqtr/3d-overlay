@@ -107,6 +107,7 @@ export class MeasureManager {
   private precision: MeasurePrecision = 'Auto';
   private lastPointer: { x: number; y: number } | null = null;
   private lastSnapLogAt = 0;
+  private hoverSnap: { x: number; y: number; snap: NonNullable<ReturnType<typeof computeSnapPoint>> } | null = null;
   private raycaster = new THREE.Raycaster();
 
   constructor(
@@ -529,6 +530,7 @@ export class MeasureManager {
   }
 
   updateAll() {
+    this.hoverSnap = null;
     for (const p of this.paths) this.updatePath(p);
     if (this.activePath) this.updatePath(this.activePath);
   }
@@ -551,6 +553,7 @@ export class MeasureManager {
       height: ctx.height,
     });
 
+    this.hoverSnap = snap ? { x: screenX, y: screenY, snap } : null;
     if (!snap) {
       const anchor =
         this.activePath.points.length > 0
@@ -601,6 +604,7 @@ export class MeasureManager {
   }
 
   handleLeave() {
+    this.hoverSnap = null;
     if (!this.activePath) return;
     this.hidePreviewPoint(this.activePath);
     this.renderPathOverlay(this.activePath);
@@ -623,16 +627,20 @@ export class MeasureManager {
       return;
     }
 
-    const snap = computeSnapPoint({
-      camera: ctx.camera,
-      raycaster: this.raycaster,
-      layers: ctx.layers,
-      clippingPlanes: ctx.clippingPlanes,
-      screenX,
-      screenY,
-      width: ctx.width,
-      height: ctx.height,
-    });
+    const hs = this.hoverSnap;
+    const snap =
+      hs && Math.abs(hs.x - screenX) <= 1.5 && Math.abs(hs.y - screenY) <= 1.5
+        ? hs.snap
+        : computeSnapPoint({
+            camera: ctx.camera,
+            raycaster: this.raycaster,
+            layers: ctx.layers,
+            clippingPlanes: ctx.clippingPlanes,
+            screenX,
+            screenY,
+            width: ctx.width,
+            height: ctx.height,
+          });
     if (!snap) return;
 
     const prev = this.activePath.points[this.activePath.points.length - 1];

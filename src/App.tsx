@@ -15,6 +15,7 @@ import { ViewCubeControls } from './components/viewport/ViewCubeControls';
 import { HelpModal } from './components/modals/HelpModal';
 import type { ActiveTab, NavCommand, SectionType } from './types/ui';
 import type { Viewpoint } from './types/viewpoint';
+import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
 import type { MeasurePrecision, MeasureState, MeasureUnit } from './measure/measureManager';
 
@@ -280,6 +281,8 @@ export default function App() {
           onFaceAlignedChange={setAlignedFace}
           onMeasureStateChange={setMeasureState}
         />
+
+        <LoadingOverlay layers={panelLayers} />
 
         {/* Autodesk ViewCube Overlay Controls (Home, 4 Step Triangles, 2 Roll Curved Arrows, Context Menu) */}
         <ViewCubeControls

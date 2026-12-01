@@ -521,7 +521,7 @@ body,
 
 .autodesk-unhide-all-btn {
   position: absolute;
-  top: 16px;
+  top: 64px;
   left: 50%;
   transform: translateX(-50%);
   background: var(--surface-toolbar);
@@ -889,7 +889,7 @@ body,
   margin-bottom: 8px;
   box-shadow: var(--shadow-subbar);
   pointer-events: auto;
-  animation: fadeIn 0.15s ease;
+  animation: subbarIn 0.15s ease;
 }
 
 .sub-tool-btn {
@@ -942,22 +942,25 @@ body,
 /* ==================== SELECTION HUD ==================== */
 .selection-hud-pill {
   position: absolute;
-  bottom: 64px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 8px;
-  background: rgba(15, 23, 42, 0.95);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 152, 0, 0.5);
+  background: var(--surface-toolbar);
+  border: 1px solid var(--border-color);
   padding: 6px 12px;
-  border-radius: 9999px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  border-radius: 6px;
+  box-shadow: var(--shadow-subbar);
   z-index: 30;
   animation: fadeIn 0.15s ease;
-  color: #ffffff;
+  color: var(--text-main);
+}
+
+@keyframes subbarIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes fadeIn {
@@ -973,19 +976,26 @@ body,
 }
 
 .hud-badge {
-  font-family: monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
-  background: rgba(255, 152, 0, 0.25);
-  color: #fbbf24;
+  background: var(--autodesk-blue-light);
+  color: var(--autodesk-blue);
+  border: 1px solid var(--autodesk-blue-border);
   padding: 2px 6px;
   border-radius: 4px;
   font-weight: 600;
 }
 
+.theme-dark .hud-badge {
+  background: rgba(0, 153, 229, 0.18);
+  border-color: rgba(0, 153, 229, 0.45);
+  color: var(--autodesk-blue-active);
+}
+
 .hud-title {
   font-size: 12px;
-  font-weight: 500;
-  color: #ffffff !important;
+  font-weight: 600;
+  color: var(--text-main);
   max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -995,32 +1005,38 @@ body,
 .hud-divider {
   width: 1px;
   height: 18px;
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--border-color);
 }
 
 .hud-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .hud-btn {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 11px;
-  padding: 4px 8px;
-  background: rgba(255, 255, 255, 0.12);
-  border: none;
-  color: #f1f5f9 !important;
+  font-weight: 600;
+  padding: 5px 10px;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
   border-radius: 4px;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .hud-btn:hover {
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff !important;
+  background: var(--autodesk-blue-light);
+  border-color: var(--autodesk-blue-active);
+  color: var(--autodesk-blue-active);
+}
+
+.theme-dark .hud-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .hud-btn-close {
@@ -1031,14 +1047,18 @@ body,
   height: 22px;
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--text-muted);
   border-radius: 50%;
   cursor: pointer;
 }
 
 .hud-btn-close:hover {
-  background: rgba(255, 255, 255, 0.15);
-  color: #ffffff;
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--text-main);
+}
+
+.theme-dark .hud-btn-close:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* ==================== PANELS CONTENT ==================== */
@@ -1533,7 +1553,7 @@ body,
 
   /* Selection HUD */
   .selection-hud-pill {
-    bottom: 58px;
+    top: 8px;
     max-width: calc(100vw - 24px);
     padding: 5px 10px;
     gap: 6px;
@@ -1545,7 +1565,7 @@ body,
 
   /* Nút hiển thị lại tất cả */
   .autodesk-unhide-all-btn {
-    top: 10px;
+    top: 56px;
     padding: 5px 12px;
     font-size: 11px;
     max-width: 90vw;
@@ -1620,7 +1640,7 @@ body,
 
   /* Selection HUD trên mobile: ẩn chữ ở actions, chỉ giữ icon để không tràn */
   .selection-hud-pill {
-    bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+    top: 8px;
     padding: 4px 8px;
     gap: 5px;
   }
@@ -1826,3 +1846,46 @@ body,
   line-height: 1.5;
   color: var(--text-muted);
 }
+
+/* ==================== LOADING OVERLAY ==================== */
+.load-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--bg-app) 96%, transparent), color-mix(in srgb, var(--bg-app) 99%, transparent));
+  animation: load-fade-in 0.25s ease-out;
+  color: var(--text-main);
+  font-family: var(--font-sans);
+}
+.load-cube-wrap { width: 64px; height: 64px; perspective: 360px; margin-bottom: 22px; }
+.load-cube { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; animation: load-rotate 5s linear infinite; }
+.load-face {
+  position: absolute; inset: 0;
+  border: 1.5px solid var(--autodesk-blue);
+  background: color-mix(in srgb, var(--autodesk-blue) 8%, transparent);
+  box-shadow: inset 0 0 12px color-mix(in srgb, var(--autodesk-blue) 25%, transparent);
+  animation: load-pulse 2s ease-in-out infinite;
+}
+.load-face.front  { transform: translateZ(32px); }
+.load-face.back   { transform: rotateY(180deg) translateZ(32px); }
+.load-face.right  { transform: rotateY(90deg) translateZ(32px); }
+.load-face.left   { transform: rotateY(-90deg) translateZ(32px); }
+.load-face.top    { transform: rotateX(90deg) translateZ(32px); }
+.load-face.bottom { transform: rotateX(-90deg) translateZ(32px); }
+.load-core { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; background: var(--autodesk-blue); border-radius: 2px; opacity: 0.85; animation: load-pulse 2s ease-in-out infinite reverse; }
+.load-name { max-width: min(420px, 80vw); font-size: 13px; font-weight: 600; letter-spacing: 0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.load-stage { font-size: 12px; color: var(--text-muted); }
+.load-dots::after { content: ''; animation: load-dots 1.2s steps(4, end) infinite; }
+.load-bar { width: 180px; height: 2px; margin-top: 6px; background: var(--border-color); border-radius: 1px; overflow: hidden; }
+.load-bar-fill { height: 100%; background: var(--autodesk-blue); transition: width 0.5s ease; position: relative; }
+.load-bar-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.7), transparent); animation: load-shine 1.4s ease-in-out infinite; }
+@keyframes load-rotate { from { transform: rotateX(-24deg) rotateY(0deg); } to { transform: rotateX(-24deg) rotateY(360deg); } }
+@keyframes load-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes load-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
+@keyframes load-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes load-fade-in { from { opacity: 0; } to { opacity: 1; } }

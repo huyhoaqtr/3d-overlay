@@ -57,7 +57,7 @@ export const SelectionHUD: React.FC<SelectionHUDProps> = ({
             width: 22,
             height: 22,
             padding: 0,
-            border: '1px solid rgba(255,255,255,0.28)',
+            border: '1px solid var(--border-strong)',
             borderRadius: 4,
             background: 'transparent',
             cursor: 'pointer',

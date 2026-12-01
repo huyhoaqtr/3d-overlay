@@ -710,6 +710,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     ro.observe(el);
     resize();
 
+    let pendingBegin = false;
     const onControlsStart = () => {
       // Khi người dùng tương tác kéo chuột orbit tự do:
       // Chuẩn hoá camera.up về (0, 1, 0) nếu đang bị lệch (ví dụ do roll trước đó),
@@ -718,15 +719,21 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         camera.up.set(0, 1, 0);
       }
       updatePanSpeed();
-      beginInteraction();
+      // Chưa đổi pixel ratio ngay: click đơn (không kéo) không được resize canvas → tránh chớp khi click liên tục.
+      pendingBegin = true;
+    };
+    const onControlsChange = () => {
+      if (pendingBegin) { pendingBegin = false; beginInteraction(); }
+      invalidate();
     };
     const onControlsEnd = () => {
+      if (pendingBegin) { pendingBegin = false; return; }
       if (idleTimer != null) clearTimeout(idleTimer);
       idleTimer = window.setTimeout(endInteraction, 150);
     };
     controls.addEventListener('start', onControlsStart);
     controls.addEventListener('end', onControlsEnd);
-    controls.addEventListener('change', invalidate);
+    controls.addEventListener('change', onControlsChange);
     let lastAlignedFace: string | null = null;
 
     // Đo và cập nhật FPS thời gian thực
@@ -1139,7 +1146,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       dom.removeEventListener('wheel', onWheel, { capture: true } as EventListenerOptions);
       controls.removeEventListener('start', onControlsStart);
       controls.removeEventListener('end', onControlsEnd);
-      controls.removeEventListener('change', invalidate);
+      controls.removeEventListener('change', onControlsChange);
       controls.dispose();
       measure.dispose();
       cubeNav.dispose();
