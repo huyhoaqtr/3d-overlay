@@ -4,8 +4,34 @@ import * as THREE from 'three';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { copyEdgeRange, copyPosRange, posRange, type SceneModel } from './buildScene';
+import { copyEdgeRange, copyPosRange, posRange, type Batch, type PartRange, type SceneModel } from './buildScene';
 import type { Vec3 } from './types';
+
+function triVertCount(range: PartRange): number {
+  return range.iCount ?? range.vCount;
+}
+
+function copyTriPosRange(batch: Batch, range: PartRange, dst: Float32Array, offset: number) {
+  if (range.iCount === undefined || !batch.vIndex) {
+    copyPosRange(batch, range.vStart, range.vCount, dst, offset);
+    return;
+  }
+  const idx = batch.vIndexOrig ?? batch.vIndex;
+  const iStart = range.iStart!, iCount = range.iCount;
+  if (batch.posQ && batch.box) {
+    const q = batch.posQ, b = batch.box, sx = b[3] / 32767, sy = b[4] / 32767, sz = b[5] / 32767;
+    for (let k = 0; k < iCount; k++) {
+      const vi = idx[iStart + k] * 3, o = offset + k * 3;
+      dst[o] = q[vi] * sx + b[0]; dst[o + 1] = q[vi + 1] * sy + b[1]; dst[o + 2] = q[vi + 2] * sz + b[2];
+    }
+  } else {
+    const p = batch.positions;
+    for (let k = 0; k < iCount; k++) {
+      const vi = idx[iStart + k] * 3, o = offset + k * 3;
+      dst[o] = p[vi]; dst[o + 1] = p[vi + 1]; dst[o + 2] = p[vi + 2];
+    }
+  }
+}
 
 const COLOR = 0xff9800;
 /** độ dày viền bao quanh (pixel) cho hình khối — khớp với linewidth = 1 của LineMaterial */
@@ -362,8 +388,8 @@ export class SelectionController {
       if (this.model.isHidden(id)) continue;
       for (const { batch, range } of this.model.parts.get(id) ?? []) {
         if (batch.kind === 'wire') continue;
-        if (batch.kind === 'glass') vGlass += range.vCount;
-        else vOpq += range.vCount;
+        if (batch.kind === 'glass') vGlass += triVertCount(range);
+        else vOpq += triVertCount(range);
       }
     }
     const buildLayer = (vN: number, isGlass: boolean) => {
@@ -377,11 +403,12 @@ export class SelectionController {
         c.setHex(hex);
         for (const { batch, range } of this.model.parts.get(id) ?? []) {
           if (batch.kind === 'wire' || (batch.kind === 'glass') !== isGlass) continue;
-          copyPosRange(batch, range.vStart, range.vCount, pos, vo);
-          for (let i = vo, end = vo + range.vCount * 3; i < end; i += 3) {
+          const vc = triVertCount(range);
+          copyTriPosRange(batch, range, pos, vo);
+          for (let i = vo, end = vo + vc * 3; i < end; i += 3) {
             col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b;
           }
-          vo += range.vCount * 3;
+          vo += vc * 3;
         }
       }
       const geo = new THREE.BufferGeometry();
@@ -423,7 +450,7 @@ export class SelectionController {
           }
           continue;
         }
-        tris += range.vCount / 3;
+        tris += triVertCount(range) / 3;
         if (!hasBox) {
           const p = posRange(batch, range.vStart, range.vCount), end = p.length;
           for (let i = 0; i < end; i += 3)
@@ -464,15 +491,15 @@ export class SelectionController {
     if (!this.selected.size) return;
     let vN = 0, eN = 0;
     for (const id of this.selected) {
-      for (const { range } of this.model.parts.get(id) ?? []) { vN += range.vCount; eN += range.eCount; }
+      for (const { range } of this.model.parts.get(id) ?? []) { vN += triVertCount(range); eN += range.eCount; }
     }
     const fill = new Float32Array(vN * 3), edge = new Float32Array(eN * 3);
     let vo = 0, eo = 0;
     for (const id of this.selected) {
       for (const { batch, range } of this.model.parts.get(id) ?? []) {
-        copyPosRange(batch, range.vStart, range.vCount, fill, vo);
+        copyTriPosRange(batch, range, fill, vo);
         copyEdgeRange(batch, range.eStart, range.eCount, edge, eo);
-        vo += range.vCount * 3;
+        vo += triVertCount(range) * 3;
         eo += range.eCount * 3;
       }
     }

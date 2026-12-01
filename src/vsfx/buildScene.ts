@@ -56,6 +56,8 @@ export interface PartRange {
   vCount: number;
   eStart: number;
   eCount: number;
+  iStart?: number;
+  iCount?: number;
 }
 
 /** Một draw call đục/kính (mesh) + cạnh (lines) của cùng vật liệu, gộp mọi entity. */
@@ -73,7 +75,8 @@ export interface Batch {
   box: number[] | null;
   /** chỉ số tam giác / cạnh; ẩn một đoạn = ghi 0 (suy biến), hiện = ghi lại chính chỉ số. Tạo LAZY (ensureIndex) — hình học không index vẫn vẽ bình thường, chỉ ẩn/hiện và BVH mới cần
    *  (file_14: 92 + 48 MB RAM tiết kiệm lúc mở, quan trọng trên điện thoại) */
-  vIndex: Uint32Array | null;
+  vIndex: Uint32Array | Uint16Array | null;
+  vIndexOrig?: Uint32Array | Uint16Array | null;
   eIndex: Uint32Array | null;
   ranges: PartRange[];
   bvh: boolean;
@@ -191,7 +194,8 @@ export class SceneModel {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', c.positionsQ ? new THREE.BufferAttribute(c.positionsQ, 3, true) : new THREE.BufferAttribute(c.positions, 3));
       if (c.normals.length) g.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));   // chỉ kính có (vật liệu đặc flatShading không đọc normal)
-      if (!wire && c.colors) g.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, c.colors instanceof Uint16Array));
+      if (!wire && c.colors) g.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, !(c.colors instanceof Float32Array)));
+      if (!wire && c.indices) g.setIndex(new THREE.BufferAttribute(c.indices, 1));
       if (!LOW_MEM && !wire && c.kind !== 'glass' && !(data.sheet || data.plan)) {   // độ lệch độ sâu theo đối tượng (xem addEntityDepthBias)
         const bias = new Uint8Array(c.positionsQ ? c.positionsQ.length / 3 : c.positions.length / 3);
         for (let k = 0; k < c.ranges.length; k += RANGE_STRIDE) bias.fill(entityBias(c.ranges[k]), c.ranges[k + 1], c.ranges[k + 1] + c.ranges[k + 2]);
@@ -204,7 +208,7 @@ export class SceneModel {
 
       const eg = new THREE.BufferGeometry();
       eg.setAttribute('position', c.edgesQ ? new THREE.BufferAttribute(c.edgesQ, 3, true) : new THREE.BufferAttribute(c.edges, 3));
-      if (wire && c.colors) eg.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, c.colors instanceof Uint16Array));
+      if (wire && c.colors) eg.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, !(c.colors instanceof Float32Array)));
       if (c.edges.length || c.edgesQ?.length) eg.computeBoundingSphere();   // noEdges (thiết bị ít RAM, model rất lớn): hình học cạnh rỗng
       const lines = new THREE.LineSegments(eg, wire ? (c.colors ? getWireVertexMat() : wireMat(c.color)) : c.kind === 'glass' ? glassEdge : edgeMat);
       lines.name = 'edges';
@@ -216,10 +220,13 @@ export class SceneModel {
       if (!wire) lines.raycast = () => {};        // chỉ chọn theo mặt, không theo cạnh (đường dữ liệu kiểu 05 thì chọn được)
 
       const ranges: PartRange[] = [];
-      for (let k = 0; k < c.ranges.length; k += RANGE_STRIDE)
-        ranges.push({ entity: c.ranges[k], vStart: c.ranges[k + 1], vCount: c.ranges[k + 2], eStart: c.ranges[k + 3], eCount: c.ranges[k + 4] });
+      for (let k = 0, rIdx = 0; k < c.ranges.length; k += RANGE_STRIDE, rIdx++)
+        ranges.push({
+          entity: c.ranges[k], vStart: c.ranges[k + 1], vCount: c.ranges[k + 2], eStart: c.ranges[k + 3], eCount: c.ranges[k + 4],
+          ...(c.triRanges ? { iStart: c.triRanges[rIdx * 2], iCount: c.triRanges[rIdx * 2 + 1] } : {}),
+        });
 
-      const batch: Batch = { kind: c.kind, opacity: c.opacity, mesh, lines, positions: c.positions, edgePositions: c.edges, posQ: c.positionsQ ?? null, edgeQ: c.edgesQ ?? null, box: c.box ?? null, vIndex: null, eIndex: null, ranges, bvh: false };
+      const batch: Batch = { kind: c.kind, opacity: c.opacity, mesh, lines, positions: c.positions, edgePositions: c.edges, posQ: c.positionsQ ?? null, edgeQ: c.edgesQ ?? null, box: c.box ?? null, vIndex: c.indices ?? null, eIndex: null, ranges, bvh: false };
       for (const range of ranges) {
         const list = this.parts.get(range.entity);
         if (list) list.push({ batch, range }); else this.parts.set(range.entity, [{ batch, range }]);
@@ -360,8 +367,9 @@ export class SceneModel {
     let lo = 0, hi = r.length - 1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (v < r[mid].vStart) hi = mid - 1;
-      else if (v >= r[mid].vStart + r[mid].vCount) lo = mid + 1;
+      const start = r[mid].iStart ?? r[mid].vStart, count = r[mid].iCount ?? r[mid].vCount;
+      if (v < start) hi = mid - 1;
+      else if (v >= start + count) lo = mid + 1;
       else return r[mid].entity;
     }
     return null;
@@ -415,7 +423,13 @@ export class SceneModel {
     for (const { batch, range } of this.parts.get(entity) ?? []) {
       this.ensureIndex(batch);
       const vIndex = batch.vIndex!, eIndex = batch.eIndex!;
-      for (let i = range.vStart, e = range.vStart + range.vCount; i < e; i++) vIndex[i] = visible ? i : 0;
+      if (range.iCount !== undefined) {
+        if (!batch.vIndexOrig) batch.vIndexOrig = vIndex.slice();
+        const orig = batch.vIndexOrig;
+        for (let i = range.iStart!, e = range.iStart! + range.iCount; i < e; i++) vIndex[i] = visible ? orig[i] : 0;
+      } else {
+        for (let i = range.vStart, e = range.vStart + range.vCount; i < e; i++) vIndex[i] = visible ? i : 0;
+      }
       for (let i = range.eStart, e = range.eStart + range.eCount; i < e; i++) eIndex[i] = visible ? i : 0;
       batch.mesh.geometry.index!.needsUpdate = true;
       batch.lines.geometry.index!.needsUpdate = true;

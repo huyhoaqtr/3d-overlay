@@ -152,8 +152,12 @@ export interface MeshChunk {
   positions: Float32Array;
   /** pháp tuyến theo đỉnh — CHỈ có cho kính; rỗng với chunk đặc (vật liệu flatShading tính pháp tuyến từ đạo hàm) */
   normals: Float32Array;
-  /** màu theo đỉnh (linear; Float32Array hoặc Uint16Array chuẩn hoá) cho faceCol / wire gộp */
-  colors: Float32Array | Uint16Array | null;
+  /** màu theo đỉnh (linear; Float32Array, Uint16Array hoặc Uint8Array chuẩn hoá) cho faceCol / wire gộp */
+  colors: Float32Array | Uint16Array | Uint8Array | null;
+  /** index buffer cho mặt (chế độ indexed trên thiết bị ít RAM để giảm mạnh số đỉnh trùng lặp) */
+  indices?: Uint32Array | Uint16Array;
+  /** cặp [iStart, iCount] theo từng mục trong `ranges` khi có `indices` */
+  triRanges?: Uint32Array;
   /** đoạn thẳng cạnh (EdgesGeometry, ngưỡng 25°) */
   edges: Float32Array;
   /** ô không gian (spatial grid cell) để Three.js Frustum Culling hoạt động hiệu quả khi zoom/pan */
@@ -224,6 +228,8 @@ export interface MeshData {
 export type BuildOptions = Pick<ViewOptions, 'glass' | 'debugColors'> & {
   noEdges?: boolean;
   quantEdges?: boolean;
+  /** dùng index buffer cho mặt đặc (giảm ~4–6× số đỉnh CPU/GPU trên model lớn) */
+  indexed?: boolean;
   /** toạ độ gốc dời RTC (Relative to Center) dùng chung cho mọi lát khi dựng song song */
   origin?: Vec3;
 };
