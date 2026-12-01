@@ -329,8 +329,9 @@ export function scanTransforms(raw: Uint8Array, start: number, onMatrix: (off: n
     let t0 = f64(o), t1 = f64(o + 8), t2 = f64(o + 16);
     if (!(Number.isFinite(t0) && Number.isFinite(t1) && Number.isFinite(t2) && Math.abs(t0) < 1e11 && Math.abs(t1) < 1e11 && Math.abs(t2) < 1e11)) continue;
     // Byte header dính trước ma trận xoay 3x3 thuần (marker 12..08 giải mã thành float subnormal 10⁻²⁷⁰, 10⁻³⁰⁹):
-    // đây là ma trận xoay cục bộ không có tịnh tiến riêng -> t = (0, 0, 0), vị trí thật bắt đầu từ o + 24
-    const isSubnormal = (t0 !== 0 && Math.abs(t0) < 1e-20) || (t1 !== 0 && Math.abs(t1) < 1e-20) || (t2 !== 0 && Math.abs(t2) < 1e-20);
+    // đây là ma trận xoay cục bộ không có tịnh tiến riêng -> t = (0, 0, 0), vị trí thật bắt đầu từ o + 24.
+    // Ngưỡng 1e-100 để không nhầm sai số làm tròn gần 0 (vd -2.5e-25 ở file_8) thành header.
+    const isSubnormal = (t0 !== 0 && Math.abs(t0) < 1e-100) || (t1 !== 0 && Math.abs(t1) < 1e-100) || (t2 !== 0 && Math.abs(t2) < 1e-100);
     if (isSubnormal) { t0 = 0; t1 = 0; t2 = 0; }
     const M = new THREE.Matrix4().set(
       m0, m3, m6, t0,
