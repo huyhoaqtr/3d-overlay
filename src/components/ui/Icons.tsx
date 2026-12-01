@@ -440,3 +440,36 @@ export function SaveViewIcon({ size = 16, className = '', ...props }: IconProps)
   );
 }
 
+const FACE_POLYS: Record<'top' | 'bottom' | 'front' | 'back' | 'left' | 'right', string> = {
+  top: '4,9 10,4 20,4 14,9',
+  bottom: '4,19 10,14 20,14 14,19',
+  front: '4,9 14,9 14,19 4,19',
+  back: '10,4 20,4 20,14 10,14',
+  left: '4,9 10,4 10,14 4,19',
+  right: '14,9 20,4 20,14 14,19',
+};
+
+export function OrientationCubeIcon({ dir, size = 20, className = '', ...props }: IconProps & { dir: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso' }) {
+  if (dir === 'iso') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" className={className} {...props}>
+        <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="none" />
+        <polygon points="4,7.5 12,12 12,21 4,16.5" fill="var(--autodesk-blue-active, #0696d7)" fillOpacity="0.45" stroke="none" />
+        <polyline points="4,7.5 12,12 20,7.5" />
+        <line x1="12" y1="12" x2="12" y2="21" />
+      </svg>
+    );
+  }
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" className={className} {...props}>
+      <polygon points={FACE_POLYS[dir]} fill="var(--autodesk-blue-active, #0696d7)" fillOpacity="0.5" stroke="none" />
+      <rect x="10" y="4" width="10" height="10" strokeOpacity="0.65" />
+      <rect x="4" y="9" width="10" height="10" />
+      <line x1="4" y1="9" x2="10" y2="4" />
+      <line x1="14" y1="9" x2="20" y2="4" />
+      <line x1="14" y1="19" x2="20" y2="14" />
+      <line x1="4" y1="19" x2="10" y2="14" strokeOpacity="0.65" />
+    </svg>
+  );
+}
+

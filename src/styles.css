@@ -1900,6 +1900,37 @@ body,
 @keyframes load-fade-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* ==================== EXPLODE SLIDER ==================== */
+.view-orientation-subbar {
+  gap: 4px;
+  padding: 6px 10px;
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+}
+
+.view-orient-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 54px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.view-orient-btn:hover {
+  background: var(--bg-hover, rgba(148, 163, 184, 0.16));
+  color: var(--autodesk-blue-active);
+}
+
 .explode-sub-toolbar { gap: 12px; padding: 8px 14px; }
 .explode-range {
   -webkit-appearance: none;

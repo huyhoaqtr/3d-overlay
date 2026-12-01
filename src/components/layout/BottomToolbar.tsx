@@ -11,8 +11,9 @@ import {
   ExplodeIcon,
   MarkupIcon,
   SaveViewIcon,
+  OrientationCubeIcon,
 } from '../ui/Icons';
-import type { NavCommand, SectionType } from '../../types/ui';
+import type { NavCommand, SectionType, ViewOrientation } from '../../types/ui';
 import type { MeasurePrecision, MeasureState, MeasureUnit } from '../../measure/measureManager';
 
 interface BottomToolbarProps {
@@ -39,6 +40,7 @@ interface BottomToolbarProps {
   onDeleteSelectedMeasure?: () => void;
   onClearAllMeasures?: () => void;
   onSaveViewpoint?: () => void;
+  onSelectOrientation?: (dir: ViewOrientation) => void;
 }
 
 export const BottomToolbar: React.FC<BottomToolbarProps> = ({
@@ -63,6 +65,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onDeleteSelectedMeasure,
   onClearAllMeasures,
   onSaveViewpoint,
+  onSelectOrientation,
 }) => {
   return (
     <div className="autodesk-bottom-bar-wrapper">
@@ -224,6 +227,31 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
         </div>
       )}
 
+      {/* Sub-bar for View Selection (Isometric / Top / Bottom / Left / Right / Front / Back) */}
+      {navCommand === 'view' && !is2D && (
+        <div className="section-sub-toolbar view-orientation-subbar">
+          {([
+            ['iso', 'Isometric'],
+            ['top', 'Top'],
+            ['bottom', 'Bottom'],
+            ['left', 'Left'],
+            ['right', 'Right'],
+            ['front', 'Front'],
+            ['back', 'Back'],
+          ] as [ViewOrientation, string][]).map(([dir, label]) => (
+            <button
+              key={dir}
+              className="view-orient-btn"
+              onClick={() => onSelectOrientation?.(dir)}
+              title={`Chuyển góc nhìn ${label}`}
+            >
+              <OrientationCubeIcon dir={dir} size={22} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Main Autodesk Bottom Bar */}
       <div className="autodesk-main-toolbar">
         <button
@@ -308,6 +336,15 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           >
             <ExplodeIcon size={20} />
             <span className="cmd-label">Explode</span>
+          </button>
+
+          <button
+            className={`tool-cmd-btn ${navCommand === 'view' ? 'active' : ''}`}
+            onClick={() => onSelectCommand(navCommand === 'view' ? 'orbit' : 'view')}
+            title="Chọn nhanh góc nhìn chuẩn (Isometric, Top, Bottom, Left, Right, Front, Back)"
+          >
+            <OrientationCubeIcon dir="iso" size={20} />
+            <span className="cmd-label">Views</span>
           </button>
           </>
         )}

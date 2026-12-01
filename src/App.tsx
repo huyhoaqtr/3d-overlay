@@ -463,6 +463,10 @@ export default function App() {
             if (!vp) return;
             setViewpoints(prev => [...prev, vp]);
           }}
+          onSelectOrientation={dir => {
+            setFirstPerson(false);
+            viewerRef.current?.setOrientation?.(dir);
+          }}
         />
       </main>
 
