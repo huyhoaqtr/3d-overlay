@@ -473,3 +473,136 @@ export function OrientationCubeIcon({ dir, size = 20, className = '', ...props }
   );
 }
 
+export function MarkupSelectIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="4" y="4" width="11" height="11" strokeDasharray="3 2" />
+      <polygon points="13,12 20,16 16.5,17.2 15.2,20.5" fill="var(--surface-toolbar, #fff)" />
+    </svg>
+  );
+}
+
+export function MarkupPenIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M4 8c2-3 4 1 6-2s4 2 5 0" />
+      <polygon points="12,11 20,15 16.2,16.6 14.8,20.4" fill="var(--surface-toolbar, #fff)" />
+    </svg>
+  );
+}
+
+export function MarkupTextIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M5 18L9.5 6h1L15 18" />
+      <line x1="6.8" y1="14" x2="13.2" y2="14" />
+      <polygon points="14,13 20,16.5 16.8,17.7 15.6,20.8" fill="var(--surface-toolbar, #fff)" />
+    </svg>
+  );
+}
+
+export function MarkupArrowIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <line x1="15" y1="15" x2="6" y2="6" />
+      <polyline points="12,6 6,6 6,12" />
+      <circle cx="17.5" cy="17.5" r="3" />
+      <path d="M17.5 16.2v2.6M16.2 17.5h2.6" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
+export function MarkupRectIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="4" y="5" width="13" height="12" />
+      <circle cx="17.5" cy="17.5" r="3" fill="var(--surface-toolbar, #fff)" />
+      <path d="M17.5 16.2v2.6M16.2 17.5h2.6" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
+export function MarkupEllipseIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <circle cx="10.5" cy="11" r="6.5" />
+      <circle cx="17.5" cy="17.5" r="3" fill="var(--surface-toolbar, #fff)" />
+      <path d="M17.5 16.2v2.6M16.2 17.5h2.6" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
+export function MarkupCloudIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M7 16a3.5 3.5 0 0 1-.4-6.96A5 5 0 0 1 16.3 7.5 3.8 3.8 0 0 1 17 15" />
+      <circle cx="17.5" cy="17.5" r="3" fill="var(--surface-toolbar, #fff)" />
+      <path d="M17.5 16.2v2.6M16.2 17.5h2.6" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
+export function MarkupImageIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="4" y="5" width="14" height="12" rx="1" />
+      <polyline points="4,14 8.5,10 12,13.5 14.5,11.5 18,14.5" />
+      <circle cx="8" cy="8.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="17.5" cy="17.5" r="3" fill="var(--surface-toolbar, #fff)" />
+      <path d="M17.5 16.2v2.6M16.2 17.5h2.6" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
+export function MarkupWidthIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <line x1="10" y1="5" x2="10" y2="19" />
+      <line x1="14" y1="5" x2="14" y2="19" />
+      <path d="M4 12h4M6 10l2 2-2 2M20 12h-4M18 10l-2 2 2 2" />
+    </svg>
+  );
+}
+
+export function MarkupLineTypeIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" className={className} {...props}>
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <line x1="4" y1="12" x2="20" y2="12" strokeDasharray="4 2 1 2" />
+      <line x1="4" y1="17" x2="20" y2="17" strokeDasharray="3 3" />
+    </svg>
+  );
+}
+
+export function MarkupColorIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={className} {...props}>
+      <circle cx="12" cy="9" r="4" />
+      <circle cx="9.2" cy="14" r="4" />
+      <circle cx="14.8" cy="14" r="4" />
+    </svg>
+  );
+}
+
+export function MarkupDeleteIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <polyline points="5 7 19 7" />
+      <path d="M9 7V5h6v2" />
+      <path d="M7 7l1 12h8l1-12" />
+      <line x1="10.5" y1="10.5" x2="10.5" y2="16" />
+      <line x1="13.5" y1="10.5" x2="13.5" y2="16" />
+    </svg>
+  );
+}
+
+export function MarkupClearIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <circle cx="11" cy="11" r="6" />
+      <path d="M13 15h6v4h-6l-2-2z" fill="var(--surface-toolbar, #fff)" />
+      <path d="M14.5 16l2.5 2M17 16l-2.5 2" strokeWidth="1.3" />
+    </svg>
+  );
+}
+

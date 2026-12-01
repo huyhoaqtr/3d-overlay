@@ -1,3 +1,5 @@
+import type { MarkupItem } from './markup';
+
 export interface VpVec3 {
   x: number;
   y: number;
@@ -49,6 +51,7 @@ export interface ViewerStateSnapshot {
   section?: SavedSectionState | null;
   layers?: SavedLayerState[];
   measures?: SavedMeasurePath[];
+  markups?: MarkupItem[];
 }
 
 export interface Viewpoint {

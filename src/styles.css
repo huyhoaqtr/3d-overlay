@@ -1931,6 +1931,163 @@ body,
   color: var(--autodesk-blue-active);
 }
 
+/* ==================== MARKUP TOOLBAR & POPOVERS ==================== */
+.markup-bar-wrapper {
+  padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+.markup-groups-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 2px;
+  pointer-events: auto;
+}
+
+.markup-group {
+  width: auto;
+  flex-shrink: 0;
+  height: 48px;
+  padding: 0 6px;
+  gap: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: var(--shadow-subbar);
+}
+
+.markup-group .tool-cmd-btn {
+  min-width: 50px;
+  height: 42px;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.tool-cmd-btn.has-caret {
+  position: relative;
+  padding-right: 14px;
+}
+
+.markup-caret {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.75;
+}
+
+.markup-popover {
+  background: var(--surface-toolbar);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: var(--shadow-subbar);
+  padding: 10px 12px;
+  pointer-events: auto;
+}
+
+.markup-width-popover {
+  width: 220px;
+}
+
+.markup-width-popover .explode-range {
+  width: 100%;
+  display: block;
+}
+
+.markup-width-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted, #64748b);
+  margin-top: 4px;
+}
+
+.markup-linetype-popover {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+}
+
+.markup-lt-btn {
+  width: 44px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.markup-lt-btn.active {
+  background: var(--surface-header, #fff);
+  border-color: var(--border-strong);
+  color: var(--autodesk-blue-active);
+}
+
+.markup-color-popover {
+  min-width: 250px;
+}
+
+.markup-color-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  margin-bottom: 6px;
+}
+
+.markup-color-grid {
+  display: flex;
+  gap: 6px;
+}
+
+.markup-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.markup-swatch.active {
+  outline: 2px solid var(--autodesk-blue-active, #0696d7);
+  outline-offset: 1px;
+}
+
+.markup-custom-color-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.markup-text-input {
+  min-width: 120px;
+  padding: 3px 6px;
+  border: 1.5px solid var(--autodesk-blue-active, #0696d7);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.9);
+  font-weight: 600;
+  outline: none;
+}
+
 .explode-sub-toolbar { gap: 12px; padding: 8px 14px; }
 .explode-range {
   -webkit-appearance: none;

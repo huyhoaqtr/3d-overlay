@@ -5,6 +5,9 @@ import type { MeshData, ModelSummary, SelectionInfo, Vec3, ViewOptions } from '.
 
 import { Header } from './components/layout/Header';
 import { BottomToolbar } from './components/layout/BottomToolbar';
+import { MarkupToolbar } from './components/layout/MarkupToolbar';
+import { MarkupOverlay } from './components/viewport/MarkupOverlay';
+import type { MarkupItem, MarkupStyle, MarkupTool } from './types/markup';
 import { SidePanelContainer } from './components/panels/SidePanelContainer';
 import { ViewsPanel } from './components/panels/ViewsPanel';
 import { PropertiesPanel } from './components/panels/PropertiesPanel';
@@ -83,6 +86,10 @@ export default function App() {
     measureCount: 0,
     hasSelection: false,
   });
+  const [markups, setMarkups] = useState<MarkupItem[]>([]);
+  const [markupTool, setMarkupTool] = useState<MarkupTool>('pen');
+  const [markupStyle, setMarkupStyle] = useState<MarkupStyle>({ color: '#ff0000', width: 2.5, lineType: 'solid' });
+  const [selectedMarkupId, setSelectedMarkupId] = useState<string | null>(null);
 
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}vp.json`)
@@ -139,6 +146,8 @@ export default function App() {
       setSectionType(null);
       setExplode(0);
       setHasHidden(false);
+      setMarkups([]);
+      setSelectedMarkupId(null);
     }
     const client = new VsfxWorkerClient();
     clients.current.set(key, client);
@@ -274,6 +283,17 @@ export default function App() {
     viewerRef.current?.selectEntity?.(layerKey, entityId);
   }, []);
 
+  const handleSaveViewpoint = useCallback(() => {
+    const vp = viewerRef.current?.captureViewpoint?.(`Viewpoint #${viewpoints.length + 1}`);
+    if (!vp) return;
+    if (markups.length) {
+      vp.viewer_state = { ...vp.viewer_state, markups: markups.map(m => ({ ...m, style: { ...m.style } })) };
+    }
+    setViewpoints(prev => [...prev, vp]);
+  }, [viewpoints.length, markups]);
+
+  const activeNavForViewer = navCommand === 'markup' ? (markupTool === 'pan' ? 'pan' : 'orbit') : navCommand;
+
   return (
     <div className={`app-container ${options.light ? 'theme-light' : 'theme-dark'}`}>
       {/* Top Header */}
@@ -295,7 +315,7 @@ export default function App() {
           edges={options.edges}
           light={options.light}
           contrast={options.contrast}
-          navCommand={navCommand}
+          navCommand={activeNavForViewer}
           firstPerson={firstPerson}
           sectionType={sectionType}
           explode={explode}
@@ -310,6 +330,17 @@ export default function App() {
         />
 
         <LoadingOverlay layers={panelLayers} />
+
+        <MarkupOverlay
+          active={navCommand === 'markup'}
+          tool={markupTool}
+          style={markupStyle}
+          items={markups}
+          selectedId={selectedMarkupId}
+          onSelectId={setSelectedMarkupId}
+          onAddItem={item => setMarkups(prev => [...prev, item])}
+          onUpdateItem={(id, updater) => setMarkups(prev => prev.map(m => (m.id === id ? updater(m) : m)))}
+        />
 
         {/* Autodesk ViewCube Overlay Controls (Home, 4 Step Triangles, 2 Roll Curved Arrows, Context Menu) */}
         <ViewCubeControls
@@ -368,6 +399,8 @@ export default function App() {
               const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
               viewerRef.current?.applyViewpoint?.(vp);
               setFirstPerson(isPersp);
+              setSelectedMarkupId(null);
+              setMarkups(vp.viewer_state?.markups ?? []);
               if (vp.viewer_state) {
                 setSectionType(vp.viewer_state.section?.type ?? null);
                 setExplode(vp.viewer_state.explode ?? 0);
@@ -375,11 +408,7 @@ export default function App() {
                 setSectionType(null);
               }
             }}
-            onSaveViewpoint={() => {
-              const vp = viewerRef.current?.captureViewpoint?.(`Viewpoint #${viewpoints.length + 1}`);
-              if (!vp) return;
-              setViewpoints(prev => [...prev, vp]);
-            }}
+            onSaveViewpoint={handleSaveViewpoint}
             onDeleteViewpoint={guid => {
               setViewpoints(prev => prev.filter(v => v.guid !== guid));
             }}
@@ -436,38 +465,86 @@ export default function App() {
           </SidePanelContainer>
         )}
 
-        {/* Autodesk Bottom Toolbar */}
-        <BottomToolbar
-          navCommand={navCommand}
-          firstPerson={firstPerson}
-          onToggleFirstPerson={() => setFirstPerson(v => !v)}
-          onExitFirstPerson={() => setFirstPerson(false)}
-          onSelectCommand={setNavCommand}
-          onHome={handleHome}
-          onFit={handleFit}
-          sectionType={sectionType}
-          onSelectSectionType={setSectionType}
-          explode={explode}
-          onExplodeChange={setExplode}
-          is2D={is2D}
-          measureUnit={measureUnit}
-          onMeasureUnitChange={setMeasureUnit}
-          measurePrecision={measurePrecision}
-          onMeasurePrecisionChange={setMeasurePrecision}
-          measureState={measureState}
-          onFinishMeasure={() => viewerRef.current?.finishMeasure?.()}
-          onDeleteSelectedMeasure={() => viewerRef.current?.deleteSelectedMeasure?.()}
-          onClearAllMeasures={() => viewerRef.current?.clearAllMeasures?.()}
-          onSaveViewpoint={() => {
-            const vp = viewerRef.current?.captureViewpoint?.(`Viewpoint #${viewpoints.length + 1}`);
-            if (!vp) return;
-            setViewpoints(prev => [...prev, vp]);
-          }}
-          onSelectOrientation={dir => {
-            setFirstPerson(false);
-            viewerRef.current?.setOrientation?.(dir);
-          }}
-        />
+        {/* Autodesk Bottom Toolbar / Markup Toolbar */}
+        {navCommand === 'markup' ? (
+          <MarkupToolbar
+            is2D={is2D}
+            tool={markupTool}
+            style={markupStyle}
+            hasSelection={!!selectedMarkupId}
+            hasItems={markups.length > 0}
+            onSelectTool={setMarkupTool}
+            onStyleChange={patchStyle => {
+              setMarkupStyle(prev => ({ ...prev, ...patchStyle }));
+              if (selectedMarkupId) {
+                setMarkups(prev => prev.map(m => (m.id === selectedMarkupId ? { ...m, style: { ...m.style, ...patchStyle } } : m)));
+              }
+            }}
+            onAddImage={(src, aspect) => {
+              const h = 0.24;
+              const w = Math.min(0.45, Math.max(0.08, h * aspect * (window.innerHeight / Math.max(1, window.innerWidth))));
+              const item: MarkupItem = {
+                id: `mk-${Date.now().toString(36)}`,
+                kind: 'image',
+                style: { ...markupStyle },
+                start: { x: 0.5 - w / 2, y: 0.5 - h / 2 },
+                end: { x: 0.5 + w / 2, y: 0.5 + h / 2 },
+                src,
+              };
+              setMarkups(prev => [...prev, item]);
+              setSelectedMarkupId(item.id);
+              setMarkupTool('select');
+            }}
+            onDeleteSelected={() => {
+              if (!selectedMarkupId) return;
+              setMarkups(prev => prev.filter(m => m.id !== selectedMarkupId));
+              setSelectedMarkupId(null);
+            }}
+            onClearAll={() => {
+              setMarkups([]);
+              setSelectedMarkupId(null);
+            }}
+            onSaveViewpoint={handleSaveViewpoint}
+            onClose={() => {
+              setSelectedMarkupId(null);
+              setNavCommand(is2D ? 'pan' : 'orbit');
+            }}
+          />
+        ) : (
+          <BottomToolbar
+            navCommand={navCommand}
+            firstPerson={firstPerson}
+            onToggleFirstPerson={() => setFirstPerson(v => !v)}
+            onExitFirstPerson={() => setFirstPerson(false)}
+            onSelectCommand={cmd => {
+              if (cmd === 'markup') {
+                setFirstPerson(false);
+                setMarkupTool('pen');
+              }
+              setNavCommand(cmd);
+            }}
+            onHome={handleHome}
+            onFit={handleFit}
+            sectionType={sectionType}
+            onSelectSectionType={setSectionType}
+            explode={explode}
+            onExplodeChange={setExplode}
+            is2D={is2D}
+            measureUnit={measureUnit}
+            onMeasureUnitChange={setMeasureUnit}
+            measurePrecision={measurePrecision}
+            onMeasurePrecisionChange={setMeasurePrecision}
+            measureState={measureState}
+            onFinishMeasure={() => viewerRef.current?.finishMeasure?.()}
+            onDeleteSelectedMeasure={() => viewerRef.current?.deleteSelectedMeasure?.()}
+            onClearAllMeasures={() => viewerRef.current?.clearAllMeasures?.()}
+            onSaveViewpoint={handleSaveViewpoint}
+            onSelectOrientation={dir => {
+              setFirstPerson(false);
+              viewerRef.current?.setOrientation?.(dir);
+            }}
+          />
+        )}
       </main>
 
       {/* Drag & Drop Visual Overlay */}
