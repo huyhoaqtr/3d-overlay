@@ -110,6 +110,40 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     const c = ctx.current;
     cbs.current.onHiddenChange?.(!!c && [...c.layers.values()].some(l => l.model.hasHidden));
   };
+  const reportSelection = () => {
+    const c = ctx.current;
+    if (!c) return;
+    const infos: { l: LayerState; info: NonNullable<ReturnType<SelectionController['getSelectionInfo']>> }[] = [];
+    for (const l of c.layers.values()) {
+      const info = l.selection.getSelectionInfo();
+      if (info) infos.push({ l, info });
+    }
+    if (!infos.length) {
+      c.active = null;
+      cbs.current.onSelect?.(null);
+      return;
+    }
+    c.active = infos[0].l;
+    if (infos.length === 1) {
+      cbs.current.onSelect?.({ ...infos[0].info, file: infos[0].l.name });
+      return;
+    }
+    let totalCount = 0, tris = 0, lines = 0;
+    for (const { info } of infos) {
+      totalCount += info.count ?? 1;
+      tris += info.triangles;
+      lines += info.lines;
+    }
+    cbs.current.onSelect?.({
+      ...infos[0].info,
+      handle: `${totalCount} đối tượng`,
+      name: 'Nhiều đối tượng',
+      triangles: tris,
+      lines,
+      count: totalCount,
+      file: `${infos.length} mô hình`,
+    });
+  };
   /** chọn `id` trong layer `l` (null = bỏ chọn ở mọi layer) */
   const selectIn = (l: LayerState | null, id: number | null) => {
     const c = ctx.current;
@@ -117,7 +151,12 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     for (const other of c.layers.values()) if (other !== l) other.selection.select(null);
     c.active = l && id != null ? l : null;
     if (l) l.selection.select(id);
-    if (!l || id == null) cbs.current.onSelect?.(null);
+    reportSelection();
+  };
+  /** thêm / bỏ chọn `id` trong layer `l` (Ctrl/Shift+Click) */
+  const toggleIn = (l: LayerState, id: number) => {
+    l.selection.toggle(id);
+    reportSelection();
   };
 
   // handle (nút trên panel + phím tắt) — đọc handleRef để luôn dùng phiên bản mới nhất
@@ -547,11 +586,16 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       }
     });
 
-    // Click (không kéo) -> chọn: raycast mọi layer đang hiện, lấy giao điểm gần nhất.
+    // Click (không kéo) -> chọn; Ctrl/Shift+Click -> chọn thêm / bỏ chọn; Shift+Drag -> khoanh vùng chọn.
     const dom = renderer.domElement;
+    const boxEl = document.createElement('div');
+    boxEl.style.cssText = 'position:absolute;pointer-events:none;display:none;z-index:20;border:1.5px solid #ff9800;background:rgba(255,152,0,0.12);';
+    el.appendChild(boxEl);
+
     const raycaster = new THREE.Raycaster();
     (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;   // BVH dừng ở giao điểm đầu
     let down: { x: number; y: number } | null = null;
+    let boxSelecting = false;
     const onDown = (e: PointerEvent) => {
       if (performance.now() - lastUIActionTime < 500) {
         down = null;
@@ -560,6 +604,14 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       if (anim) anim = null; // Huỷ animation nếu người dùng tương tác chuột
       if (rollAnim) rollAnim = null;
       down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+      if (down && e.shiftKey) {
+        const rect = dom.getBoundingClientRect();
+        if (!cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top)) {
+          boxSelecting = true;
+          controls.enabled = false;
+          e.stopPropagation();
+        }
+      }
 
       // Thích ứng tốc độ pan khi camera ở rất gần mô hình
       updatePanSpeed();
@@ -569,6 +621,19 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       const rect = dom.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
+
+      if (boxSelecting && down) {
+        if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > CLICK_SLOP_PX) {
+          const x0 = down.x - rect.left, y0 = down.y - rect.top;
+          boxEl.style.display = 'block';
+          boxEl.style.left = `${Math.min(x0, x)}px`;
+          boxEl.style.top = `${Math.min(y0, y)}px`;
+          boxEl.style.width = `${Math.abs(x - x0)}px`;
+          boxEl.style.height = `${Math.abs(y - y0)}px`;
+          boxEl.style.borderStyle = e.clientX >= down.x ? 'solid' : 'dashed';
+        }
+        return;
+      }
 
       if (cubeNav.isOver(x, y)) {
         cubeNav.setHover(cubeNav.pick(x, y));
@@ -585,13 +650,42 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     const onUp = (e: PointerEvent) => {
       if (performance.now() - lastUIActionTime < 500 || anim || rollAnim) {
         down = null;
+        if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
         return;
       }
       const d = down;
       down = null;
-      if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > CLICK_SLOP_PX) return;
+      const wasBox = boxSelecting;
+      if (wasBox) {
+        boxSelecting = false;
+        controls.enabled = true;
+        boxEl.style.display = 'none';
+      }
+      if (!d || e.button !== 0) return;
 
       const rect = dom.getBoundingClientRect();
+      const dragDist = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+      if (wasBox && dragDist > CLICK_SLOP_PX) {
+        const x0 = Math.min(d.x, e.clientX) - rect.left, x1 = Math.max(d.x, e.clientX) - rect.left;
+        const y0 = Math.min(d.y, e.clientY) - rect.top, y1 = Math.max(d.y, e.clientY) - rect.top;
+        const ndcX0 = (x0 / rect.width) * 2 - 1, ndcX1 = (x1 / rect.width) * 2 - 1;
+        const ndcY0 = -(y1 / rect.height) * 2 + 1, ndcY1 = -(y0 / rect.height) * 2 + 1;
+        const crossing = e.clientX < d.x;
+        const additive = e.ctrlKey || e.metaKey;
+        c.world.updateMatrixWorld(true);
+        const projScreen = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        const mvp = new THREE.Matrix4();
+        for (const l of c.layers.values()) {
+          if (!l.holder.visible) { if (!additive) l.selection.select(null); continue; }
+          mvp.multiplyMatrices(projScreen, l.model.group.matrixWorld);
+          const ids = l.selection.boxSelect(ndcX0, ndcY0, ndcX1, ndcY1, mvp, crossing);
+          l.selection.selectMany(ids, additive);
+        }
+        reportSelection();
+        return;
+      }
+      if (dragDist > CLICK_SLOP_PX) return;
+
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
 
@@ -616,9 +710,13 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         const h = l.selection.hitTest(raycaster);
         if (h && (!best || h.distance < best.distance)) best = { l, ...h };
       }
-      selectIn(best?.l ?? null, best?.id ?? null);
+      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+        if (best) toggleIn(best.l, best.id);
+      } else {
+        selectIn(best?.l ?? null, best?.id ?? null);
+      }
     };
-    dom.addEventListener('pointerdown', onDown);
+    dom.addEventListener('pointerdown', onDown, { capture: true });
     dom.addEventListener('pointerup', onUp);
 
     // Zoom theo con trỏ chuột chuẩn CAD/BIM: raycast tới bề mặt dưới chuột, zoom mượt mà,
@@ -727,9 +825,10 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       renderer.setAnimationLoop(null);
       ro.disconnect();
       window.removeEventListener('keydown', onKey);
-      dom.removeEventListener('pointerdown', onDown);
+      dom.removeEventListener('pointerdown', onDown, { capture: true } as EventListenerOptions);
       dom.removeEventListener('pointerup', onUp);
       dom.removeEventListener('pointermove', onMove);
+      if (boxEl.parentNode) boxEl.parentNode.removeChild(boxEl);
       dom.removeEventListener('wheel', onWheel, { capture: true } as EventListenerOptions);
       controls.removeEventListener('start', onControlsStart);
       controls.removeEventListener('end', onControlsEnd);
@@ -747,12 +846,20 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
   // handle dùng trong phím tắt (đọc qua ref để không phụ thuộc vòng đời effect)
   const handleRef = useRef<ViewerHandle>(null as unknown as ViewerHandle);
   handleRef.current = {
-    hideSelected: () => { ctx.current?.active?.selection.hideSelected(); },
+    hideSelected: () => {
+      const c = ctx.current;
+      if (!c) return;
+      for (const l of c.layers.values()) l.selection.hideSelected();
+    },
     isolateSelected: () => {
-      const c = ctx.current, a = c?.active;
-      if (!c || !a || a.selection.selectedId == null) return;
-      a.selection.isolateSelected();
-      for (const l of c.layers.values()) if (l !== a) l.model.isolate(new Set());
+      const c = ctx.current;
+      if (!c) return;
+      const hasSel = [...c.layers.values()].some(l => l.selection.selectedIds.size > 0);
+      if (!hasSel) return;
+      for (const l of c.layers.values()) {
+        if (l.selection.selectedIds.size > 0) l.selection.isolateSelected();
+        else l.model.isolate(new Set());
+      }
       reportHidden();
       c.invalidate();
     },
@@ -862,7 +969,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       c.world.add(holder);
       const st: LayerState = { key: l.key, name: l.name, data: l.data, holder, model, selection: null as unknown as SelectionController };
       st.selection = new SelectionController(model, {
-        onSelect: info => { if (info) cbs.current.onSelect?.({ ...info, file: st.name }); },
+        onSelect: () => reportSelection(),
         onHiddenChange: () => reportHidden(),
         invalidate: c.invalidate,
       }, s);

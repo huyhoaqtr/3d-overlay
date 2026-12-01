@@ -56,19 +56,36 @@ export interface Batch {
   bvh: boolean;
 }
 
+function decodeInto(q: Int16Array, box: number[], start: number, count: number, out: Float32Array, outOff: number) {
+  const bx = box[0], by = box[1], bz = box[2], sx = box[3] / 32767, sy = box[4] / 32767, sz = box[5] / 32767;
+  for (let i = outOff, o = start * 3, end = outOff + count * 3; i < end; i += 3, o += 3) {
+    out[i] = q[o] * sx + bx;
+    out[i + 1] = q[o + 1] * sy + by;
+    out[i + 2] = q[o + 2] * sz + bz;
+  }
+}
 function decode(q: Int16Array, box: number[], start: number, count: number): Float32Array {
   const out = new Float32Array(count * 3);
-  for (let i = 0, o = start * 3; i < out.length; i += 3, o += 3)
-    for (let d = 0; d < 3; d++) out[i + d] = (q[o + d] / 32767) * box[3 + d] + box[d];
+  decodeInto(q, box, start, count, out, 0);
   return out;
 }
 /** Toạ độ cạnh [eStart, eStart+eCount) của batch (đỉnh liên tiếp, xyz, hệ chunk) — giải nén nếu lưu Int16. */
 export function edgeRange(b: Batch, eStart: number, eCount: number): Float32Array {
   return b.edgeQ ? decode(b.edgeQ, b.box!, eStart, eCount) : b.edgePositions.subarray(eStart * 3, (eStart + eCount) * 3);
 }
+/** Chép trực tiếp toạ độ cạnh vào mảng đích (không cấp phát mảng tạm). */
+export function copyEdgeRange(b: Batch, eStart: number, eCount: number, dst: Float32Array, dstOff: number) {
+  if (b.edgeQ) decodeInto(b.edgeQ, b.box!, eStart, eCount, dst, dstOff);
+  else dst.set(b.edgePositions.subarray(eStart * 3, (eStart + eCount) * 3), dstOff);
+}
 /** Toạ độ đỉnh mặt [vStart, vStart+vCount) của batch — giải nén nếu lưu Int16. */
 export function posRange(b: Batch, vStart: number, vCount: number): Float32Array {
   return b.posQ ? decode(b.posQ, b.box!, vStart, vCount) : b.positions.subarray(vStart * 3, (vStart + vCount) * 3);
+}
+/** Chép trực tiếp toạ độ đỉnh mặt vào mảng đích (không cấp phát mảng tạm). */
+export function copyPosRange(b: Batch, vStart: number, vCount: number, dst: Float32Array, dstOff: number) {
+  if (b.posQ) decodeInto(b.posQ, b.box!, vStart, vCount, dst, dstOff);
+  else dst.set(b.positions.subarray(vStart * 3, (vStart + vCount) * 3), dstOff);
 }
 
 export interface EntityPart {

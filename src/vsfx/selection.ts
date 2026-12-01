@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { edgeRange, posRange, type SceneModel } from './buildScene';
+import { copyEdgeRange, copyPosRange, posRange, type SceneModel } from './buildScene';
 import type { Vec3 } from './types';
 
 const COLOR = 0xff9800;
@@ -28,6 +28,8 @@ export interface SelectionInfo {
   size: Vec3;
   /** tên file chứa đối tượng (overlay nhiều file); Viewer điền */
   file?: string;
+  /** số lượng đối tượng đang chọn (> 1 khi chọn nhiều) */
+  count?: number;
 }
 
 export interface SelectionCallbacks {
@@ -38,14 +40,20 @@ export interface SelectionCallbacks {
 }
 
 export class SelectionController {
-  private selected: number | null = null;
+  private selected = new Set<number>();
   private highlights: THREE.Object3D[] = [];
   private resolution = new THREE.Vector2(1, 1);
+  private entityBoxes: Float32Array | null = null;
+  private entityBoxValid: Uint8Array | null = null;
 
   /** @param unitScale số mét của 1 đơn vị file (để báo kích thước theo mét) */
   constructor(private model: SceneModel, private cb: SelectionCallbacks, private unitScale = 1) {}
 
   get selectedId(): number | null {
+    return this.selected.values().next().value ?? null;
+  }
+
+  get selectedIds(): ReadonlySet<number> {
     return this.selected;
   }
 
@@ -93,25 +101,168 @@ export class SelectionController {
     return best;
   }
 
-  select(id: number | null) {
-    if (id != null && this.model.isUnselectable(id)) return;
-    if (id === this.selected) return;
-    this.selected = id;
+  private commitSelection() {
     this.rebuildHighlight();
-    this.cb.onSelect(id == null ? null : this.info(id));
+    this.cb.onSelect(this.selected.size ? this.info() : null);
     this.cb.invalidate();
   }
 
+  select(id: number | null) {
+    if (id != null && this.model.isUnselectable(id)) return;
+    if (id == null && this.selected.size === 0) return;
+    if (id != null && this.selected.size === 1 && this.selected.has(id)) return;
+    this.selected.clear();
+    if (id != null) this.selected.add(id);
+    this.commitSelection();
+  }
+
+  toggle(id: number) {
+    if (this.model.isUnselectable(id)) return;
+    if (this.selected.has(id)) this.selected.delete(id);
+    else this.selected.add(id);
+    this.commitSelection();
+  }
+
+  selectMany(ids: Iterable<number>, additive = false) {
+    if (!additive) this.selected.clear();
+    for (const id of ids) {
+      if (!this.model.isUnselectable(id) && !this.model.isHidden(id)) this.selected.add(id);
+    }
+    this.commitSelection();
+  }
+
+  private ensureEntityBoxes() {
+    if (this.entityBoxes) return;
+    const n = this.model.entityCount;
+    const boxes = new Float32Array(n * 6);
+    const valid = new Uint8Array(n);
+    for (const [id, parts] of this.model.parts) {
+      let mnx = Infinity, mny = Infinity, mnz = Infinity, mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
+      for (const { batch, range } of parts) {
+        const wire = batch.kind === 'wire';
+        const q = wire ? batch.edgeQ : batch.posQ;
+        const start = (wire ? range.eStart : range.vStart) * 3;
+        const count = (wire ? range.eCount : range.vCount) * 3;
+        if (q && batch.box) {
+          let qx0 = 32767, qy0 = 32767, qz0 = 32767, qx1 = -32768, qy1 = -32768, qz1 = -32768;
+          for (let i = start, end = start + count; i < end; i += 3) {
+            const x = q[i], y = q[i + 1], z = q[i + 2];
+            if (x < qx0) qx0 = x; if (x > qx1) qx1 = x;
+            if (y < qy0) qy0 = y; if (y > qy1) qy1 = y;
+            if (z < qz0) qz0 = z; if (z > qz1) qz1 = z;
+          }
+          if (qx0 <= qx1) {
+            const b = batch.box;
+            const x0 = (qx0 / 32767) * b[3] + b[0], x1 = (qx1 / 32767) * b[3] + b[0];
+            const y0 = (qy0 / 32767) * b[4] + b[1], y1 = (qy1 / 32767) * b[4] + b[1];
+            const z0 = (qz0 / 32767) * b[5] + b[2], z1 = (qz1 / 32767) * b[5] + b[2];
+            if (x0 < mnx) mnx = x0; if (x1 > mxx) mxx = x1;
+            if (y0 < mny) mny = y0; if (y1 > mxy) mxy = y1;
+            if (z0 < mnz) mnz = z0; if (z1 > mxz) mxz = z1;
+          }
+        } else {
+          const arr = wire ? batch.edgePositions : batch.positions;
+          for (let i = start, end = start + count; i < end; i += 3) {
+            const x = arr[i], y = arr[i + 1], z = arr[i + 2];
+            if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+            if (y < mny) mny = y; if (y > mxy) mxy = y;
+            if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+          }
+        }
+      }
+      if (mnx <= mxx) {
+        const o = id * 6;
+        boxes[o] = mnx; boxes[o + 1] = mny; boxes[o + 2] = mnz;
+        boxes[o + 3] = mxx; boxes[o + 4] = mxy; boxes[o + 5] = mxz;
+        valid[id] = 1;
+      }
+    }
+    this.entityBoxes = boxes;
+    this.entityBoxValid = valid;
+  }
+
+  /** Tìm các entity nằm trong khung chọn NDC [x0..x1] × [y0..y1] (crossing=true: chạm khung, false: nằm gọn trong khung). */
+  boxSelect(x0: number, y0: number, x1: number, y1: number, mvp: THREE.Matrix4, crossing: boolean): number[] {
+    this.ensureEntityBoxes();
+    const boxes = this.entityBoxes!;
+    const valid = this.entityBoxValid!;
+    const e = mvp.elements;
+    const out: number[] = [];
+    for (let id = 0; id < valid.length; id++) {
+      if (!valid[id] || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
+      const o = id * 6;
+      const bx0 = boxes[o], by0 = boxes[o + 1], bz0 = boxes[o + 2];
+      const bx1 = boxes[o + 3], by1 = boxes[o + 4], bz1 = boxes[o + 5];
+      let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity;
+      let inFront = 0, insideAll = true;
+      for (let c = 0; c < 8; c++) {
+        const vx = c & 1 ? bx1 : bx0;
+        const vy = c & 2 ? by1 : by0;
+        const vz = c & 4 ? bz1 : bz0;
+        const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
+        if (cw <= 1e-6) { insideAll = false; continue; }
+        inFront++;
+        const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
+        const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / cw;
+        const nz = (e[2] * vx + e[6] * vy + e[10] * vz + e[14]) / cw;
+        if (nx < pMinX) pMinX = nx; if (nx > pMaxX) pMaxX = nx;
+        if (ny < pMinY) pMinY = ny; if (ny > pMaxY) pMaxY = ny;
+        if (nz < -1 || nz > 1 || nx < x0 || nx > x1 || ny < y0 || ny > y1) insideAll = false;
+      }
+      if (!inFront) continue;
+      if (insideAll) { out.push(id); continue; }
+      if (!crossing) continue;
+      if (pMaxX < x0 || pMinX > x1 || pMaxY < y0 || pMinY > y1) continue;
+      // Kiểm tra chính xác xem có đỉnh nào của entity lọt vào khung chọn không (tránh chọn nhầm tường/sàn lớn phía sau)
+      let hit = false;
+      const parts = this.model.parts.get(id) ?? [];
+      outer: for (const { batch, range } of parts) {
+        if (batch.kind === 'glass' && batch.opacity === 0) continue;
+        const wire = batch.kind === 'wire';
+        const q = wire ? batch.edgeQ : batch.posQ;
+        if (q && batch.box) {
+          const b = batch.box, sx = b[3] / 32767, sy = b[4] / 32767, sz = b[5] / 32767;
+          const start = (wire ? range.eStart : range.vStart) * 3;
+          const end = start + (wire ? range.eCount : range.vCount) * 3;
+          for (let i = start; i < end; i += 3) {
+            const vx = q[i] * sx + b[0], vy = q[i + 1] * sy + b[1], vz = q[i + 2] * sz + b[2];
+            const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
+            if (cw <= 1e-6) continue;
+            const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
+            const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / cw;
+            const nz = (e[2] * vx + e[6] * vy + e[10] * vz + e[14]) / cw;
+            if (nz >= -1 && nz <= 1 && nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1) { hit = true; break outer; }
+          }
+        } else {
+          const arr = wire ? batch.edgePositions : batch.positions;
+          const start = (wire ? range.eStart : range.vStart) * 3;
+          const end = start + (wire ? range.eCount : range.vCount) * 3;
+          for (let i = start; i < end; i += 3) {
+            const vx = arr[i], vy = arr[i + 1], vz = arr[i + 2];
+            const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
+            if (cw <= 1e-6) continue;
+            const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
+            const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / cw;
+            const nz = (e[2] * vx + e[6] * vy + e[10] * vz + e[14]) / cw;
+            if (nz >= -1 && nz <= 1 && nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1) { hit = true; break outer; }
+          }
+        }
+      }
+      if (hit) out.push(id);
+    }
+    return out;
+  }
+
   hideSelected() {
-    if (this.selected == null) return;
-    this.model.hide([this.selected]);
+    if (!this.selected.size) return;
+    this.model.hide(this.selected);
     this.select(null);
     this.cb.onHiddenChange(this.model.hasHidden);
   }
 
   isolateSelected() {
-    if (this.selected == null) return;
-    this.model.isolate(new Set([this.selected]));
+    if (!this.selected.size) return;
+    this.model.isolate(this.selected);
     this.cb.onHiddenChange(this.model.hasHidden);
     this.cb.invalidate();
   }
@@ -126,31 +277,52 @@ export class SelectionController {
     this.clearHighlight();
   }
 
-  private info(id: number): SelectionInfo {
+  private info(): SelectionInfo {
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     let tris = 0, segs = 0;
-    for (const { batch, range } of this.model.parts.get(id) ?? []) {
-      if (batch.kind === 'wire') {   // đường gấp khúc: bbox theo đoạn thẳng
-        const e = batch.edgePositions, eEnd = (range.eStart + range.eCount) * 3;
-        segs += range.eCount / 2;
-        for (let i = range.eStart * 3; i < eEnd; i += 3)
-          for (let d = 0; d < 3; d++) { const x = e[i + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
-        continue;
+    const boxes = this.entityBoxes, valid = this.entityBoxValid;
+    for (const id of this.selected) {
+      const hasBox = !!(boxes && valid?.[id]);
+      if (hasBox) {
+        const o = id * 6;
+        if (boxes[o] < mn[0]) mn[0] = boxes[o]; if (boxes[o + 3] > mx[0]) mx[0] = boxes[o + 3];
+        if (boxes[o + 1] < mn[1]) mn[1] = boxes[o + 1]; if (boxes[o + 4] > mx[1]) mx[1] = boxes[o + 4];
+        if (boxes[o + 2] < mn[2]) mn[2] = boxes[o + 2]; if (boxes[o + 5] > mx[2]) mx[2] = boxes[o + 5];
       }
-      const p = posRange(batch, range.vStart, range.vCount), end = p.length;
-      tris += range.vCount / 3;
-      for (let i = 0; i < end; i += 3)
-        for (let d = 0; d < 3; d++) { const x = p[i + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
+      for (const { batch, range } of this.model.parts.get(id) ?? []) {
+        if (batch.kind === 'wire') {   // đường gấp khúc: bbox theo đoạn thẳng
+          segs += range.eCount / 2;
+          if (!hasBox) {
+            const e = batch.edgePositions, eEnd = (range.eStart + range.eCount) * 3;
+            for (let i = range.eStart * 3; i < eEnd; i += 3)
+              for (let d = 0; d < 3; d++) { const x = e[i + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
+          }
+          continue;
+        }
+        tris += range.vCount / 3;
+        if (!hasBox) {
+          const p = posRange(batch, range.vStart, range.vCount), end = p.length;
+          for (let i = 0; i < end; i += 3)
+            for (let d = 0; d < 3; d++) { const x = p[i + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
+        }
+      }
     }
-    const raw = this.model.entityNames[id] ?? '';
+    const count = this.selected.size;
+    const firstId = this.selected.values().next().value!;
+    const raw = this.model.entityNames[firstId] ?? '';
     return {
-      id,
-      handle: this.model.entityHandles[id] ?? `#${id}`,
-      name: raw.replace(/^Od\w+?::/, '') || `Entity #${id}`,
+      id: firstId,
+      handle: count > 1 ? `${count} đối tượng` : (this.model.entityHandles[firstId] ?? `#${firstId}`),
+      name: count > 1 ? 'Nhiều đối tượng' : (raw.replace(/^Od\w+?::/, '') || `Entity #${firstId}`),
       triangles: tris,
       lines: segs,
       size: tris || segs ? [0, 1, 2].map(d => (mx[d] - mn[d]) * this.unitScale) as Vec3 : [0, 0, 0],
+      ...(count > 1 ? { count } : {}),
     };
+  }
+
+  getSelectionInfo(): SelectionInfo | null {
+    return this.selected.size ? this.info() : null;
   }
 
   private clearHighlight() {
@@ -165,73 +337,78 @@ export class SelectionController {
 
   private rebuildHighlight() {
     this.clearHighlight();
-    if (this.selected == null) return;
-    const parts = this.model.parts.get(this.selected) ?? [];
+    if (!this.selected.size) return;
     let vN = 0, eN = 0;
-    for (const { range } of parts) { vN += range.vCount; eN += range.eCount; }
+    for (const id of this.selected) {
+      for (const { range } of this.model.parts.get(id) ?? []) { vN += range.vCount; eN += range.eCount; }
+    }
     const fill = new Float32Array(vN * 3), edge = new Float32Array(eN * 3);
     let vo = 0, eo = 0;
-    for (const { batch, range } of parts) {
-      fill.set(posRange(batch, range.vStart, range.vCount), vo);
-      edge.set(edgeRange(batch, range.eStart, range.eCount), eo);
-      vo += range.vCount * 3;
-      eo += range.eCount * 3;
+    for (const id of this.selected) {
+      for (const { batch, range } of this.model.parts.get(id) ?? []) {
+        copyPosRange(batch, range.vStart, range.vCount, fill, vo);
+        copyEdgeRange(batch, range.eStart, range.eCount, edge, eo);
+        vo += range.vCount * 3;
+        eo += range.eCount * 3;
+      }
     }
+    // Khi chọn quá nhiều đối tượng (> 200 hoặc > 3M đỉnh), bỏ 5 pass stencil/outline và dùng LineSegments nhẹ để xoay mượt 60fps
+    const heavy = this.selected.size > 200 || vN > 3_000_000;
 
     if (vN) {
       const fg = new THREE.BufferGeometry();
       fg.setAttribute('position', new THREE.BufferAttribute(fill, 3));
 
-      // 1. Ghi stencil = 1 tại toàn bộ hình chiếu của đối tượng (kể cả khi bị model che khuất)
-      const maskMesh = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
-        colorWrite: false, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
-        stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc,
-        stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
-      }));
-      maskMesh.raycast = () => {};
-      maskMesh.renderOrder = 997;
-      this.highlights.push(maskMesh);
+      if (!heavy) {
+        // 1. Ghi stencil = 1 tại toàn bộ hình chiếu của đối tượng (kể cả khi bị model che khuất)
+        const maskMesh = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
+          colorWrite: false, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+          stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc,
+          stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
+        }));
+        maskMesh.raycast = () => {};
+        maskMesh.renderOrder = 997;
+        this.highlights.push(maskMesh);
 
-      // 2. Viền bao quanh (silhouette) đẩy theo pháp tuyến mượt: vẽ ngoài vùng stencil = 1 để ống tròn/mặt cong luôn có viền
-      const og = new THREE.BufferGeometry();
-      og.setAttribute('position', new THREE.BufferAttribute(fill, 3));
-      og.setAttribute('smoothNormal', new THREE.BufferAttribute(computeSmoothNormals(fill), 3));
-      const outlineMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uColor: { value: new THREE.Color(COLOR) },
-          uResolution: { value: this.resolution },
-          uWidth: { value: OUTLINE_PX },
-        },
-        vertexShader: `
-          attribute vec3 smoothNormal;
+        // 2. Viền bao quanh (silhouette) 4 hướng ±1px trên màn hình ngoài vùng stencil = 1:
+        //    không cần tính smoothNormal trên CPU (tránh đơ 2-3s với object hàng triệu đỉnh như 3042959).
+        const outlineVS = `
           uniform vec2 uResolution;
-          uniform float uWidth;
+          uniform vec2 uOffset;
           void main() {
             vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            vec3 viewNormal = normalMatrix * smoothNormal;
-            vec2 screenN = vec2(projectionMatrix[0][0] * viewNormal.x, projectionMatrix[1][1] * viewNormal.y);
-            float len = length(screenN);
-            if (len > 1e-5) {
-              clipPos.xy += (screenN / len) * (uWidth * 2.0 / uResolution) * clipPos.w;
-            }
+            clipPos.xy += uOffset * (2.0 / uResolution) * clipPos.w;
             gl_Position = clipPos;
           }
-        `,
-        fragmentShader: `
+        `;
+        const outlineFS = `
           uniform vec3 uColor;
           void main() {
             gl_FragColor = vec4(uColor, 1.0);
             #include <colorspace_fragment>
           }
-        `,
-        side: THREE.DoubleSide, depthTest: false, depthWrite: false,
-        stencilWrite: true, stencilWriteMask: 0x00, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
-        stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp,
-      });
-      const outlineMesh = new THREE.Mesh(og, outlineMat);
-      outlineMesh.raycast = () => {};
-      outlineMesh.renderOrder = 998;
-      this.highlights.push(outlineMesh);
+        `;
+        const uColor = new THREE.Color(COLOR);
+        const dirs: [number, number][] = [[OUTLINE_PX, 0], [-OUTLINE_PX, 0], [0, OUTLINE_PX], [0, -OUTLINE_PX]];
+        for (const [dx, dy] of dirs) {
+          const outlineMat = new THREE.ShaderMaterial({
+            uniforms: {
+              uColor: { value: uColor },
+              uResolution: { value: this.resolution },
+              uOffset: { value: new THREE.Vector2(dx, dy) },
+            },
+            vertexShader: outlineVS,
+            fragmentShader: outlineFS,
+            side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+            stencilWrite: true, stencilWriteMask: 0x00, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
+            stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp,
+          });
+          const outlineMesh = new THREE.Mesh(fg, outlineMat);
+          outlineMesh.raycast = () => {};
+          outlineMesh.renderOrder = 998;
+          this.highlights.push(outlineMesh);
+        }
+      }
 
       const mesh = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
         color: COLOR, transparent: true, opacity: .35, depthWrite: false, side: THREE.DoubleSide,
@@ -243,42 +420,25 @@ export class SelectionController {
     }
 
     if (eN) {
-      const lg = new LineSegmentsGeometry();
-      lg.setPositions(edge);
-      // depthTest tắt: cạnh highlight luôn vẽ nổi trên model ở mọi góc nhìn (không bị che khuất).
-      const mat = new LineMaterial({ color: COLOR, linewidth: vN ? 1 : 3, worldUnits: false, depthTest: false, depthWrite: false, transparent: true });
-      mat.resolution.copy(this.resolution);
-      const line = new LineSegments2(lg, mat);
-      line.raycast = () => {};
-      line.renderOrder = 1000;
-      this.highlights.push(line);
+      if (heavy || eN > 100_000) {
+        const lg = new THREE.BufferGeometry();
+        lg.setAttribute('position', new THREE.BufferAttribute(edge, 3));
+        const line = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: COLOR, depthTest: false, depthWrite: false }));
+        line.raycast = () => {};
+        line.renderOrder = 1000;
+        this.highlights.push(line);
+      } else {
+        const lg = new LineSegmentsGeometry();
+        lg.setPositions(edge);
+        // depthTest tắt: cạnh highlight luôn vẽ nổi trên model ở mọi góc nhìn (không bị che khuất).
+        const mat = new LineMaterial({ color: COLOR, linewidth: vN ? 1 : 3, worldUnits: false, depthTest: false, depthWrite: false, transparent: true });
+        mat.resolution.copy(this.resolution);
+        const line = new LineSegments2(lg, mat);
+        line.raycast = () => {};
+        line.renderOrder = 1000;
+        this.highlights.push(line);
+      }
     }
     for (const o of this.highlights) this.model.group.add(o);
   }
-}
-
-/** Tính pháp tuyến mượt theo từng vị trí đỉnh (cộng dồn pháp tuyến tam giác có trọng số diện tích). */
-function computeSmoothNormals(pos: Float32Array): Float32Array {
-  const out = new Float32Array(pos.length);
-  const acc = new Map<string, [number, number, number]>();
-  const u32 = new Uint32Array(pos.buffer, pos.byteOffset, pos.length);
-  const key = (i: number) => `${u32[i]},${u32[i + 1]},${u32[i + 2]}`;
-  for (let i = 0; i + 8 < pos.length; i += 9) {
-    const ax = pos[i + 3] - pos[i], ay = pos[i + 4] - pos[i + 1], az = pos[i + 5] - pos[i + 2];
-    const bx = pos[i + 6] - pos[i], by = pos[i + 7] - pos[i + 1], bz = pos[i + 8] - pos[i + 2];
-    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-    for (let v = 0; v < 9; v += 3) {
-      const k = key(i + v);
-      const s = acc.get(k);
-      if (s) { s[0] += nx; s[1] += ny; s[2] += nz; }
-      else acc.set(k, [nx, ny, nz]);
-    }
-  }
-  for (let i = 0; i + 2 < pos.length; i += 3) {
-    const s = acc.get(key(i));
-    if (!s) continue;
-    const len = Math.hypot(s[0], s[1], s[2]);
-    if (len > 1e-12) { out[i] = s[0] / len; out[i + 1] = s[1] / len; out[i + 2] = s[2] / len; }
-  }
-  return out;
 }
