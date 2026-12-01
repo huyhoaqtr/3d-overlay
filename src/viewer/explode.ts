@@ -7,6 +7,7 @@ const CAPS_DEBOUNCE_MS = 150;
 export interface ExplodeTool {
   /** đặt mức bung 0..1 (gộp theo khung hình, nên kéo slider liên tục vẫn mượt) */
   set(value: number): void;
+  get(): number;
   dispose(): void;
 }
 
@@ -40,6 +41,7 @@ export function createExplode(c: ViewerContext): ExplodeTool {
       target = Math.min(1, Math.max(0, value));
       if (!raf) raf = requestAnimationFrame(apply);
     },
+    get: () => target,
     dispose() {
       if (raf) cancelAnimationFrame(raf);
       if (capsTimer != null) clearTimeout(capsTimer);

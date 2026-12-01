@@ -11,9 +11,17 @@ import type { ViewerContext } from '../types';
  * Chọn tay nắm theo KHOẢNG CÁCH PIXEL tới hình chiếu của chúng (không raycast mesh) nên không phụ thuộc kích thước model.
  * Trục theo toạ độ FILE: X = x, Y = y (mặt đứng kia), Z = độ cao (Z lên). Pháp tuyến hướng về phần được GIỮ LẠI (đúng quy ước clippingPlanes).
  */
+export interface SectionState {
+  type: Exclude<SectionType, null>;
+  point: [number, number, number];
+  normal: [number, number, number];
+}
+
 export interface SectionTool {
   /** bật mặt phẳng cắt theo trục (đặt lại vị trí về tâm mô hình) hoặc tắt (null) */
   setType(type: SectionType): void;
+  getState(): SectionState | null;
+  restore(state: SectionState | null): void;
   /** vẽ gizmo (gọi sau khi dựng cảnh chính) */
   render(): void;
   dispose(): void;
@@ -139,6 +147,7 @@ export function createSectionTool(c: ViewerContext): SectionTool {
   };
 
   const setType = (next: SectionType) => {
+    if (next === type) return;
     type = next;
     hovered = null;
     drag = null;
@@ -325,8 +334,27 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     r.clippingPlanes = prevClips;
   };
 
+  const getState = (): SectionState | null =>
+    type ? { type, point: [P.x, P.y, P.z], normal: [n.x, n.y, n.z] } : null;
+
+  const restore = (st: SectionState | null) => {
+    if (!st) { setType(null); return; }
+    type = st.type;
+    hovered = null;
+    drag = null;
+    P.set(...st.point);
+    setFrame(...st.normal);
+    plane.setFromNormalAndCoplanarPoint(n, P);
+    c.renderer.clippingPlanes = [plane];
+    setColors();
+    c.updateSectionCaps();
+    c.invalidate();
+  };
+
   return {
     setType,
+    getState,
+    restore,
     render,
     dispose() {
       dom.removeEventListener('pointerdown', onDown, { capture: true } as EventListenerOptions);

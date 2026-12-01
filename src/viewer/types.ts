@@ -34,6 +34,7 @@ export interface ViewerHandle {
   rollView?(dir: 'ccw' | 'cw'): void;
   selectEntity?(key: number, entityId: number): void;
   applyViewpoint?(vp: Viewpoint): void;
+  captureViewpoint?(description?: string): Viewpoint | null;
   fillSelected?(color: number): void;
   clearSelectedColor?(): void;
   clearAllColors?(): void;

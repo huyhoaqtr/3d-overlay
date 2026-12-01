@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { SelectionApi } from './selectionApi';
 import { fitView, goHome } from './viewFit';
-import { applyViewpoint } from './viewpoint';
+import { applyViewpoint, captureViewpoint } from './viewpoint';
 import type { ViewerContext, ViewerHandle } from './types';
 
 /** Các thao tác mà App gọi vào Viewer (chọn/ẩn/cô lập, tô màu, đo, góc nhìn, viewpoint). */
@@ -103,6 +103,11 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       const c = getCtx();
       if (!c) return;
       applyViewpoint(c, vp);
+      selection.reportHidden();
+    },
+    captureViewpoint: description => {
+      const c = getCtx();
+      return c ? captureViewpoint(c, description) : null;
     },
   };
 }

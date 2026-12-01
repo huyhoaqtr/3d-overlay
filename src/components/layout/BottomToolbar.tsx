@@ -10,6 +10,7 @@ import {
   SectionIcon,
   ExplodeIcon,
   MarkupIcon,
+  SaveViewIcon,
 } from '../ui/Icons';
 import type { NavCommand, SectionType } from '../../types/ui';
 import type { MeasurePrecision, MeasureState, MeasureUnit } from '../../measure/measureManager';
@@ -37,6 +38,7 @@ interface BottomToolbarProps {
   onFinishMeasure?: () => void;
   onDeleteSelectedMeasure?: () => void;
   onClearAllMeasures?: () => void;
+  onSaveViewpoint?: () => void;
 }
 
 export const BottomToolbar: React.FC<BottomToolbarProps> = ({
@@ -60,6 +62,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onFinishMeasure,
   onDeleteSelectedMeasure,
   onClearAllMeasures,
+  onSaveViewpoint,
 }) => {
   return (
     <div className="autodesk-bottom-bar-wrapper">
@@ -317,6 +320,17 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           <MarkupIcon size={20} />
           <span className="cmd-label">Markup</span>
         </button>
+
+        {onSaveViewpoint && (
+          <button
+            className="tool-cmd-btn"
+            onClick={onSaveViewpoint}
+            title="Lưu góc nhìn hiện tại (camera, mặt cắt, ẩn/hiện, tô màu, thước đo, bung tách)"
+          >
+            <SaveViewIcon size={20} />
+            <span className="cmd-label">Save View</span>
+          </button>
+        )}
       </div>
     </div>
   );

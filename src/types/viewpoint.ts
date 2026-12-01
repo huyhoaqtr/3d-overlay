@@ -25,6 +25,32 @@ export interface ClippingPlaneData {
   direction: VpVec3;
 }
 
+export interface SavedSectionState {
+  type: 'x' | 'y' | 'z';
+  /** Điểm trên mặt cắt (toạ độ local của `world`, mm) */
+  point: [number, number, number];
+  /** Vector pháp tuyến đơn vị (toạ độ local của `world`) */
+  normal: [number, number, number];
+}
+
+export interface SavedMeasurePath {
+  /** Các điểm đo (toạ độ local của `world`, mm) */
+  points: [number, number, number][];
+}
+
+export interface SavedLayerState {
+  name: string;
+  hiddenIds: number[];
+  colors?: [number, number][];
+}
+
+export interface ViewerStateSnapshot {
+  explode?: number;
+  section?: SavedSectionState | null;
+  layers?: SavedLayerState[];
+  measures?: SavedMeasurePath[];
+}
+
 export interface Viewpoint {
   guid: string;
   description: string;
@@ -32,6 +58,7 @@ export interface Viewpoint {
   orthogonal_camera?: OrthogonalCameraData;
   perspective_camera?: PerspectiveCameraData;
   clipping_planes?: ClippingPlaneData[];
+  viewer_state?: ViewerStateSnapshot;
   custom_fields?: {
     timestamp?: string;
     activeDraggerName?: string;

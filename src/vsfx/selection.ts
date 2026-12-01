@@ -328,6 +328,18 @@ export class SelectionController {
     this.cb.invalidate();
   }
 
+  getColors(): [number, number][] {
+    return [...this.colored.entries()];
+  }
+
+  setColors(entries: [number, number][]) {
+    if (!this.colored.size && !entries.length) return;
+    this.colored.clear();
+    for (const [id, col] of entries) this.colored.set(id, col);
+    this.rebuildColors();
+    this.cb.invalidate();
+  }
+
   dispose() {
     this.clearHighlight();
     this.clearColors();

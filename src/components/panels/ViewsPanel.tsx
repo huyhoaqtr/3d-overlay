@@ -19,6 +19,8 @@ interface ViewsPanelProps {
   viewpoints?: Viewpoint[];
   activeViewpointGuid?: string | null;
   onSelectViewpoint?: (vp: Viewpoint) => void;
+  onSaveViewpoint?: () => void;
+  onDeleteViewpoint?: (guid: string) => void;
 }
 
 export const ViewsPanel: React.FC<ViewsPanelProps> = ({
@@ -31,6 +33,8 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
   viewpoints = [],
   activeViewpointGuid = null,
   onSelectViewpoint,
+  onSaveViewpoint,
+  onDeleteViewpoint,
 }) => {
   const [modelsOpen, setModelsOpen] = useState(true);
   const [viewpointsOpen, setViewpointsOpen] = useState(true);
@@ -150,14 +154,25 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
         )}
 
 
-        {/* 2. Danh sách Viewpoints (vp.json) */}
-        {viewpoints.length > 0 && (
+        {/* 2. Danh sách Viewpoints */}
+        {(viewpoints.length > 0 || onSaveViewpoint) && (
           <div className="accordion-section">
             <div className="accordion-header" onClick={() => setViewpointsOpen(o => !o)}>
               <span className="accordion-arrow">
                 {viewpointsOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
               </span>
-              <span className="accordion-title">Viewpoints ({filteredViewpoints.length})</span>
+              <span className="accordion-title" style={{ flex: 1 }}>Viewpoints ({filteredViewpoints.length})</span>
+              {onSaveViewpoint && (
+                <button
+                  type="button"
+                  className="active-badge"
+                  onClick={e => { e.stopPropagation(); onSaveViewpoint(); }}
+                  title="Lưu góc nhìn & trạng thái viewer hiện tại"
+                  style={{ cursor: 'pointer', border: 'none' }}
+                >
+                  + Lưu
+                </button>
+              )}
             </div>
 
             {viewpointsOpen && (
@@ -178,12 +193,25 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                       <span className="active-badge" style={{ opacity: isActive ? 1 : 0.7 }}>
                         {isPersp ? 'Persp' : 'Ortho'}
                       </span>
+                      {vp.viewer_state && onDeleteViewpoint && (
+                        <button
+                          type="button"
+                          className="drawer-action-icon"
+                          onClick={e => { e.stopPropagation(); onDeleteViewpoint(vp.guid); }}
+                          title="Xoá viewpoint đã lưu"
+                          style={{ marginLeft: 4, padding: 2 }}
+                        >
+                          <CloseIcon size={12} />
+                        </button>
+                      )}
                     </div>
                   );
                 })}
                 {filteredViewpoints.length === 0 && (
                   <div className="drawer-empty-state">
-                    Không tìm thấy viewpoint phù hợp "{filterText}"
+                    {filterText.trim()
+                      ? `Không tìm thấy viewpoint phù hợp "${filterText}"`
+                      : 'Chưa có viewpoint nào — nhấn "+ Lưu" để lưu góc nhìn hiện tại'}
                   </div>
                 )}
               </div>

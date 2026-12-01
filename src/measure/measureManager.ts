@@ -747,6 +747,28 @@ export class MeasureManager {
     this.emitState();
   }
 
+  exportPaths(): [number, number, number][][] {
+    return this.paths
+      .filter(p => p.finished && p.points.length >= 2)
+      .map(p => p.points.map(pt => [pt[0], pt[1], pt[2]] as [number, number, number]));
+  }
+
+  importPaths(items: [number, number, number][][]) {
+    this.clearAll();
+    for (const pts of items) {
+      if (pts.length < 2) continue;
+      const path = this.createEmptyPath();
+      path.points = pts.map(pt => [pt[0], pt[1], pt[2]] as [number, number, number]);
+      path.finished = true;
+      let dist = 0;
+      for (let i = 1; i < path.points.length; i++) dist += pointDistance(path.points[i - 1], path.points[i]);
+      path.totalDistanceMeters = dist;
+      this.paths.push(path);
+      this.updatePath(path);
+    }
+    this.emitState();
+  }
+
   clearAll() {
     for (const p of this.paths) this.removePathDom(p);
     this.paths = [];

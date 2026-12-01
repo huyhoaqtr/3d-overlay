@@ -1,8 +1,89 @@
 import * as THREE from 'three';
-import type { Viewpoint } from '../types/viewpoint';
+import type { SavedLayerState, SavedMeasurePath, SavedSectionState, Viewpoint } from '../types/viewpoint';
 import type { ViewerContext } from './types';
 
-/** Áp một viewpoint (BCF-style, toạ độ mm của file): mặt phẳng cắt + camera trực giao hoặc phối cảnh. */
+/** Chụp toàn bộ trạng thái hiện tại trên viewer thành một Viewpoint (camera + cutting + hide/show + tô màu + measure + explode). */
+export function captureViewpoint(c: ViewerContext, description = 'Viewpoint'): Viewpoint {
+  c.world.updateMatrixWorld(true);
+  const invWorld = c.world.matrixWorld.clone().invert();
+  const invQuat = c.world.quaternion.clone().invert();
+
+  const toLocalMM = (p: THREE.Vector3) => {
+    const v = p.clone().applyMatrix4(invWorld).multiplyScalar(1000);
+    return { x: v.x, y: v.y, z: v.z };
+  };
+  const toLocalDir = (d: THREE.Vector3) => {
+    const v = d.clone().applyQuaternion(invQuat).normalize();
+    return { x: v.x, y: v.y, z: v.z };
+  };
+
+  const secState = c.section.getState();
+  let section: SavedSectionState | null = null;
+  if (secState) {
+    const lp = toLocalMM(new THREE.Vector3(...secState.point));
+    const ln = toLocalDir(new THREE.Vector3(...secState.normal));
+    section = { type: secState.type, point: [lp.x, lp.y, lp.z], normal: [ln.x, ln.y, ln.z] };
+  }
+
+  const layers: SavedLayerState[] = [];
+  for (const l of c.layers.values()) {
+    layers.push({
+      name: l.name,
+      hiddenIds: l.model.getHiddenIds(),
+      colors: l.selection.getColors(),
+    });
+  }
+
+  const measures: SavedMeasurePath[] = c.measure.exportPaths().map(pts => ({
+    points: pts.map(pt => {
+      const lp = toLocalMM(new THREE.Vector3(...pt));
+      return [lp.x, lp.y, lp.z] as [number, number, number];
+    }),
+  }));
+
+  const clipping_planes = (c.renderer.clippingPlanes ?? []).map(pl => ({
+    location: toLocalMM(pl.coplanarPoint(new THREE.Vector3())),
+    direction: toLocalDir(pl.normal),
+  }));
+
+  const cam = c.camera;
+  const isOrtho = (cam as THREE.OrthographicCamera).isOrthographicCamera;
+  const vp: Viewpoint = {
+    guid: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `vp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    description,
+    clipping_planes,
+    viewer_state: {
+      explode: c.explode.get(),
+      section,
+      layers,
+      measures,
+    },
+    custom_fields: { timestamp: new Date().toISOString() },
+  };
+
+  if (isOrtho) {
+    const oc = cam as THREE.OrthographicCamera;
+    const zoom = oc.zoom || 1;
+    vp.orthogonal_camera = {
+      view_point: toLocalMM(oc.position),
+      direction: toLocalMM(c.controls.target),
+      up_vector: toLocalDir(oc.up),
+      field_width: ((oc.right - oc.left) / zoom) * 1000,
+      field_height: ((oc.top - oc.bottom) / zoom) * 1000,
+    };
+  } else {
+    const pc = cam as THREE.PerspectiveCamera;
+    vp.perspective_camera = {
+      view_point: toLocalMM(pc.position),
+      direction: toLocalMM(c.controls.target),
+      up_vector: toLocalDir(pc.up),
+      field_of_view: pc.fov,
+    };
+  }
+  return vp;
+}
+
+/** Áp một viewpoint (BCF-style, toạ độ mm của file): camera + mặt phẳng cắt + trạng thái viewer (explode, ẩn/hiện, tô màu, đo). */
 export function applyViewpoint(c: ViewerContext, vp: Viewpoint) {
   c.world.updateMatrixWorld(true);
   const toWorld = (p: { x: number; y: number; z: number }) =>
@@ -16,10 +97,54 @@ export function applyViewpoint(c: ViewerContext, vp: Viewpoint) {
     return eye.clone().addScaledVector(toWorldDir(dir), Math.max(1, c.modelRadius));
   };
 
-  c.renderer.clippingPlanes = (vp.clipping_planes ?? []).map(cp =>
-    new THREE.Plane().setFromNormalAndCoplanarPoint(toWorldDir(cp.direction), toWorld(cp.location)),
-  );
-  c.updateSectionCaps();
+  const vs = vp.viewer_state;
+  if (vs) {
+    if (vs.section) {
+      const wp = toWorld({ x: vs.section.point[0], y: vs.section.point[1], z: vs.section.point[2] });
+      const wn = toWorldDir({ x: vs.section.normal[0], y: vs.section.normal[1], z: vs.section.normal[2] });
+      c.section.restore({ type: vs.section.type, point: [wp.x, wp.y, wp.z], normal: [wn.x, wn.y, wn.z] });
+    } else {
+      c.section.restore(null);
+      if (vp.clipping_planes?.length) {
+        c.renderer.clippingPlanes = vp.clipping_planes.map(cp =>
+          new THREE.Plane().setFromNormalAndCoplanarPoint(toWorldDir(cp.direction), toWorld(cp.location)),
+        );
+        c.updateSectionCaps();
+      }
+    }
+
+    c.explode.set(vs.explode ?? 0);
+
+    if (vs.layers) {
+      for (const l of c.layers.values()) {
+        const saved = vs.layers.find(sl => sl.name === l.name) ?? (c.layers.size === 1 ? vs.layers[0] : undefined);
+        if (saved) {
+          l.model.setHiddenIds(saved.hiddenIds ?? []);
+          l.selection.setColors(saved.colors ?? []);
+        } else {
+          l.model.showAll();
+          l.selection.clearAllColors();
+        }
+      }
+    }
+
+    if (vs.measures) {
+      c.measure.importPaths(
+        vs.measures.map(m =>
+          m.points.map(pt => {
+            const w = toWorld({ x: pt[0], y: pt[1], z: pt[2] });
+            return [w.x, w.y, w.z] as [number, number, number];
+          }),
+        ),
+      );
+    }
+  } else {
+    c.section.restore(null);
+    c.renderer.clippingPlanes = (vp.clipping_planes ?? []).map(cp =>
+      new THREE.Plane().setFromNormalAndCoplanarPoint(toWorldDir(cp.direction), toWorld(cp.location)),
+    );
+    c.updateSectionCaps();
+  }
 
   if (vp.orthogonal_camera) {
     const oc = vp.orthogonal_camera;

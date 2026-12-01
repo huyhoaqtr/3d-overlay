@@ -369,7 +369,24 @@ export default function App() {
             activeViewpointGuid={activeViewpointGuid}
             onSelectViewpoint={vp => {
               setActiveViewpointGuid(vp.guid);
+              if (vp.orthogonal_camera) setFirstPerson(false);
               viewerRef.current?.applyViewpoint?.(vp);
+              if (vp.viewer_state) {
+                setSectionType(vp.viewer_state.section?.type ?? null);
+                setExplode(vp.viewer_state.explode ?? 0);
+              } else {
+                setSectionType(null);
+              }
+            }}
+            onSaveViewpoint={() => {
+              const vp = viewerRef.current?.captureViewpoint?.(`Viewpoint #${viewpoints.length + 1}`);
+              if (!vp) return;
+              setViewpoints(prev => [...prev, vp]);
+              setActiveViewpointGuid(vp.guid);
+            }}
+            onDeleteViewpoint={guid => {
+              setViewpoints(prev => prev.filter(v => v.guid !== guid));
+              if (activeViewpointGuid === guid) setActiveViewpointGuid(null);
             }}
           />
         )}
@@ -446,6 +463,12 @@ export default function App() {
           onFinishMeasure={() => viewerRef.current?.finishMeasure?.()}
           onDeleteSelectedMeasure={() => viewerRef.current?.deleteSelectedMeasure?.()}
           onClearAllMeasures={() => viewerRef.current?.clearAllMeasures?.()}
+          onSaveViewpoint={() => {
+            const vp = viewerRef.current?.captureViewpoint?.(`Viewpoint #${viewpoints.length + 1}`);
+            if (!vp) return;
+            setViewpoints(prev => [...prev, vp]);
+            setActiveViewpointGuid(vp.guid);
+          }}
         />
       </main>
 

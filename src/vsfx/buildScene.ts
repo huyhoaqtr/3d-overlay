@@ -441,6 +441,16 @@ export class SceneModel {
     for (const id of [...this.hidden]) this.setVisible(id, true);
   }
 
+  getHiddenIds(): number[] {
+    return [...this.hidden];
+  }
+
+  setHiddenIds(ids: number[]) {
+    const want = new Set(ids);
+    for (const id of [...this.hidden]) if (!want.has(id)) this.setVisible(id, true);
+    for (const id of want) if (!this.hidden.has(id)) this.setVisible(id, false);
+  }
+
   // ---- Bung (explode): dịch từng đối tượng ra xa tâm mô hình theo hệ số f (0 = nguyên vị trí).
   // Vector bung của đối tượng = tâm hộp bao của nó − tâm hộp bao cả mô hình (hệ file); dịch trực tiếp đỉnh + cạnh trong buffer theo SỐ GIA
   // (f − f_cũ) nên không cần giữ bản sao toạ độ gốc. Không hỗ trợ geometry nén Int16 (thiết bị ít RAM, model rất lớn).
