@@ -2,6 +2,6 @@ export type ActiveTab = 'views' | 'overlay' | 'modelBrowser' | 'properties' | 's
 
 export type NavCommand = 'orbit' | 'pan' | 'zoom' | 'measure' | 'section' | 'explode' | 'markup';
 
-export type SectionType = 'x' | 'y' | 'z' | 'box' | null;
+export type SectionType = 'x' | 'y' | 'z' | null;
 
 export type ViewOrientation = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso';

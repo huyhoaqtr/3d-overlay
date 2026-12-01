@@ -7,6 +7,7 @@ import type { NavCommand, SectionType } from '../types/ui';
 import type { Viewpoint } from '../types/viewpoint';
 import type { MeasureManager, MeasurePrecision, MeasureState, MeasureUnit } from '../measure/measureManager';
 import type { FirstPersonController } from './firstPerson/controller';
+import type { SectionTool } from './section/sectionTool';
 
 /** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
 export interface ViewLayer {
@@ -155,6 +156,8 @@ export interface ViewerContext {
   cubeNav: CubeNavigator;
   capGroup: THREE.Group;
   updateSectionCaps: () => void;
+  /** mặt phẳng cắt có tay nắm (kéo / xoay) — X, Y, Z theo trục file */
+  section: SectionTool;
   snapView: (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration?: number) => void;
   stepView: (dir: 'up' | 'down' | 'left' | 'right') => void;
   rollView: (dir: 'ccw' | 'cw') => void;

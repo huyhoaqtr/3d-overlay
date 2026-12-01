@@ -54,6 +54,7 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       const c = getCtx();
       if (!c) return;
       c.measure.clearAll();
+      c.section.setType(null);
       c.renderer.clippingPlanes = [];
       c.updateSectionCaps();
       selection.selectIn(null, null);

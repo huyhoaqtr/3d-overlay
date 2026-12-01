@@ -6,7 +6,8 @@ import { createFirstPerson } from './firstPerson/controller';
 import { createFrameTick, type FpsBadge } from './frameTick';
 import { createInteraction } from './interaction';
 import { createKeyboardShortcuts } from './keyboard';
-import { createSectionCaps } from './sectionCaps';
+import { createSectionCaps } from './section/sectionCaps';
+import { createSectionTool } from './section/sectionTool';
 import type { SelectionApi } from './selectionApi';
 import type { ViewerCallbacks, ViewerCamera, ViewerContext, ViewerHandle } from './types';
 import { createViewAnimations } from './viewAnimations';
@@ -86,6 +87,8 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
 
   const caps = createSectionCaps(c);
   c.updateSectionCaps = caps.update;
+  // đăng ký TRƯỚC interaction để bắt cú nhấn lên tay nắm trước orbit / chọn
+  c.section = createSectionTool(c);
 
   const anims = createViewAnimations(c);
   c.snapView = anims.snapView;
@@ -125,6 +128,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
       interaction.dispose();
       keyboard.dispose();
       wheel.dispose();
+      c.section.dispose();
       c.firstPerson.dispose();
       c.measure.dispose();
       caps.clear();

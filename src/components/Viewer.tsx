@@ -1,6 +1,5 @@
 import { Canvas } from '@react-three/fiber';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import * as THREE from 'three';
 import { createViewerHandle } from '../viewer/handle';
 import { syncLayers } from '../viewer/layerSync';
 import { applyNavMode } from '../viewer/navMode';
@@ -105,19 +104,10 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     engine.measure.setPrecision(measurePrecision);
   }, [engine, measureUnit, measurePrecision]);
 
-  // --- mặt phẳng cắt (Section Cut)
+  // --- mặt phẳng cắt (Section Cut): tay nắm kéo / xoay nằm trong engine (`engine.section`)
   useEffect(() => {
     if (!engine) return;
-    if (!sectionType) {
-      engine.renderer.clippingPlanes = [];
-    } else {
-      const normal = sectionType === 'x' ? new THREE.Vector3(-1, 0, 0)
-        : sectionType === 'y' ? new THREE.Vector3(0, -1, 0)
-          : new THREE.Vector3(0, 0, -1);
-      engine.renderer.clippingPlanes = [new THREE.Plane(normal, 0)];
-    }
-    engine.updateSectionCaps();
-    engine.invalidate();
+    engine.section.setType(sectionType);
   }, [engine, sectionType]);
 
   return (

@@ -174,15 +174,6 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             <span>Z Plane</span>
           </button>
 
-          <button
-            className={`sub-tool-btn ${sectionType === 'box' ? 'active' : ''}`}
-            onClick={() => onSelectSectionType(sectionType === 'box' ? null : 'box')}
-            title="Hộp cắt mặt khối (Box Section)"
-          >
-            <span className="sub-icon">📦</span>
-            <span>Box</span>
-          </button>
-
           <div className="sub-divider" />
 
           <button

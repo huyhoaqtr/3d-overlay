@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { posRange } from '../vsfx/buildScene';
-import type { ViewerContext } from './types';
+import { posRange } from '../../vsfx/buildScene';
+import type { ViewerContext } from '../types';
 
 /** Nắp mặt cắt (section cap): khi có mặt phẳng cắt, tô kín phần ruột khối đặc bị cắt bằng stencil + tấm sọc vàng/đen. */
 export function createSectionCaps(c: ViewerContext) {

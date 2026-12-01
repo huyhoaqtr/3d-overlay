@@ -59,6 +59,7 @@ export function createFrameTick(c: ViewerContext, fps: FpsBadge, callbacks: () =
     renderer.render(scene, c.camera);
     measure.updateAll();
     if (state.fpActive) c.firstPerson.drawMinimap();
+    c.section.render();
     cubeNav.syncToCamera(c.camera);
     const prevClips = renderer.clippingPlanes;
     if (prevClips.length) renderer.clippingPlanes = [];
