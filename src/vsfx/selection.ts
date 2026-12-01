@@ -42,6 +42,8 @@ export interface SelectionCallbacks {
 export class SelectionController {
   private selected = new Set<number>();
   private highlights: THREE.Object3D[] = [];
+  private colored = new Map<number, number>();
+  private colorMeshes: THREE.Mesh[] = [];
   private resolution = new THREE.Vector2(1, 1);
   private entityBoxes: Float32Array | null = null;
   private entityBoxValid: Uint8Array | null = null;
@@ -282,24 +284,101 @@ export class SelectionController {
     if (!this.selected.size) return;
     this.model.hide(this.selected);
     this.select(null);
+    if (this.colored.size) this.rebuildColors();
     this.cb.onHiddenChange(this.model.hasHidden);
   }
 
   isolateSelected() {
     if (!this.selected.size) return;
     this.model.isolate(this.selected);
+    if (this.colored.size) this.rebuildColors();
     this.cb.onHiddenChange(this.model.hasHidden);
     this.cb.invalidate();
   }
 
   showAll() {
     this.model.showAll();
+    if (this.colored.size) this.rebuildColors();
     this.cb.onHiddenChange(false);
+    this.cb.invalidate();
+  }
+
+  setSelectedColor(color: number | null) {
+    if (!this.selected.size) return;
+    for (const id of this.selected) {
+      if (color == null) this.colored.delete(id);
+      else this.colored.set(id, color);
+    }
+    this.rebuildColors();
+    this.cb.invalidate();
+  }
+
+  clearAllColors() {
+    if (!this.colored.size) return;
+    this.colored.clear();
+    this.rebuildColors();
     this.cb.invalidate();
   }
 
   dispose() {
     this.clearHighlight();
+    this.clearColors();
+  }
+
+  private clearColors() {
+    for (const m of this.colorMeshes) {
+      m.parent?.remove(m);
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+    this.colorMeshes = [];
+  }
+
+  private rebuildColors() {
+    this.clearColors();
+    if (!this.colored.size) return;
+    let vOpq = 0, vGlass = 0;
+    for (const [id] of this.colored) {
+      if (this.model.isHidden(id)) continue;
+      for (const { batch, range } of this.model.parts.get(id) ?? []) {
+        if (batch.kind === 'wire') continue;
+        if (batch.kind === 'glass') vGlass += range.vCount;
+        else vOpq += range.vCount;
+      }
+    }
+    const buildLayer = (vN: number, isGlass: boolean) => {
+      if (!vN) return;
+      const pos = new Float32Array(vN * 3);
+      const col = new Float32Array(vN * 3);
+      const c = new THREE.Color();
+      let vo = 0;
+      for (const [id, hex] of this.colored) {
+        if (this.model.isHidden(id)) continue;
+        c.setHex(hex);
+        for (const { batch, range } of this.model.parts.get(id) ?? []) {
+          if (batch.kind === 'wire' || (batch.kind === 'glass') !== isGlass) continue;
+          copyPosRange(batch, range.vStart, range.vCount, pos, vo);
+          for (let i = vo, end = vo + range.vCount * 3; i < end; i += 3) {
+            col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b;
+          }
+          vo += range.vCount * 3;
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({
+        vertexColors: true, side: THREE.DoubleSide, flatShading: true,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+        ...(isGlass ? { transparent: true, opacity: 0.35, depthWrite: false } : {}),
+      }));
+      mesh.raycast = () => {};
+      mesh.renderOrder = isGlass ? 3 : 2;
+      this.model.group.add(mesh);
+      this.colorMeshes.push(mesh);
+    };
+    buildLayer(vOpq, false);
+    buildLayer(vGlass, true);
   }
 
   private info(): SelectionInfo {

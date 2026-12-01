@@ -7,6 +7,10 @@ import { EyeOffIcon, IsolateIcon, CloseIcon, InfoIcon, BoxIcon } from '../ui/Ico
 interface PropertiesPanelProps {
   selection: SelectionInfo | null;
   activeLayer: LayerView | null;
+  fillColor?: string;
+  onFillColorChange?: (hex: string) => void;
+  onFillSelected?: (hex: string) => void;
+  onClearSelectedColor?: () => void;
   onHideSelected: () => void;
   onIsolateSelected: () => void;
   onClearSelection: () => void;
@@ -17,6 +21,10 @@ const fmtSize = (s: Vec3, digits = 2) => s.map(v => v.toFixed(digits)).join(' ×
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   selection,
   activeLayer,
+  fillColor = '#ef4444',
+  onFillColorChange,
+  onFillSelected,
+  onClearSelectedColor,
   onHideSelected,
   onIsolateSelected,
   onClearSelection,
@@ -99,6 +107,29 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             <span>Bỏ chọn</span>
           </button>
         </div>
+
+        {onFillSelected && (
+          <div className="panel-actions-wrapper" style={{ marginTop: 8 }}>
+            <input
+              type="color"
+              value={fillColor}
+              onChange={e => {
+                onFillColorChange?.(e.target.value);
+                onFillSelected(e.target.value);
+              }}
+              title="Chọn màu để tô"
+              style={{ width: 32, height: 32, padding: 0, border: '1px solid #d1d5db', borderRadius: 6, cursor: 'pointer', flexShrink: 0 }}
+            />
+            <button className="action-btn" onClick={() => onFillSelected(fillColor)} title="Tô màu đối tượng đang chọn">
+              <span>Tô màu</span>
+            </button>
+            {onClearSelectedColor && (
+              <button className="action-btn secondary" onClick={onClearSelectedColor} title="Xóa màu đã tô">
+                <span>Xóa màu</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }

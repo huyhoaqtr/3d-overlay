@@ -70,6 +70,7 @@ export default function App() {
   const [alignedFace, setAlignedFace] = useState<string | null>(null);
   const [viewpoints, setViewpoints] = useState<Viewpoint[]>([]);
   const [activeViewpointGuid, setActiveViewpointGuid] = useState<string | null>(null);
+  const [fillColor, setFillColor] = useState('#ef4444');
 
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}vp.json`)
@@ -290,6 +291,10 @@ export default function App() {
         {selection && (
           <SelectionHUD
             selection={selection}
+            fillColor={fillColor}
+            onFillColorChange={setFillColor}
+            onFill={hex => viewerRef.current?.fillSelected?.(parseInt(hex.slice(1), 16))}
+            onClearColor={() => viewerRef.current?.clearSelectedColor?.()}
             onHide={() => viewerRef.current?.hideSelected()}
             onIsolate={() => viewerRef.current?.isolateSelected()}
             onOpenProperties={() => setActiveTab('properties')}
@@ -357,6 +362,10 @@ export default function App() {
             <PropertiesPanel
               selection={selection}
               activeLayer={primaryLayer}
+              fillColor={fillColor}
+              onFillColorChange={setFillColor}
+              onFillSelected={hex => viewerRef.current?.fillSelected?.(parseInt(hex.slice(1), 16))}
+              onClearSelectedColor={() => viewerRef.current?.clearSelectedColor?.()}
               onHideSelected={() => viewerRef.current?.hideSelected()}
               onIsolateSelected={() => viewerRef.current?.isolateSelected()}
               onClearSelection={() => viewerRef.current?.clearSelection()}

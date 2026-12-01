@@ -43,6 +43,9 @@ export interface ViewerHandle {
   rollView?(dir: 'ccw' | 'cw'): void;
   selectEntity?(key: number, entityId: number): void;
   applyViewpoint?(vp: Viewpoint): void;
+  fillSelected?(color: number): void;
+  clearSelectedColor?(): void;
+  clearAllColors?(): void;
 }
 
 interface Props {
@@ -181,6 +184,9 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     rollView: dir => handleRef.current.rollView?.(dir),
     selectEntity: (key, id) => handleRef.current.selectEntity?.(key, id),
     applyViewpoint: vp => handleRef.current.applyViewpoint?.(vp),
+    fillSelected: color => handleRef.current.fillSelected?.(color),
+    clearSelectedColor: () => handleRef.current.clearSelectedColor?.(),
+    clearAllColors: () => handleRef.current.clearAllColors?.(),
   }), []);
 
   // --- khởi tạo / dọn dẹp
@@ -1057,6 +1063,21 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     },
     showAll: () => { const c = ctx.current; if (c) for (const l of c.layers.values()) l.selection.showAll(); },
     clearSelection: () => selectIn(null, null),
+    fillSelected: color => {
+      const c = ctx.current;
+      if (!c) return;
+      for (const l of c.layers.values()) l.selection.setSelectedColor(color);
+    },
+    clearSelectedColor: () => {
+      const c = ctx.current;
+      if (!c) return;
+      for (const l of c.layers.values()) l.selection.setSelectedColor(null);
+    },
+    clearAllColors: () => {
+      const c = ctx.current;
+      if (!c) return;
+      for (const l of c.layers.values()) l.selection.clearAllColors();
+    },
     fitToView: () => {
       const c = ctx.current;
       if (!c) return;

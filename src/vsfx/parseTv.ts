@@ -381,9 +381,9 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     // đường gấp khúc (kiểu 05) có bản ghi màu riêng, không được làm nhiễu màu dính (baseColor/ownColor) của các shell
     if (!sh.line && !sh.text && gc.k === 'base') { baseColor = gc.c; ownColor = 0; }
     if (!sh.line && !sh.text && gc.k === 'own') { ownColor = gc.c; baseColor = 0; }
-    let col = gc.k === 'material' ? 0 : gc.k === 'base' ? gc.c : gc.k === 'unset' && baseColor ? baseColor : curColor, alpha = 1;
     const mi = lastLE(matUse, sh.off, x => x.o), mat = mi >= 0 && scopeOf(matUse[mi].o) === sc ? matUse[mi] : null;
     const glassMat = !!mat && mat.a < 1;
+    let col = gc.k === 'material' ? 0 : gc.k === 'base' ? gc.c : glassMat ? 0 : (gc.k === 'unset' && baseColor ? baseColor : curColor), alpha = 1;
     const hadCol = col !== 0;
     if (mat) { if (!col) col = glassMat && glassColor ? glassColor : mat.c; alpha = mat.a; }
     // 8B/03: màu riêng của shell. Với kính (vật liệu trong suốt) chỉ áp khi shell chưa có màu nào khác (màu rơi về vật liệu
