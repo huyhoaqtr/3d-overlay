@@ -93,7 +93,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </table>
         </div>
 
-        <div className="panel-actions-wrapper">
+        <div className="panel-actions-wrapper prop-actions-3col">
           <button className="action-btn" onClick={onHideSelected} title="Ẩn đối tượng khỏi khung nhìn (H)">
             <EyeOffIcon size={14} />
             <span>Ẩn (H)</span>
@@ -109,18 +109,18 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         </div>
 
         {onFillSelected && (
-          <div className="panel-actions-wrapper" style={{ marginTop: 8 }}>
-            <input
-              type="color"
-              value={fillColor}
-              onChange={e => {
-                onFillColorChange?.(e.target.value);
-                onFillSelected(e.target.value);
-              }}
-              title="Chọn màu để tô"
-              style={{ width: 32, height: 32, padding: 0, border: '1px solid #d1d5db', borderRadius: 6, cursor: 'pointer', flexShrink: 0 }}
-            />
-            <button className="action-btn" onClick={() => onFillSelected(fillColor)} title="Tô màu đối tượng đang chọn">
+          <div className="panel-actions-wrapper prop-actions-color">
+            <label className="prop-color-swatch" style={{ background: fillColor }} title="Chọn màu để tô">
+              <input
+                type="color"
+                value={fillColor}
+                onChange={e => {
+                  onFillColorChange?.(e.target.value);
+                  onFillSelected(e.target.value);
+                }}
+              />
+            </label>
+            <button className="action-btn primary" onClick={() => onFillSelected(fillColor)} title="Tô màu đối tượng đang chọn">
               <span>Tô màu</span>
             </button>
             {onClearSelectedColor && (

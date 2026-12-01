@@ -166,7 +166,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             onClick={() => onSelectSectionType(sectionType === 'x' ? null : 'x')}
             title="Cắt mặt phẳng trục X"
           >
-            <span className="sub-icon">✂</span>
+            <SectionIcon size={15} />
             <span>X Plane</span>
           </button>
 
@@ -175,7 +175,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             onClick={() => onSelectSectionType(sectionType === 'y' ? null : 'y')}
             title="Cắt mặt phẳng trục Y"
           >
-            <span className="sub-icon">✂</span>
+            <SectionIcon size={15} />
             <span>Y Plane</span>
           </button>
 
@@ -184,7 +184,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             onClick={() => onSelectSectionType(sectionType === 'z' ? null : 'z')}
             title="Cắt mặt phẳng độ cao trục Z"
           >
-            <span className="sub-icon">✂</span>
+            <SectionIcon size={15} />
             <span>Z Plane</span>
           </button>
 
@@ -253,121 +253,131 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
       )}
 
       {/* Main Autodesk Bottom Bar */}
-      <div className="autodesk-main-toolbar">
-        <button
-          className="tool-cmd-btn"
-          onClick={onHome}
-          title="Về góc nhìn mặc định: iso, vừa khung toàn bộ mô hình (Home)"
-        >
-          <HomeIcon size={20} />
-          <span className="cmd-label">Home</span>
-        </button>
-
-        <button
-          className="tool-cmd-btn"
-          onClick={onFit}
-          title="Căn vừa đối tượng đang chọn, hoặc toàn bộ mô hình nếu chưa chọn (Fit) — giữ hướng nhìn"
-        >
-          <FitIcon size={20} />
-          <span className="cmd-label">Fit</span>
-        </button>
-
-        <button
-          className={`tool-cmd-btn ${navCommand === 'pan' && !firstPerson ? 'active' : ''}`}
-          onClick={() => { onExitFirstPerson(); onSelectCommand('pan'); }}
-          title="Trượt tịnh tiến khung nhìn (Pan - Chuột trái kéo)"
-        >
-          <PanIcon size={20} />
-          <span className="cmd-label">Pan</span>
-        </button>
-
-        <button
-          className={`tool-cmd-btn ${navCommand === 'zoom' && !firstPerson ? 'active' : ''}`}
-          onClick={() => { onExitFirstPerson(); onSelectCommand('zoom'); }}
-          title="Phóng to / Thu nhỏ (Zoom)"
-        >
-          <ZoomIcon size={20} />
-          <span className="cmd-label">Zoom</span>
-        </button>
-
-        {/* Bản vẽ 2D (sheet/plan): chỉ giữ Home, Fit, Pan, Zoom, Markup — bỏ Orbit, 1st Person, Measure, Section, Explode */}
-        {!is2D && (
-          <>
-          <button
-            className={`tool-cmd-btn ${navCommand === 'orbit' && !firstPerson ? 'active' : ''}`}
-            onClick={() => { onExitFirstPerson(); onSelectCommand('orbit'); }}
-            title="Xoay mô hình (Orbit - Chuột trái kéo)"
-          >
-            <OrbitIcon size={20} />
-            <span className="cmd-label">Orbit</span>
-          </button>
-
-          <button
-            className={`tool-cmd-btn ${firstPerson ? 'active' : ''}`}
-            onClick={onToggleFirstPerson}
-            title="Góc nhìn thứ nhất (1st Person)"
-          >
-            <PersonWalkIcon size={20} />
-            <span className="cmd-label">1st Person</span>
-          </button>
-
-          <button
-            className={`tool-cmd-btn ${navCommand === 'measure' ? 'active' : ''}`}
-            onClick={() => onSelectCommand(navCommand === 'measure' ? 'orbit' : 'measure')}
-            title="Thước đo khoảng cách (Measure)"
-          >
-            <MeasureIcon size={20} />
-            <span className="cmd-label">Measure</span>
-          </button>
-
-          <button
-            className={`tool-cmd-btn ${navCommand === 'section' ? 'active' : ''}`}
-            onClick={() => onSelectCommand(navCommand === 'section' ? 'orbit' : 'section')}
-            title="Mặt phẳng cắt mô hình (Section Plane)"
-          >
-            <SectionIcon size={20} />
-            <span className="cmd-label">Section</span>
-          </button>
-
-          <button
-            className={`tool-cmd-btn ${navCommand === 'explode' ? 'active' : ''}`}
-            onClick={() => onSelectCommand(navCommand === 'explode' ? 'orbit' : 'explode')}
-            title="Bung tách cấu kiện (Explode)"
-          >
-            <ExplodeIcon size={20} />
-            <span className="cmd-label">Explode</span>
-          </button>
-
-          <button
-            className={`tool-cmd-btn ${navCommand === 'view' ? 'active' : ''}`}
-            onClick={() => onSelectCommand(navCommand === 'view' ? 'orbit' : 'view')}
-            title="Chọn nhanh góc nhìn chuẩn (Isometric, Top, Bottom, Left, Right, Front, Back)"
-          >
-            <OrientationCubeIcon dir="iso" size={20} />
-            <span className="cmd-label">Views</span>
-          </button>
-          </>
-        )}
-
-        <button
-          className={`tool-cmd-btn ${navCommand === 'markup' ? 'active' : ''}`}
-          onClick={() => onSelectCommand(navCommand === 'markup' ? 'orbit' : 'markup')}
-          title="Vẽ ghi chú & Đánh dấu (Markup)"
-        >
-          <MarkupIcon size={20} />
-          <span className="cmd-label">Markup</span>
-        </button>
-
-        {onSaveViewpoint && (
+      <div className="dock-groups-row">
+        {/* Nhóm 1: Điều hướng */}
+        <div className="autodesk-main-toolbar dock-group">
           <button
             className="tool-cmd-btn"
-            onClick={onSaveViewpoint}
-            title="Lưu góc nhìn hiện tại (camera, mặt cắt, ẩn/hiện, tô màu, thước đo, bung tách)"
+            onClick={onHome}
+            title="Về góc nhìn mặc định: iso, vừa khung toàn bộ mô hình (Home)"
           >
-            <SaveViewIcon size={20} />
-            <span className="cmd-label">Save View</span>
+            <HomeIcon size={20} />
+            <span className="cmd-label">Home</span>
           </button>
+
+          <button
+            className="tool-cmd-btn"
+            onClick={onFit}
+            title="Căn vừa đối tượng đang chọn, hoặc toàn bộ mô hình nếu chưa chọn (Fit) — giữ hướng nhìn"
+          >
+            <FitIcon size={20} />
+            <span className="cmd-label">Fit</span>
+          </button>
+
+          <button
+            className={`tool-cmd-btn ${navCommand === 'pan' && !firstPerson ? 'active' : ''}`}
+            onClick={() => { onExitFirstPerson(); onSelectCommand('pan'); }}
+            title="Trượt tịnh tiến khung nhìn (Pan - Chuột trái kéo)"
+          >
+            <PanIcon size={20} />
+            <span className="cmd-label">Pan</span>
+          </button>
+
+          <button
+            className={`tool-cmd-btn ${navCommand === 'zoom' && !firstPerson ? 'active' : ''}`}
+            onClick={() => { onExitFirstPerson(); onSelectCommand('zoom'); }}
+            title="Phóng to / Thu nhỏ (Zoom)"
+          >
+            <ZoomIcon size={20} />
+            <span className="cmd-label">Zoom</span>
+          </button>
+
+          {!is2D && (
+            <>
+              <button
+                className={`tool-cmd-btn ${navCommand === 'orbit' && !firstPerson ? 'active' : ''}`}
+                onClick={() => { onExitFirstPerson(); onSelectCommand('orbit'); }}
+                title="Xoay mô hình (Orbit - Chuột trái kéo)"
+              >
+                <OrbitIcon size={20} />
+                <span className="cmd-label">Orbit</span>
+              </button>
+
+              <button
+                className={`tool-cmd-btn ${firstPerson ? 'active' : ''}`}
+                onClick={onToggleFirstPerson}
+                title="Góc nhìn thứ nhất (1st Person)"
+              >
+                <PersonWalkIcon size={20} />
+                <span className="cmd-label">1st Person</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Nhóm 2: Công cụ phân tích 3D */}
+        {!is2D && (
+          <div className="autodesk-main-toolbar dock-group">
+            <button
+              className={`tool-cmd-btn ${navCommand === 'measure' ? 'active' : ''}`}
+              onClick={() => onSelectCommand(navCommand === 'measure' ? 'orbit' : 'measure')}
+              title="Thước đo khoảng cách (Measure)"
+            >
+              <MeasureIcon size={20} />
+              <span className="cmd-label">Measure</span>
+            </button>
+
+            <button
+              className={`tool-cmd-btn ${navCommand === 'section' ? 'active' : ''}`}
+              onClick={() => onSelectCommand(navCommand === 'section' ? 'orbit' : 'section')}
+              title="Mặt phẳng cắt mô hình (Section Plane)"
+            >
+              <SectionIcon size={20} />
+              <span className="cmd-label">Section</span>
+            </button>
+
+            <button
+              className={`tool-cmd-btn ${navCommand === 'explode' ? 'active' : ''}`}
+              onClick={() => onSelectCommand(navCommand === 'explode' ? 'orbit' : 'explode')}
+              title="Bung tách cấu kiện (Explode)"
+            >
+              <ExplodeIcon size={20} />
+              <span className="cmd-label">Explode</span>
+            </button>
+
+            <button
+              className={`tool-cmd-btn ${navCommand === 'view' ? 'active' : ''}`}
+              onClick={() => onSelectCommand(navCommand === 'view' ? 'orbit' : 'view')}
+              title="Chọn nhanh góc nhìn chuẩn (Isometric, Top, Bottom, Left, Right, Front, Back)"
+            >
+              <OrientationCubeIcon dir="iso" size={20} />
+              <span className="cmd-label">Views</span>
+            </button>
+          </div>
         )}
+
+        {/* Nhóm 3: Ghi chú & Lưu góc nhìn */}
+        <div className="autodesk-main-toolbar dock-group">
+          <button
+            className={`tool-cmd-btn ${navCommand === 'markup' ? 'active' : ''}`}
+            onClick={() => onSelectCommand(navCommand === 'markup' ? 'orbit' : 'markup')}
+            title="Vẽ ghi chú & Đánh dấu (Markup)"
+          >
+            <MarkupIcon size={20} />
+            <span className="cmd-label">Markup</span>
+          </button>
+
+          {onSaveViewpoint && (
+            <button
+              className="tool-cmd-btn"
+              onClick={onSaveViewpoint}
+              title="Lưu góc nhìn hiện tại (camera, mặt cắt, ẩn/hiện, tô màu, thước đo, bung tách)"
+            >
+              <SaveViewIcon size={20} />
+              <span className="cmd-label">Save View</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

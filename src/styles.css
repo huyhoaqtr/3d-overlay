@@ -568,7 +568,7 @@ body,
   position: absolute;
   top: 0;
   left: 0;
-  bottom: 56px;
+  bottom: 0;
   width: 260px;
   background: var(--surface-drawer);
   border-right: 1px solid var(--border-color);
@@ -683,7 +683,11 @@ body,
 
 .drawer-scroll-area {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
+  padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
 }
 
 .drawer-empty-state {
@@ -841,22 +845,41 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
+  padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px));
   z-index: 30;
   pointer-events: none;
 }
 
+.dock-groups-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 2px;
+  pointer-events: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.dock-groups-row::-webkit-scrollbar {
+  display: none;
+}
+
 .autodesk-main-toolbar {
-  height: calc(52px + env(safe-area-inset-bottom, 0px));
+  height: 48px;
   background: var(--surface-toolbar);
-  border-top: 1px solid var(--border-color);
-  width: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  width: auto;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 16px env(safe-area-inset-bottom, 0px);
+  gap: 2px;
+  padding: 0 6px;
   pointer-events: auto;
-  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-subbar);
 }
 
 .tool-cmd-btn {
@@ -864,12 +887,12 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 58px;
-  height: 44px;
-  padding: 2px 8px;
+  min-width: 50px;
+  height: 42px;
+  padding: 2px 6px;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 6px;
   color: var(--text-main);
   cursor: pointer;
   transition: all 0.15s ease;
@@ -883,10 +906,10 @@ body,
   background: rgba(255, 255, 255, 0.08);
 }
 
-/* Autodesk Active Pill Highlight */
+/* Autodesk Active Highlight */
 .tool-cmd-btn.active {
   border: 1.5px solid var(--autodesk-blue-active);
-  border-radius: 20px;
+  border-radius: 6px;
   background: var(--autodesk-blue-light);
   color: var(--autodesk-blue-active);
 }
@@ -1090,6 +1113,14 @@ body,
   gap: 14px;
 }
 
+.panel-content.full-height,
+.panel-section.full-height {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .panel-section {
   display: flex;
   flex-direction: column;
@@ -1112,23 +1143,29 @@ body,
   font-size: 12px;
 }
 
+.property-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
 .property-table tr {
   border-bottom: 1px solid var(--border-color);
 }
 
 .property-table td {
-  padding: 7px 4px;
-  vertical-align: top;
+  padding: 6px 4px;
+  vertical-align: middle;
 }
 
 .prop-name {
   color: var(--text-muted);
-  width: 45%;
+  width: 42%;
 }
 
 .prop-value {
   color: var(--text-main);
-  word-break: break-all;
+  word-break: break-word;
 }
 
 .code-badge {
@@ -1142,7 +1179,43 @@ body,
 .panel-actions-wrapper {
   display: flex;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 8px;
+}
+
+.prop-actions-3col {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.prop-actions-color {
+  display: grid;
+  grid-template-columns: 32px 1fr 1fr;
+}
+
+.prop-color-swatch {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.75);
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.prop-color-swatch:hover {
+  border-color: var(--autodesk-blue-active);
+  transform: scale(1.04);
+}
+
+.prop-color-swatch input[type="color"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
 }
 
 .action-btn {
@@ -1151,14 +1224,71 @@ body,
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 6px 8px;
+  height: 32px;
+  padding: 0 6px;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--text-main);
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--surface-header, #fff);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.action-btn:hover {
+  background: var(--autodesk-blue-light);
+  border-color: var(--autodesk-blue-active);
+  color: var(--autodesk-blue-active);
+}
+
+.action-btn.primary {
+  background: var(--autodesk-blue-active, #0696d7);
+  border-color: var(--autodesk-blue-active, #0696d7);
+  color: #fff;
+}
+
+.action-btn.primary:hover {
+  filter: brightness(0.95);
+  color: #fff;
+}
+
+.action-btn.secondary {
+  color: var(--text-muted);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.action-btn.secondary:hover {
+  color: var(--text-main);
+  border-color: var(--border-strong);
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.empty-selection-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(6, 150, 215, 0.08);
+  border: 1px solid rgba(6, 150, 215, 0.22);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-main);
+}
+
+.empty-selection-notice .notice-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--autodesk-blue-active, #0696d7);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.empty-selection-notice p {
+  margin: 0;
 }
 
 .theme-dark .action-btn {
@@ -1194,17 +1324,20 @@ body,
 }
 
 .entity-tree-list {
-  max-height: 380px;
+  flex: 1;
+  min-height: 180px;
   overflow-y: auto;
   border: 1px solid var(--border-color);
   border-radius: 4px;
 }
 
 .tree-node-item {
+  height: 30px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--border-color);
   font-size: 11px;
   color: var(--text-main);
@@ -1324,19 +1457,34 @@ body,
 }
 
 .shortcut-grid {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   font-size: 12px;
 }
 
+.shortcut-item {
+  display: grid;
+  grid-template-columns: 148px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
 .key-combo {
-  font-family: monospace;
-  background: rgba(0, 0, 0, 0.06);
-  padding: 2px 6px;
-  border-radius: 4px;
+  justify-self: start;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  background: rgba(0, 0, 0, 0.05);
+  padding: 3px 8px;
+  border-radius: 5px;
   font-weight: 600;
   border: 1px solid var(--border-color);
+}
+
+.action-desc {
+  color: var(--text-main);
+  line-height: 1.4;
 }
 
 .theme-dark .key-combo {
@@ -1423,18 +1571,15 @@ body,
     font-size: 11.5px;
   }
 
-  /* Toolbar đáy: co giãn linh hoạt, cho phép cuộn ngang nếu thiếu chỗ */
+  /* Toolbar đáy: co giãn linh hoạt */
   .autodesk-main-toolbar {
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    gap: 4px;
-    padding: 0 10px;
+    gap: 2px;
+    padding: 0 6px;
   }
 
   .tool-cmd-btn {
-    min-width: 50px;
-    padding: 2px 6px;
+    min-width: 48px;
+    padding: 2px 5px;
   }
 
   .cmd-label {
@@ -1508,7 +1653,7 @@ body,
 
   .autodesk-side-drawer {
     width: min(320px, 82vw);
-    bottom: 50px;
+    bottom: 0;
     box-shadow: 4px 0 28px rgba(0, 0, 0, 0.3);
     z-index: 26;
   }
@@ -1516,21 +1661,18 @@ body,
   /* Toolbar đáy trên tablet/mobile */
   .autodesk-bottom-bar-wrapper {
     width: 100%;
-    padding: 0;
+    padding: 0 6px calc(6px + env(safe-area-inset-bottom, 0px));
   }
 
   .autodesk-main-toolbar {
-    height: 50px;
-    justify-content: flex-start;
-    padding: 0 8px;
-    gap: 3px;
-    border-top: 1px solid var(--border-color);
-    background: var(--surface-toolbar);
+    height: 46px;
+    padding: 0 5px;
+    gap: 2px;
   }
 
   .tool-cmd-btn {
-    min-width: 48px;
-    height: 42px;
+    min-width: 46px;
+    height: 40px;
     flex-shrink: 0;
   }
 
@@ -1627,13 +1769,13 @@ body,
   /* Side Drawer: mở rộng tối đa vùng cảm ứng */
   .autodesk-side-drawer {
     width: min(300px, 88vw);
-    bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    bottom: 0;
   }
 
   /* Toolbar đáy gọn gàng */
   .autodesk-main-toolbar {
-    height: calc(48px + env(safe-area-inset-bottom, 0px));
-    padding: 0 6px env(safe-area-inset-bottom, 0px);
+    height: 44px;
+    padding: 0 4px;
     gap: 2px;
   }
 
@@ -1643,7 +1785,7 @@ body,
     padding: 1px 4px;
   }
 
-  .tool-cmd-btn svg {
+  .tool-cmd-btn > svg {
     width: 17px;
     height: 17px;
   }
@@ -1932,50 +2074,21 @@ body,
 }
 
 /* ==================== MARKUP TOOLBAR & POPOVERS ==================== */
-.markup-bar-wrapper {
-  padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px));
-}
-
-.markup-groups-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  overflow-x: auto;
-  padding: 2px;
-  pointer-events: auto;
-}
-
-.markup-group {
-  width: auto;
-  flex-shrink: 0;
-  height: 48px;
-  padding: 0 6px;
-  gap: 2px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  box-shadow: var(--shadow-subbar);
-}
-
-.markup-group .tool-cmd-btn {
-  min-width: 50px;
-  height: 42px;
-  padding: 2px 6px;
-  border-radius: 6px;
-}
-
 .tool-cmd-btn.has-caret {
   position: relative;
-  padding-right: 14px;
+  padding: 2px 14px 2px 6px;
 }
 
 .markup-caret {
   position: absolute;
   top: 4px;
-  right: 5px;
-  font-size: 11px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
-  opacity: 0.75;
+  opacity: 0.7;
+  pointer-events: none;
 }
 
 .markup-popover {
@@ -1984,6 +2097,7 @@ body,
   border-radius: 8px;
   box-shadow: var(--shadow-subbar);
   padding: 10px 12px;
+  margin-bottom: 8px;
   pointer-events: auto;
 }
 
@@ -2086,6 +2200,110 @@ body,
   background: rgba(255, 255, 255, 0.9);
   font-weight: 600;
   outline: none;
+}
+
+/* ==================== SETTINGS PANEL CONTROLS ==================== */
+.theme-toggle-inline {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid var(--border-color);
+}
+
+.theme-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted, #64748b);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.theme-choice-btn.active {
+  background: var(--surface-header, #fff);
+  color: var(--autodesk-blue-active, #0696d7);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.slider-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.slider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.control-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-main);
+}
+
+.slider-value {
+  font-size: 12px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--autodesk-blue-active, #0696d7);
+  background: rgba(6, 150, 215, 0.1);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.panel-range-slider {
+  width: 100%;
+  accent-color: var(--autodesk-blue-active, #0696d7);
+  cursor: pointer;
+  margin: 2px 0;
+}
+
+.slider-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.slider-hint {
+  font-size: 11px;
+  color: var(--text-muted, #64748b);
+}
+
+.slider-reset-btn {
+  padding: 3px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--surface-header, #fff);
+  color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.slider-reset-btn:hover {
+  border-color: var(--autodesk-blue-active, #0696d7);
+  color: var(--autodesk-blue-active, #0696d7);
 }
 
 .explode-sub-toolbar { gap: 12px; padding: 8px 14px; }

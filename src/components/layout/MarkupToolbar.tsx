@@ -7,6 +7,7 @@ import {
   type MarkupTool,
 } from '../../types/markup';
 import {
+  ChevronDownIcon,
   CloseIcon,
   MarkupArrowIcon,
   MarkupClearIcon,
@@ -85,7 +86,7 @@ export const MarkupToolbar: React.FC<MarkupToolbarProps> = ({
     setPopover(cur => (cur === p ? null : p));
 
   return (
-    <div className="autodesk-bottom-bar-wrapper markup-bar-wrapper">
+    <div className="autodesk-bottom-bar-wrapper">
       {/* Popovers */}
       {popover === 'width' && (
         <div className="markup-popover markup-width-popover">
@@ -171,9 +172,9 @@ export const MarkupToolbar: React.FC<MarkupToolbarProps> = ({
         </div>
       )}
 
-      <div className="markup-groups-row">
+      <div className="dock-groups-row">
         {/* Nhóm 1: Điều hướng & Chọn */}
-        <div className="autodesk-main-toolbar markup-group">
+        <div className="autodesk-main-toolbar dock-group">
           <button className={`tool-cmd-btn ${tool === 'pan' ? 'active' : ''}`} onClick={() => onSelectTool('pan')} title="Pan">
             <PanIcon size={20} />
             <span className="cmd-label">Pan</span>
@@ -191,7 +192,7 @@ export const MarkupToolbar: React.FC<MarkupToolbarProps> = ({
         </div>
 
         {/* Nhóm 2: Công cụ vẽ */}
-        <div className="autodesk-main-toolbar markup-group">
+        <div className="autodesk-main-toolbar dock-group">
           <button className={`tool-cmd-btn ${tool === 'pen' ? 'active' : ''}`} onClick={() => onSelectTool('pen')} title="Vẽ tự do">
             <MarkupPenIcon size={20} />
             <span className="cmd-label">Pen</span>
@@ -224,21 +225,27 @@ export const MarkupToolbar: React.FC<MarkupToolbarProps> = ({
         </div>
 
         {/* Nhóm 3: Kiểu nét, màu & xoá */}
-        <div className="autodesk-main-toolbar markup-group">
+        <div className="autodesk-main-toolbar dock-group">
           <button className={`tool-cmd-btn has-caret ${popover === 'width' ? 'active' : ''}`} onClick={() => togglePop('width')} title="Độ dày nét">
             <MarkupWidthIcon size={20} />
             <span className="cmd-label">Width</span>
-            <span className="markup-caret">{popover === 'width' ? '⌄' : '⌃'}</span>
+            <span className="markup-caret">
+              <ChevronDownIcon size={11} style={{ transform: popover === 'width' ? undefined : 'rotate(180deg)', transition: 'transform 0.15s' }} />
+            </span>
           </button>
           <button className={`tool-cmd-btn has-caret ${popover === 'lineType' ? 'active' : ''}`} onClick={() => togglePop('lineType')} title="Kiểu nét">
             <MarkupLineTypeIcon size={20} />
             <span className="cmd-label">Line Type</span>
-            <span className="markup-caret">{popover === 'lineType' ? '⌄' : '⌃'}</span>
+            <span className="markup-caret">
+              <ChevronDownIcon size={11} style={{ transform: popover === 'lineType' ? undefined : 'rotate(180deg)', transition: 'transform 0.15s' }} />
+            </span>
           </button>
           <button className={`tool-cmd-btn has-caret ${popover === 'color' ? 'active' : ''}`} onClick={() => togglePop('color')} title="Màu nét">
             <MarkupColorIcon size={20} style={{ color: style.color === '#ffffff' ? undefined : style.color }} />
             <span className="cmd-label">Color</span>
-            <span className="markup-caret">{popover === 'color' ? '⌄' : '⌃'}</span>
+            <span className="markup-caret">
+              <ChevronDownIcon size={11} style={{ transform: popover === 'color' ? undefined : 'rotate(180deg)', transition: 'transform 0.15s' }} />
+            </span>
           </button>
           <button className="tool-cmd-btn" disabled={!hasSelection} onClick={onDeleteSelected} style={{ opacity: hasSelection ? 1 : 0.4 }} title="Xoá markup đang chọn">
             <MarkupDeleteIcon size={20} />
@@ -251,7 +258,7 @@ export const MarkupToolbar: React.FC<MarkupToolbarProps> = ({
         </div>
 
         {/* Nhóm 4: Lưu View & Đóng */}
-        <div className="autodesk-main-toolbar markup-group">
+        <div className="autodesk-main-toolbar dock-group">
           <button className="tool-cmd-btn" onClick={onSaveViewpoint} title="Lưu góc nhìn & markup hiện tại">
             <SaveViewIcon size={20} />
             <span className="cmd-label">Save View</span>
