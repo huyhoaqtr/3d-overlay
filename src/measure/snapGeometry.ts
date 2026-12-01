@@ -25,7 +25,7 @@ export interface SnapLayer {
 }
 
 const COPLANAR_COS_THRESHOLD = Math.cos((5 * Math.PI) / 180);
-const DEFAULT_SNAP_RADIUS_PX = 20;
+const DEFAULT_SNAP_RADIUS_PX = 8;
 
 const _proj = new THREE.Vector3();
 const _vA = new THREE.Vector3();

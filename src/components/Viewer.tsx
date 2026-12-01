@@ -454,6 +454,15 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
 
     let interacting = false;
     let idleTimer: number | null = null;
+    let measureCooldownUntil = 0;
+    let measureResumeTimer: number | null = null;
+    let lastHoverPos: { x: number; y: number } | null = null;
+    const clearMeasureResumeTimer = () => {
+      if (measureResumeTimer != null) {
+        clearTimeout(measureResumeTimer);
+        measureResumeTimer = null;
+      }
+    };
     const setActiveCamera = (next: THREE.PerspectiveCamera | THREE.OrthographicCamera) => {
       if (camera === next) return;
       camera = next;
@@ -650,6 +659,14 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       idleTimer = null;
       if (!interacting) return;
       interacting = false;
+      measureCooldownUntil = performance.now() + 100;
+      clearMeasureResumeTimer();
+      measureResumeTimer = window.setTimeout(() => {
+        measureResumeTimer = null;
+        if (measure.isArmed && !interacting && !anim && !rollAnim && lastHoverPos) {
+          measure.handleMove(lastHoverPos.x, lastHoverPos.y);
+        }
+      }, 100);
       const dpr = Math.min(window.devicePixelRatio, 2);
       if (renderer.getPixelRatio() !== dpr) {
         renderer.setPixelRatio(dpr);
@@ -659,6 +676,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     };
     const beginInteraction = (autoEndMs?: number) => {
       if (idleTimer != null) { clearTimeout(idleTimer); idleTimer = null; }
+      clearMeasureResumeTimer();
       if (!interacting) {
         interacting = true;
         if (measure.isArmed) measure.handleLeave();
@@ -879,11 +897,21 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
         dom.style.cursor = measure.isArmed ? 'crosshair' : '';
       }
 
-      if (measure.isArmed && !interacting && e.buttons === 0 && !anim && !rollAnim) {
+      lastHoverPos = { x, y };
+      if (
+        measure.isArmed &&
+        !interacting &&
+        e.buttons === 0 &&
+        !anim &&
+        !rollAnim &&
+        performance.now() >= measureCooldownUntil
+      ) {
         measure.handleMove(x, y);
       }
     };
     const onLeave = () => {
+      lastHoverPos = null;
+      clearMeasureResumeTimer();
       if (measure.isArmed) measure.handleLeave();
     };
     dom.addEventListener('pointermove', onMove);
@@ -950,6 +978,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
       }
 
       if (measure.isArmed) {
+        clearMeasureResumeTimer();
         measure.handleClick(x, y, 1);
         return;
       }
@@ -1097,6 +1126,7 @@ const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(
     if (import.meta.env.DEV) (window as unknown as { __viewer?: unknown }).__viewer = c;
     return () => {
       if (idleTimer != null) clearTimeout(idleTimer);
+      clearMeasureResumeTimer();
       renderer.setAnimationLoop(null);
       ro.disconnect();
       window.removeEventListener('keydown', onKey);

@@ -283,13 +283,7 @@ export class MeasureManager {
       previewAppended = true;
     }
 
-    const hasEdgePreview =
-      !path.finished &&
-      path.previewSnapped &&
-      path.previewSnapType === 'edge' &&
-      path.previewEdge !== null;
-
-    if (displayPoints.length < 2 && !hasEdgePreview) {
+    if (displayPoints.length < 2) {
       this.removePathOverlay(path);
       return;
     }
@@ -315,27 +309,6 @@ export class MeasureManager {
     svg.replaceChildren();
 
     const frame = this.getCameraFrame(camera);
-
-    if (hasEdgePreview && path.previewEdge) {
-      const [ea, eb] = path.previewEdge;
-      const pa = this.projectPoint(camera, width, height, ea, frame);
-      const pb = this.projectPoint(camera, width, height, eb, frame);
-      if (pa && pb) {
-        const edgeLine = document.createElementNS(SVG_NS, 'line');
-        edgeLine.setAttribute('x1', `${pa.x}`);
-        edgeLine.setAttribute('y1', `${pa.y}`);
-        edgeLine.setAttribute('x2', `${pb.x}`);
-        edgeLine.setAttribute('y2', `${pb.y}`);
-        edgeLine.setAttribute('stroke', '#f59e0b');
-        edgeLine.setAttribute('stroke-width', '3');
-        edgeLine.setAttribute('stroke-opacity', '0.85');
-        edgeLine.setAttribute('stroke-linecap', 'round');
-        svg.appendChild(edgeLine);
-      }
-    }
-
-    if (displayPoints.length < 2) return;
-
     const projected = displayPoints.map(p => this.projectPoint(camera, width, height, p, frame));
 
     for (let i = 1; i < projected.length; i++) {
