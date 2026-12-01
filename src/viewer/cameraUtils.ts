@@ -36,6 +36,7 @@ export function setActiveCamera(c: ViewerContext, next: ViewerCamera) {
   c.camera = next;
   next.add(c.lights.ambient, c.lights.main);
   c.controls.object = next;
+  c.onCameraChange?.(next);
 }
 
 /** Dynamic near plane (chỉ perspective): giữ Early-Z khi nhìn xa và hạ near xuống khi soi cận cảnh. */

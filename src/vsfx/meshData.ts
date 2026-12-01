@@ -257,6 +257,47 @@ export function edgesPruned(pos: Float32Array): Float32Array {
   return pruneCoplanarEdgesFast(pos, edgesFromTriangles(pos, 25).all);
 }
 
+/** Kính trắng nằm trong khung (cửa sổ IFC dạng INSERT như factory.vsfx: `OdIfcRepresentationMap`, mọi shell cùng màu ffffff/dcdcdc nên
+ *  heuristic màu không nhận ra). Một shell được coi là LÁ KÍNH khi: là tấm hộp rất mỏng (hộp ≤ 8 đỉnh, dày ≤ 5.5 mm, hai chiều kia ≥ 300 mm và ≤ 2 500 mm, dài ≥ 50 × dày; chặn tấm cao 2.6 m 6 mm của mp.vsfx — lá cửa, không phải ô cửa sổ),
+ *  màu trung tính SÁNG (3 kênh chênh ≤ 24 và kênh thấp nhất ≥ c0), VÀ trong cùng part có shell khác dày hơn mà hộp bao của nó chứa trọn tấm này,
+ *  rộng hơn ≥ 10 mm mỗi chiều dài (= khung ôm quanh kính). Ngưỡng chặt có chủ ý: thử trên các file IFC mẫu, nới dày tới 8 mm hay
+ *  bỏ điều kiện màu thì lá cửa gỗ (file_16: tấm 825×8×1797 màu d3c7ab trong IfcDoor) và tấm 6 mm của mp.vsfx cũng bị coi là kính.
+ *  Chỉ xét part ≤ 64 shell (tránh O(n²)). Kết quả lưu theo part. */
+const framedPaneCache = new WeakMap<object, Set<Shell>>();
+export function framedPanes(part: { shells: Shell[]; color?: number }, unitMM: number): Set<Shell> {
+  const hit = framedPaneCache.get(part);
+  if (hit) return hit;
+  const out = new Set<Shell>();
+  framedPaneCache.set(part, out);
+  const shells = part.shells;
+  if (shells.length < 2 || shells.length > 64) return out;
+  const col = part.color ?? 0, cr = (col >> 16) & 255, cg = (col >> 8) & 255, cb = col & 255;
+  if (Math.max(cr, cg, cb) - Math.min(cr, cg, cb) > 24 || Math.min(cr, cg, cb) < 0xc0) return out;   // chỉ màu trung tính sáng (trắng / xám nhạt)
+  const boxes = shells.map(sh => {
+    const v = sh.verts, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < v.length; k += 3) for (let d = 0; d < 3; d++) { const x = v[k + d] * unitMM; if (x < b[d]) b[d] = x; if (x > b[3 + d]) b[3 + d] = x; }
+    return b;
+  });
+  const tol = 1;                                      // mm
+  for (let i = 0; i < shells.length; i++) {
+    if (shells[i].line || shells[i].text || shells[i].verts.length > 8 * 3) continue;   // lá kính là HỘP đơn giản (≤ 8 đỉnh); loại đĩa/mặt bích tròn nhiều đỉnh
+    const a = boxes[i], ext = [a[3] - a[0], a[4] - a[1], a[5] - a[2]];
+    const order = [0, 1, 2].sort((x, y) => ext[x] - ext[y]);
+    const t = ext[order[0]], big1 = ext[order[1]], big2 = ext[order[2]];
+    if (!(t > 0 && t <= 5.5 && big1 >= 300 && big2 <= 2500 && t * 50 <= big2)) continue;
+    for (let j = 0; j < shells.length; j++) {
+      if (j === i || shells[j].line || shells[j].text) continue;
+      const f = boxes[j];
+      if ([0, 1, 2].some(d => f[d] > a[d] + tol || f[3 + d] < a[3 + d] - tol)) continue;                 // hộp khung phải chứa hộp kính
+      if (f[3 + order[0]] - f[order[0]] < t * 2) continue;                                                // khung dày hơn kính
+      if (f[3 + order[1]] - f[order[1]] < big1 + 10 || f[3 + order[2]] - f[order[2]] < big2 + 10) continue; // và rộng hơn ≥ 10 mm mỗi chiều
+      out.add(shells[i]);
+      break;
+    }
+  }
+  return out;
+}
+
 export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
   const r = color >> 16 & 255, g = color >> 8 & 255, b = color & 255;
   // xanh rõ (B > R + 40), hoặc kính nhạt ngả cyan (G, B đều > R: fbffff của mặt bàn kính #110 trong file_13, dae3e0 — gần trắng nên B − R chỉ 4–6)
@@ -744,7 +785,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           }
           continue;
         }
-        const glass = glassOn && !debugColors && (alpha >= 0 || isGlass(part.color, sh, unitMM));
+        const glass = glassOn && !debugColors && (alpha >= 0 || isGlass(part.color, sh, unitMM) || framedPanes(part, unitMM).has(sh));
         const faceColors = debugColors ? null : sh.faceColors;
         const tri = triangulateShell(sh), out = buckets[faceColors ? 'faceCol' : glass ? 'glass' : 'opaque'];
         const triFace = sh.triFace ?? [];

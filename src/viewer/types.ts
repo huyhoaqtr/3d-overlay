@@ -138,6 +138,8 @@ export interface ViewerContext {
   orthoCamera: THREE.OrthographicCamera;
   lights: ViewerLights;
   setActiveCamera: (cam: ViewerCamera) => void;
+  /** gọi sau khi đổi camera đang dùng — nối với `state.camera` của React Three Fiber */
+  onCameraChange?: (cam: ViewerCamera) => void;
   controls: OrbitControls;
   invalidate: () => void;
   state: ViewerState;

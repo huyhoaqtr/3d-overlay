@@ -9,10 +9,11 @@ export interface FpsBadge {
 }
 
 /**
- * Vòng lặp vẽ (render-on-demand): mỗi khung cập nhật FPS, mô phỏng 1st Person, hoạt ảnh góc nhìn / damping của OrbitControls;
- * chỉ dựng lại cảnh khi `state.dirty`. Sau khi dựng: nét viền theo khoảng cách, lớp đo, minimap, ViewCube.
+ * Một bước của vòng lặp vẽ (render-on-demand), được `useFrame` của React Three Fiber gọi mỗi khung: cập nhật FPS, mô phỏng
+ * 1st Person, hoạt ảnh góc nhìn / damping của OrbitControls; chỉ dựng lại cảnh khi `state.dirty`. Sau khi dựng: nét viền theo
+ * khoảng cách, lớp đo, minimap, ViewCube. (R3F chỉ tắt vẽ tự động khi có `useFrame` ưu tiên > 0, nên dựng cảnh ở đây.)
  */
-export function createRenderLoop(c: ViewerContext, fps: FpsBadge, callbacks: () => ViewerCallbacks) {
+export function createFrameTick(c: ViewerContext, fps: FpsBadge, callbacks: () => ViewerCallbacks) {
   const { renderer, scene, cubeNav, measure, state } = c;
   let lastAlignedFace: string | null = null;
 
@@ -37,8 +38,7 @@ export function createRenderLoop(c: ViewerContext, fps: FpsBadge, callbacks: () 
     lastFpsTime = now;
   };
 
-  renderer.setAnimationLoop(() => {
-    const now = performance.now();
+  return (now: number) => {
     updateFps(now);
 
     if (state.fpActive) c.firstPerson.step(now);
@@ -70,11 +70,5 @@ export function createRenderLoop(c: ViewerContext, fps: FpsBadge, callbacks: () 
       lastAlignedFace = currentAligned;
       callbacks().onFaceAlignedChange?.(currentAligned);
     }
-  });
-
-  return {
-    dispose() {
-      renderer.setAnimationLoop(null);
-    },
   };
 }

@@ -1,64 +1,75 @@
+import type * as THREE from 'three';
 import { MeasureManager } from '../measure/measureManager';
 import { setActiveCamera } from './cameraUtils';
-import { createBase } from './createBase';
+import { createRig } from './createRig';
 import { createFirstPerson } from './firstPerson/controller';
+import { createFrameTick, type FpsBadge } from './frameTick';
 import { createInteraction } from './interaction';
 import { createKeyboardShortcuts } from './keyboard';
-import { createRenderLoop, type FpsBadge } from './renderLoop';
 import { createSectionCaps } from './sectionCaps';
 import type { SelectionApi } from './selectionApi';
-import type { ViewerCallbacks, ViewerContext, ViewerHandle } from './types';
+import type { ViewerCallbacks, ViewerCamera, ViewerContext, ViewerHandle } from './types';
 import { createViewAnimations } from './viewAnimations';
 import { createWheelZoom } from './wheelZoom';
 
 export interface ViewerEngineOptions {
-  /** phần tử chứa canvas (renderer.domElement chèn vào đầu) */
-  el: HTMLDivElement;
+  /** renderer + scene do React Three Fiber tạo (engine không tự tạo/huỷ renderer) */
+  gl: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  /** phần tử chứa canvas: nơi gắn các lớp phủ DOM (minimap, nhãn tốc độ, khung chọn) */
+  host: HTMLDivElement;
   /** lớp phủ SVG/DOM của Measure */
   measureEl: HTMLDivElement;
   fps: FpsBadge;
   selection: SelectionApi;
   callbacks: () => ViewerCallbacks;
   getHandle: () => ViewerHandle;
+  /** đổi camera mặc định của R3F (state.camera) khi engine chuyển ortho <-> perspective */
+  setCamera: (cam: ViewerCamera) => void;
 }
 
 export interface ViewerEngine {
   ctx: ViewerContext;
+  /** một khung hình (gọi từ `useFrame`) */
+  tick(now: number): void;
+  /** kích thước canvas đổi (px CSS) */
+  resize(w: number, h: number): void;
   dispose(): void;
 }
 
 /**
- * Dựng toàn bộ engine Three.js của Viewer (không phụ thuộc React): scene + camera + controls, nắp mặt cắt, hoạt ảnh góc nhìn,
- * 1st Person, tương tác chuột / bàn phím / con lăn và vòng lặp vẽ. Mỗi module nhận cùng một `ViewerContext`.
+ * Engine của Viewer, chạy BÊN TRONG `<Canvas>` của React Three Fiber (renderer, scene, vòng lặp, kích thước do R3F quản):
+ * camera + controls, nắp mặt cắt, hoạt ảnh góc nhìn, 1st Person, tương tác chuột / bàn phím / con lăn. Mỗi module nhận cùng
+ * một `ViewerContext`. Không phụ thuộc React.
  */
 export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
-  const { el, measureEl, fps, selection, callbacks, getHandle } = opts;
-  const base = createBase(el);
-  const { renderer, perspCamera, orthoCamera, cubeNav } = base;
-  const dom = renderer.domElement;
+  const { gl, scene, host, measureEl, fps, selection, callbacks, getHandle, setCamera } = opts;
+  const rig = createRig(gl, scene, host);
+  const { perspCamera, orthoCamera, cubeNav } = rig;
 
   const c = {
-    el,
-    renderer: base.renderer,
-    scene: base.scene,
-    camera: base.camera,
+    el: host,
+    renderer: gl,
+    scene,
+    camera: rig.camera,
     perspCamera,
     orthoCamera,
-    lights: base.lights,
-    controls: base.controls,
+    lights: rig.lights,
+    controls: rig.controls,
     state: { dirty: true, anim: null, rollAnim: null, lastUIActionTime: 0, fpActive: false, fpScale: 1 },
-    world: base.world,
+    world: rig.world,
     anchored: false,
     layers: new Map(),
     active: null,
     size: [1, 1],
     modelRadius: 50,
     cubeNav,
-    capGroup: base.capGroup,
+    capGroup: rig.capGroup,
   } as unknown as ViewerContext;   // các trường còn lại (invalidate, measure, snapView…) gán ngay bên dưới
 
   c.invalidate = () => { c.state.dirty = true; };
   c.setActiveCamera = cam => setActiveCamera(c, cam);
+  c.onCameraChange = setCamera;
 
   c.measure = new MeasureManager(
     measureEl,
@@ -83,11 +94,14 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
 
   c.firstPerson = createFirstPerson(c);
 
-  // ---- kích thước
-  const resize = () => {
-    const w = el.clientWidth || 1, h = el.clientHeight || 1;
+  const interaction = createInteraction(c, selection);
+  const wheel = createWheelZoom(c, interaction);
+  const keyboard = createKeyboardShortcuts(c, getHandle);
+  const frameTick = createFrameTick(c, fps, callbacks);
+
+  /** kích thước đổi: khung nhìn hai camera, ViewCube, độ phân giải đường viền của từng layer */
+  const resize = (w: number, h: number) => {
     const aspect = w / h;
-    renderer.setSize(w, h);
     perspCamera.aspect = aspect;
     perspCamera.updateProjectionMatrix();
     const halfH = orthoCamera.top;
@@ -99,33 +113,23 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     for (const l of c.layers.values()) l.selection.setResolution(w, h);
     c.invalidate();
   };
-  const ro = new ResizeObserver(resize);
-  ro.observe(el);
-  resize();
-
-  // ---- tương tác + vòng lặp vẽ
-  const interaction = createInteraction(c, selection);
-  const wheel = createWheelZoom(c, interaction);
-  const keyboard = createKeyboardShortcuts(c, getHandle);
-  const loop = createRenderLoop(c, fps, callbacks);
 
   // Hook gỡ lỗi (chỉ dev): điều khiển camera / chọn object từ console
   if (import.meta.env.DEV) (window as unknown as { __viewer?: unknown }).__viewer = c;
 
   return {
     ctx: c,
+    tick: frameTick,
+    resize,
     dispose() {
       interaction.dispose();
-      loop.dispose();
-      ro.disconnect();
       keyboard.dispose();
       wheel.dispose();
       c.firstPerson.dispose();
       c.measure.dispose();
       caps.clear();
       for (const l of c.layers.values()) { l.selection.dispose(); l.model.dispose(); }
-      base.dispose();
-      el.removeChild(dom);
+      rig.dispose();
     },
   };
 }

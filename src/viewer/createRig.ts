@@ -4,10 +4,9 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { CubeNavigator } from '../components/viewport/cubeNavigator';
 import type { ViewerCamera, ViewerLights } from './types';
 
-/** Các đối tượng Three.js nền: renderer, scene, hai camera, OrbitControls, đèn, nhóm `world`, ViewCube. */
-export interface ViewerBase {
-  renderer: THREE.WebGLRenderer;
-  scene: THREE.Scene;
+/** Các đối tượng Three.js nền của khung nhìn, dựng trên renderer + scene do React Three Fiber cấp:
+ *  hai camera, OrbitControls, đèn gắn camera, môi trường IBL, nhóm `world`, nhóm nắp mặt cắt, ViewCube. */
+export interface ViewerRig {
   perspCamera: THREE.PerspectiveCamera;
   orthoCamera: THREE.OrthographicCamera;
   /** camera đang dùng lúc khởi tạo (mặc định orthographic; 1st Person dùng perspective) */
@@ -20,35 +19,26 @@ export interface ViewerBase {
   dispose(): void;
 }
 
-export function createBase(el: HTMLDivElement): ViewerBase {
-  const renderer = new THREE.WebGLRenderer({
-    antialias: true,
-    powerPreference: 'high-performance',
-  });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  el.insertBefore(renderer.domElement, el.firstChild);
-
-  const scene = new THREE.Scene();
+export function createRig(gl: THREE.WebGLRenderer, scene: THREE.Scene, host: HTMLElement): ViewerRig {
   const perspCamera = new THREE.PerspectiveCamera(40, 1, 0.25, 1e6);
   const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e5, 1e5);
+  // R3F không được tự cập nhật khung nhìn camera khi đổi kích thước: engine tự quản (resize trong engine.ts)
+  (perspCamera as { manual?: boolean }).manual = true;
+  (orthoCamera as { manual?: boolean }).manual = true;
   const camera: ViewerCamera = orthoCamera; // mặc định orthographic; 1st Person dùng perspective
-  const controls = new OrbitControls(camera, renderer.domElement);
+  const controls = new OrbitControls(camera, gl.domElement);
   controls.enableDamping = true;
   controls.minDistance = 0.01;
   controls.screenSpacePanning = true;
 
-  // Phối sáng: môi trường studio (IBL) cho độ chuyển sắc mềm + đèn chính ấm từ một phía (tạo tương phản mặt sáng/tối)
-  // + đèn phụ lạnh phía đối diện (giữ mặt khuất không bị bẩn/xám) + bán cầu nhẹ.
+  // Phối sáng: môi trường studio (IBL) cho độ chuyển sắc mềm + đèn bán cầu (JSX trong ViewerScene) + đèn môi trường và
+  // đèn định hướng gắn vào camera (~60°), nên mặt đang nhìn luôn được chiếu sáng, không phụ thuộc hướng xoay model.
+  // Cường độ hạ so với mặc định của three-gltf-viewer (0.3 / 0.8π): vật liệu IFC/Revit vốn nhạt, giữ nguyên thì trắng bị cháy.
   scene.add(perspCamera);
   scene.add(orthoCamera);
-  const pmrem = new THREE.PMREMGenerator(renderer);
+  const pmrem = new THREE.PMREMGenerator(gl);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = envTex;
-  // Theo three-gltf-viewer: RoomEnvironment + đèn môi trường + đèn định hướng gắn vào camera (~60°), nên mặt đang nhìn
-  // luôn được chiếu sáng, không phụ thuộc hướng xoay model. Cường độ hạ so với mặc định của họ (0.3 / 0.8π):
-  // vật liệu IFC/Revit vốn nhạt, giữ nguyên thì trắng bị cháy (đã so bằng mắt trên file_4).
-  const hemi = new THREE.HemisphereLight(0xffffff, 0xf1f5f9, 2.1);
-  scene.add(hemi);
   const ambient = new THREE.AmbientLight(0xffffff, 1.1);
   const main = new THREE.DirectionalLight(0xffffff, 1.15);
   main.position.set(0.5, 0, 0.866);
@@ -60,21 +50,22 @@ export function createBase(el: HTMLDivElement): ViewerBase {
   const capGroup = new THREE.Group();
   scene.add(capGroup);
 
-  renderer.localClippingEnabled = true;
+  gl.localClippingEnabled = true;
 
   const cubeNav = new CubeNavigator();
-  cubeNav.setViewportSize(el.clientWidth || window.innerWidth, el.clientHeight || window.innerHeight);
+  cubeNav.setViewportSize(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight);
 
   return {
-    renderer, scene, perspCamera, orthoCamera, camera, controls,
+    perspCamera, orthoCamera, camera, controls,
     lights: { ambient, main },
     world, capGroup, cubeNav,
     dispose() {
       controls.dispose();
       cubeNav.dispose();
+      scene.remove(perspCamera, orthoCamera, world, capGroup);
+      if (scene.environment === envTex) scene.environment = null;
       envTex.dispose();
       pmrem.dispose();
-      renderer.dispose();
     },
   };
 }

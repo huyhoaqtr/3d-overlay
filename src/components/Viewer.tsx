@@ -1,18 +1,20 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import { Canvas } from '@react-three/fiber';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { createViewerEngine } from '../viewer/engine';
 import { createViewerHandle } from '../viewer/handle';
 import { syncLayers } from '../viewer/layerSync';
 import { applyNavMode } from '../viewer/navMode';
+import { ViewerScene } from '../viewer/r3f/ViewerScene';
 import { createSelectionApi } from '../viewer/selectionApi';
 import type { ViewerCallbacks, ViewerContext, ViewerHandle, ViewerProps } from '../viewer/types';
 
 export type { ViewLayer, ViewerHandle } from '../viewer/types';
 
-/* Khung nhìn Three.js. Engine (renderer/camera/controls, tương tác, 1st Person, minimap…) nằm ở `src/viewer/` và chỉ được tạo một
- * lần khi mount; component này nối props React vào engine bằng các effect nhỏ. Mỗi file là một layer (SceneModel riêng), tất cả
- * quy về mét trong một gốc chung để chồng lên nhau. Chọn xuyên mọi layer (giao điểm gần nhất). Chỉ render khi có thay đổi
- * (camera, kích thước, tùy chọn, chọn/ẩn) nên lúc đứng yên GPU nghỉ. */
+/* Khung nhìn Three.js trên React Three Fiber. `<Canvas>` (R3F) lo renderer, kích thước và vòng lặp; engine của Viewer
+ * (camera/controls, tương tác, 1st Person, minimap…) nằm ở `src/viewer/`, chạy trong `ViewerScene` bên dưới Canvas và báo
+ * ngữ cảnh `ViewerContext` ra đây (`onEngine`). Các effect nhỏ dưới đây nối props React vào ngữ cảnh đó.
+ * Mỗi file là một layer (SceneModel riêng), tất cả quy về mét trong một gốc chung để chồng lên nhau. Chọn xuyên mọi layer
+ * (giao điểm gần nhất). Chỉ dựng lại cảnh khi có thay đổi (camera, kích thước, tùy chọn, chọn/ẩn) nên lúc đứng yên GPU nghỉ. */
 const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   {
     layers,
@@ -33,11 +35,15 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   },
   ref,
 ) {
-  const mountRef = useRef<HTMLDivElement>(null);
-  const measureLayerRef = useRef<HTMLDivElement>(null);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [measureEl, setMeasureEl] = useState<HTMLDivElement | null>(null);
   const fpsRef = useRef<HTMLSpanElement>(null);
   const fpsDotRef = useRef<HTMLSpanElement>(null);
+
+  // ngữ cảnh engine: ref cho các getter (handle, chọn), state để effect chạy lại khi engine sẵn sàng
   const ctx = useRef<ViewerContext | null>(null);
+  const [engine, setEngine] = useState<ViewerContext | null>(null);
+  const onEngine = useCallback((c: ViewerContext | null) => { ctx.current = c; setEngine(c); }, []);
 
   // callback giữ trong ref để đổi callback không làm dựng lại scene
   const cbs = useRef<ViewerCallbacks>({});
@@ -47,106 +53,96 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   const handle = useMemo(() => createViewerHandle(() => ctx.current, selection), [selection]);
   useImperativeHandle(ref, () => handle, [handle]);
 
-  // --- khởi tạo / dọn dẹp engine
-  useEffect(() => {
-    const el = mountRef.current;
-    const measureEl = measureLayerRef.current;
-    if (!el || !measureEl) return;
-    const engine = createViewerEngine({
-      el,
-      measureEl,
-      fps: { text: fpsRef.current, dot: fpsDotRef.current },
-      selection,
-      callbacks: () => cbs.current,
-      getHandle: () => handle,
-    });
-    ctx.current = engine.ctx;
-    return () => {
-      engine.dispose();
-      ctx.current = null;
-    };
-  }, [selection, handle]);
+  const fps = useMemo(() => ({
+    get text() { return fpsRef.current; },
+    get dot() { return fpsDotRef.current; },
+  }), []);
+  const getCallbacks = useCallback(() => cbs.current, []);
+  const getHandle = useCallback(() => handle, [handle]);
 
   // --- tương phản (bộ lọc trên canvas: áp lên cả cạnh/kính, không cần dựng lại cảnh)
   useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    c.renderer.domElement.style.filter = contrast === 1 ? '' : `contrast(${contrast})`;
-  }, [contrast]);
-
-  // --- nền
-  useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    c.scene.background = new THREE.Color(light ? 0xffffff : 0x1b1e24);
-    c.invalidate();
-  }, [light]);
+    if (!engine) return;
+    engine.renderer.domElement.style.filter = contrast === 1 ? '' : `contrast(${contrast})`;
+  }, [engine, contrast]);
 
   // --- đồng bộ layer: tạo / thay / gỡ SceneModel theo (key, data); cập nhật hiện/ẩn
   useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    syncLayers(c, layers, edges, selection, () => cbs.current);
-  }, [layers, edges, selection]);
+    if (!engine) return;
+    syncLayers(engine, layers, edges, selection, getCallbacks);
+  }, [engine, layers, edges, selection, getCallbacks]);
 
   // --- tô sáng cả model của file được chọn tên
   useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    for (const l of c.layers.values()) l.model.setHighlight(l.key === highlightKey);
-    c.invalidate();
-  }, [highlightKey, layers]);
+    if (!engine) return;
+    for (const l of engine.layers.values()) l.model.setHighlight(l.key === highlightKey);
+    engine.invalidate();
+  }, [engine, highlightKey, layers]);
 
   // --- cạnh
   useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    for (const l of c.layers.values()) l.model.setEdgesVisible(edges);
-    c.invalidate();
-  }, [edges]);
+    if (!engine) return;
+    for (const l of engine.layers.values()) l.model.setEdgesVisible(edges);
+    engine.invalidate();
+  }, [engine, edges]);
 
   // --- điều khiển tương tác (Orbit / Pan / Zoom tách riêng chuẩn Autodesk)
   useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    applyNavMode(c, navCommand, firstPerson);
-  }, [navCommand, firstPerson]);
+    if (!engine) return;
+    applyNavMode(engine, navCommand, firstPerson);
+  }, [engine, navCommand, firstPerson]);
 
   // --- 1st Person (camera perspective, đi bộ) — độc lập với công cụ đang chọn nên đo được khi đang đi
   useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    if (firstPerson) c.firstPerson.enter(); else c.firstPerson.exit();
-  }, [firstPerson]);
+    if (!engine) return;
+    if (firstPerson) engine.firstPerson.enter(); else engine.firstPerson.exit();
+  }, [engine, firstPerson]);
 
   // --- đơn vị & độ chính xác thước đo
   useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    c.measure.setUnit(measureUnit);
-    c.measure.setPrecision(measurePrecision);
-  }, [measureUnit, measurePrecision]);
+    if (!engine) return;
+    engine.measure.setUnit(measureUnit);
+    engine.measure.setPrecision(measurePrecision);
+  }, [engine, measureUnit, measurePrecision]);
 
   // --- mặt phẳng cắt (Section Cut)
   useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
+    if (!engine) return;
     if (!sectionType) {
-      c.renderer.clippingPlanes = [];
+      engine.renderer.clippingPlanes = [];
     } else {
       const normal = sectionType === 'x' ? new THREE.Vector3(-1, 0, 0)
         : sectionType === 'y' ? new THREE.Vector3(0, -1, 0)
           : new THREE.Vector3(0, 0, -1);
-      c.renderer.clippingPlanes = [new THREE.Plane(normal, 0)];
+      engine.renderer.clippingPlanes = [new THREE.Plane(normal, 0)];
     }
-    c.updateSectionCaps();
-    c.invalidate();
-  }, [sectionType]);
+    engine.updateSectionCaps();
+    engine.invalidate();
+  }, [engine, sectionType]);
 
   return (
-    <div ref={mountRef} className="viewer">
+    <div ref={setHost} className="viewer">
+      {host && measureEl && (
+        <Canvas
+          flat                                   // không tone mapping (R3F mặc định ACES) — giữ màu như renderer thuần
+          frameloop="always"                     // engine tự giữ cờ `dirty` và chỉ dựng khi cần (xem ViewerScene)
+          dpr={Math.min(window.devicePixelRatio, 2)}
+          gl={{ antialias: true, powerPreference: 'high-performance' }}
+        >
+          <ViewerScene
+            background={light ? '#ffffff' : '#1b1e24'}
+            onEngine={onEngine}
+            host={host}
+            measureEl={measureEl}
+            fps={fps}
+            selection={selection}
+            callbacks={getCallbacks}
+            getHandle={getHandle}
+          />
+        </Canvas>
+      )}
       <div
-        ref={measureLayerRef}
+        ref={setMeasureEl}
         id="measure-markup-layer"
         style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }}
       />
