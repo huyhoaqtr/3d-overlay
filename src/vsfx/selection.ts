@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { copyEdgeRange, copyPosRange, posRange, type Batch, type PartRange, type SceneModel } from './buildScene';
+import { copyEdgeRange, copyPosRange, edgeRange, posRange, type Batch, type PartRange, type SceneModel } from './buildScene';
 import type { Vec3 } from './types';
 
 function triVertCount(range: PartRange): number {
@@ -148,7 +148,18 @@ export class SelectionController {
     const shiftedRay = new THREE.Ray();
     const box = new THREE.Box3();
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3();
+    const rayPt = new THREE.Vector3(), segPt = new THREE.Vector3();
     const isClipped = (pt: THREE.Vector3) => clippingPlanes.some(p => p.distanceToPoint(pt) < 0);
+
+    const cam = (raycaster as THREE.Raycaster & { camera?: THREE.Camera }).camera;
+    const perspCam = cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera ? (cam as THREE.PerspectiveCamera) : null;
+    const orthoCam = cam && (cam as THREE.OrthographicCamera).isOrthographicCamera ? (cam as THREE.OrthographicCamera) : null;
+    const resY = Math.max(1, this.resolution.y);
+    const perspPerPx = perspCam ? (2 * Math.tan(THREE.MathUtils.degToRad(perspCam.fov) / 2)) / resY : 0;
+    const orthoPerPx = orthoCam ? ((orthoCam.top - orthoCam.bottom) / Math.max(1e-6, orthoCam.zoom)) / resY : 0;
+    const gScale = new THREE.Vector3().setFromMatrixScale(this.model.group.matrixWorld);
+    const avgScale = ((gScale.x + gScale.y + gScale.z) / 3) || 1;
+    const wireExpand = WIRE_THRESHOLD / avgScale;
 
     let best: { id: number; distance: number; point?: THREE.Vector3 } | null = null;
     for (let id = 0; id < valid.length; id++) {
@@ -156,15 +167,33 @@ export class SelectionController {
       const off = this.model.explodeOffset(id);
       const ox = off ? off[0] : 0, oy = off ? off[1] : 0, oz = off ? off[2] : 0;
       const o = id * 6;
-      box.min.set(boxes[o] + ox, boxes[o + 1] + oy, boxes[o + 2] + oz);
-      box.max.set(boxes[o + 3] + ox, boxes[o + 4] + oy, boxes[o + 5] + oz);
+      box.min.set(boxes[o] + ox - wireExpand, boxes[o + 1] + oy - wireExpand, boxes[o + 2] + oz - wireExpand);
+      box.max.set(boxes[o + 3] + ox + wireExpand, boxes[o + 4] + oy + wireExpand, boxes[o + 5] + oz + wireExpand);
       if (!localRay.intersectsBox(box)) continue;
 
       shiftedRay.origin.set(localRay.origin.x - ox, localRay.origin.y - oy, localRay.origin.z - oz);
       shiftedRay.direction.copy(localRay.direction);
 
       for (const { batch, range } of this.model.parts.get(id) ?? []) {
-        if (batch.kind === 'wire' || (batch.kind === 'glass' && batch.opacity === 0)) continue;
+        if (batch.kind === 'glass' && batch.opacity === 0) continue;
+        if (batch.kind === 'wire') {
+          if (!range.eCount || (!perspCam && !orthoCam)) continue;
+          const pts = edgeRange(batch, range.eStart, range.eCount);
+          for (let i = 0; i + 5 < pts.length; i += 6) {
+            a.set(pts[i], pts[i + 1], pts[i + 2]);
+            b.set(pts[i + 3], pts[i + 4], pts[i + 5]);
+            shiftedRay.distanceSqToSegment(a, b, rayPt, segPt);
+            segPt.x += ox; segPt.y += oy; segPt.z += oz;
+            segPt.applyMatrix4(this.model.group.matrixWorld);
+            if (clippingPlanes.length && isClipped(segPt)) continue;
+            const dist = raycaster.ray.origin.distanceTo(segPt);
+            if (best && dist >= best.distance) continue;
+            const pxWorld = perspCam ? perspPerPx * dist : orthoPerPx;
+            if (raycaster.ray.distanceToPoint(segPt) > WIRE_PICK_PX * pxWorld) continue;
+            best = { id, distance: dist, point: segPt.clone() };
+          }
+          continue;
+        }
         const idx = range.iCount !== undefined ? (batch.vIndexOrig ?? batch.vIndex) : null;
         const start = range.iStart ?? range.vStart;
         const count = range.iCount ?? range.vCount;

@@ -1,6 +1,39 @@
 import * as THREE from 'three';
-import { posRange } from '../../vsfx/buildScene';
+import { posRange, type Batch, type PartRange } from '../../vsfx/buildScene';
 import type { ViewerContext } from '../types';
+
+/** Giải nén/đọc danh sách đỉnh tam giác (non-indexed, hệ `model.group`) cho 1 PartRange, hỗ trợ cả `indexed` và `Int16`. */
+function readTriPositions(batch: Batch, range: PartRange, off: [number, number, number] | null): Float32Array {
+  const ox = off ? off[0] : 0, oy = off ? off[1] : 0, oz = off ? off[2] : 0;
+  if (range.iCount === undefined) {
+    const p = posRange(batch, range.vStart, range.vCount);
+    if (!off) return p;
+    const out = new Float32Array(p.length);
+    for (let i = 0; i < p.length; i += 3) {
+      out[i] = p[i] + ox; out[i + 1] = p[i + 1] + oy; out[i + 2] = p[i + 2] + oz;
+    }
+    return out;
+  }
+  const idx = (batch.vIndexOrig ?? batch.vIndex)!;
+  const iStart = range.iStart!, iCount = range.iCount;
+  const out = new Float32Array(iCount * 3);
+  if (batch.posQ && batch.box) {
+    const q = batch.posQ, b = batch.box, sx = b[3] / 32767, sy = b[4] / 32767, sz = b[5] / 32767;
+    for (let k = 0; k < iCount; k++) {
+      const vi = idx[iStart + k] * 3, o = k * 3;
+      out[o] = q[vi] * sx + b[0] + ox;
+      out[o + 1] = q[vi + 1] * sy + b[1] + oy;
+      out[o + 2] = q[vi + 2] * sz + b[2] + oz;
+    }
+  } else {
+    const p = batch.positions;
+    for (let k = 0; k < iCount; k++) {
+      const vi = idx[iStart + k] * 3, o = k * 3;
+      out[o] = p[vi] + ox; out[o + 1] = p[vi + 1] + oy; out[o + 2] = p[vi + 2] + oz;
+    }
+  }
+  return out;
+}
 
 /** Nắp mặt cắt (section cap): khi có mặt phẳng cắt, tô kín phần ruột khối đặc bị cắt bằng stencil + tấm sọc vàng/đen. */
 export function createSectionCaps(c: ViewerContext) {
@@ -50,6 +83,8 @@ export function createSectionCaps(c: ViewerContext) {
 
         for (const [id, parts] of l.model.parts) {
           if (l.model.isHidden(id)) continue;
+          const explodeOff = l.model.explodeOffset(id);
+          const ex = explodeOff ? explodeOff[0] : 0, ey = explodeOff ? explodeOff[1] : 0, ez = explodeOff ? explodeOff[2] : 0;
           let mnx = Infinity, mny = Infinity, mnz = Infinity, mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
           let hasOpaque = false;
           for (const { batch, range } of parts) {
@@ -57,7 +92,7 @@ export function createSectionCaps(c: ViewerContext) {
             hasOpaque = true;
             const p = posRange(batch, range.vStart, range.vCount);
             for (let i = 0; i < p.length; i += 3) {
-              const x = p[i], y = p[i + 1], z = p[i + 2];
+              const x = p[i] + ex, y = p[i + 1] + ey, z = p[i + 2] + ez;
               if (x < mnx) mnx = x; if (x > mxx) mxx = x;
               if (y < mny) mny = y; if (y > mxy) mxy = y;
               if (z < mnz) mnz = z; if (z > mxz) mxz = z;
@@ -79,7 +114,7 @@ export function createSectionCaps(c: ViewerContext) {
           const entityArrays: Float32Array[] = [];
           for (const { batch, range } of parts) {
             if (batch.kind === 'wire' || batch.kind === 'glass') continue;
-            const p = posRange(batch, range.vStart, range.vCount);
+            const p = readTriPositions(batch, range, explodeOff);
             entityArrays.push(p);
             for (let i = 0; i + 8 < p.length; i += 9) {
               const ax = p[i + 3] - p[i], ay = p[i + 4] - p[i + 1], az = p[i + 5] - p[i + 2];

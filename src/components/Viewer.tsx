@@ -5,7 +5,6 @@ import { syncLayers } from '../viewer/layerSync';
 import { applyNavMode } from '../viewer/navMode';
 import { ViewerScene } from '../viewer/r3f/ViewerScene';
 import { createSelectionApi } from '../viewer/selectionApi';
-import { isLowMemoryDevice } from '../vsfx/device';
 import type { ViewerCallbacks, ViewerContext, ViewerHandle, ViewerProps } from '../viewer/types';
 
 export type { ViewLayer, ViewerHandle } from '../viewer/types';
@@ -134,7 +133,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
           flat                                   // không tone mapping (R3F mặc định ACES) — giữ màu như renderer thuần
           frameloop="always"                     // engine tự giữ cờ `dirty` và chỉ dựng khi cần (xem ViewerScene)
           resize={{ scroll: false, debounce: 0 }}
-          dpr={isLowMemoryDevice() ? 1.5 : Math.min(window.devicePixelRatio, 2)}
+          dpr={Math.min(window.devicePixelRatio, 2)}
           gl={{ antialias: true, powerPreference: 'high-performance' }}
         >
           <ViewerScene

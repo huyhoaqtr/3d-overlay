@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { posRange } from '../vsfx/buildScene';
+import { edgeRange, posRange } from '../vsfx/buildScene';
 import { applyCameraRange, flatFit } from './cameraUtils';
 import type { ViewerContext } from './types';
 
@@ -27,13 +27,16 @@ function selectionBox(c: ViewerContext): THREE.Box3 {
     if (!l.holder.visible || !l.selection.selectedIds.size) continue;
     local.makeEmpty();
     for (const id of l.selection.selectedIds) {
+      const off = l.model.explodeOffset(id);
+      const ox = off ? off[0] : 0, oy = off ? off[1] : 0, oz = off ? off[2] : 0;
       for (const { batch, range } of l.model.parts.get(id) ?? []) {
         const wire = batch.kind === 'wire' || range.vCount === 0;
         const arr = wire
-          ? (batch.edgeQ ? null : batch.edgePositions.subarray(range.eStart * 3, (range.eStart + range.eCount) * 3))
+          ? edgeRange(batch, range.eStart, range.eCount)
           : posRange(batch, range.vStart, range.vCount);
-        if (!arr) continue;
-        for (let i = 0; i < arr.length; i += 3) local.expandByPoint(v.set(arr[i], arr[i + 1], arr[i + 2]));
+        for (let i = 0; i < arr.length; i += 3) {
+          local.expandByPoint(v.set(arr[i] + ox, arr[i + 1] + oy, arr[i + 2] + oz));
+        }
       }
     }
     if (!local.isEmpty()) box.union(local.clone().applyMatrix4(l.model.group.matrixWorld));
