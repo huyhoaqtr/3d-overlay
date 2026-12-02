@@ -66,7 +66,7 @@ export function resolveOrbitPivot(
     let best: { distance: number; point: THREE.Vector3; isSelected: boolean } | null = null;
     for (const l of c.layers.values()) {
       if (!l.holder.visible) continue;
-      const h = l.selection.hitTest(raycaster, clipPlanes);
+      const h = l.selection.hitTest(raycaster, clipPlanes, false);
       if (h && h.point && (!best || h.distance < best.distance)) {
         best = {
           distance: h.distance,
