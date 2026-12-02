@@ -1,14 +1,15 @@
 import * as THREE from 'three';
+import { isLowMemoryDevice } from '../../vsfx/device';
 import type { ViewerContext } from '../types';
 import { FP_EYE } from './constants';
 
 // Minimap 2D (chỉ ở 1st Person): chụp MẶT BẰNG một lần (nhìn từ trên xuống, cắt bỏ phần cao hơn đầu) vào ảnh 2D,
 // rồi mọi thao tác (đi bộ, pan, zoom, xoay quạt) chỉ là vẽ ảnh đó lên canvas 2D — không dựng lại cảnh 3D mỗi khung hình.
 // Chụp lại (một lần render + đọc pixel) chỉ khi: đổi tầng (> 1 m), vùng nhìn thấy vượt ra ngoài vùng đã chụp, hoặc zoom lệch quá 2×.
-const MINI_SIZE = 124;      // px
+const MINI_SIZE = 190;      // px
 const MINI_MARGIN = 12;     // px
 const MINI_HALF0 = 20;      // m, nửa cạnh vùng hiển thị mặc định
-const MINI_BAKE_PX = 320;   // kích thước ảnh chụp (px)
+const MINI_BAKE_PX = 640;   // kích thước ảnh chụp (px)
 const MINI_BAKE_GAP = 220;  // ms, giãn cách tối thiểu giữa 2 lần chụp
 const MINI_BG = '#eef2f6';
 
@@ -44,8 +45,9 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
   let miniLastBake = 0;
   let miniRetry: number | null = null;
 
-  const miniSize = MINI_SIZE;
-  const bakePx = MINI_BAKE_PX;
+  const lowMem = isLowMemoryDevice();
+  const miniSize = lowMem ? 124 : MINI_SIZE;
+  const bakePx = lowMem ? 320 : MINI_BAKE_PX;
   /** chữ ký các mặt phẳng cắt của cảnh chính (Section): đổi thì ảnh mặt bằng đã chụp không còn đúng */
   const clipSig = () => renderer.clippingPlanes.map(p => `${p.normal.x.toFixed(3)},${p.normal.y.toFixed(3)},${p.normal.z.toFixed(3)},${p.constant.toFixed(2)}`).join('|');
   /** các kích thước dưới đây là ở cỡ công trình thật (m); co theo cỡ model như người xem (xem `fpScaleFor`) */
