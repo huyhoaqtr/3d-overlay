@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import { MeasureManager } from '../measure/measureManager';
 import { setActiveCamera } from './cameraUtils';
 import { createRig } from './createRig';
+import { createAxisGizmo } from '../components/viewport/axisGizmo';
 import { createFirstPerson } from './firstPerson/controller';
 import { createFrameTick, type FpsBadge } from './frameTick';
 import { createInteraction } from './interaction';
@@ -66,6 +67,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     size: [1, 1],
     modelRadius: 50,
     cubeNav,
+    axisGizmo: createAxisGizmo(host),
     capGroup: rig.capGroup,
   } as unknown as ViewerContext;   // các trường còn lại (invalidate, measure, snapView…) gán ngay bên dưới
 
@@ -134,6 +136,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
       c.explode.dispose();
       c.firstPerson.dispose();
       c.measure.dispose();
+      c.axisGizmo.dispose();
       caps.clear();
       for (const l of c.layers.values()) { l.selection.dispose(); l.model.dispose(); }
       rig.dispose();
