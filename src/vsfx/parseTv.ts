@@ -316,12 +316,15 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   const instances: Instance[] = [], ident = new THREE.Matrix4(), mCache = new Map<string, THREE.Matrix4>();
   const groupIds = new Map<string, number>();
   const groupOf = (k: string) => { let g = groupIds.get(k); if (g === undefined) groupIds.set(k, g = groupIds.size); return g; };
-  let ci = -1, curColor = 0, lastScope = -2, baseColor = 0, ownColor = 0, glassColor = 0;   // baseColor: màu nền đối tượng (bản ghi CB/07), theo phạm vi
+  let ci = -1, csi = 0, curColor = 0, lastScope = -2, baseColor = 0, ownColor = 0, glassColor = 0;   // baseColor: màu nền đối tượng (bản ghi CB/07), theo phạm vi
   for (const sh of shells) {
     const sc = scopeOf(sh.off);
     while (ci + 1 < colors.length && colors[ci + 1].o < sh.off) {
       ci++;
-      if (scopeOf(colors[ci].o) === sc) curColor = colors[ci].c;
+      const co = colors[ci].o;
+      while (csi + 1 < shells.length && shells[csi + 1].off <= co) csi++;
+      if (csi < shells.length && shells[csi].off <= co && co < shells[csi].end) continue;
+      if (scopeOf(co) === sc) curColor = colors[ci].c;
     }
     if (sc !== lastScope) { lastScope = sc; baseColor = 0; ownColor = 0; glassColor = 0; if (ci < 0 || scopeOf(colors[ci].o) !== sc) curColor = 0; }
     const ri = recAt(sh.off), g = ri >= 0 ? recs[ri].h : null;

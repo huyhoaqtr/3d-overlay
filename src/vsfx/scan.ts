@@ -276,13 +276,15 @@ export function scanImages(raw: Uint8Array): Shell[] {
 export function scanTexts(raw: Uint8Array): Shell[] {
   const L = raw.length, { f64 } = views(raw), out: Shell[] = [];
   for (let o = 5; o + 54 <= L; o++) {
-    if (o >= 12 && raw[o - 8] === 0x0c && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && f64(o + 42) === -1 && f64(o + 58) === 1) {   // biến thể tuyệt đối (8 byte trước x là một f64 = |y0| của view)
+    const absVar = o >= 12 && raw[o - 8] === 0x0c && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && f64(o + 42) === -1 && f64(o + 58) === 1;   // biến thể tuyệt đối (8 byte trước x là một f64 = |y0| của view)
+    const lvlVar = !absVar && raw[o] === 0x0d && !raw[o - 1] && raw[o - 2] === 0x20 && raw[o - 3] === 0x46 && !raw[o - 4] && raw[o - 5] === 0x0c && !raw[o + 33] && f64(o + 50) === -1 && f64(o + 58) === 1;   // biến thể nhãn level 3D (không có f64 |y0|)
+    if (absVar || lvlVar) {
       const x = f64(o + 1), y = f64(o + 9), h = f64(o + 66), n = raw[o + 74] | (raw[o + 75] << 8), t0 = o + 76;
       if (!(Math.abs(x) < 1e6 && Math.abs(y) < 1e6) || f64(o + 17) !== x || f64(o + 25) !== y || !(h > 0 && h < 1e3) || n < 1 || n > 200 || t0 + n * 2 > L) continue;
       let s = '', ok = true;
       for (let i = 0; i < n; i++) { const c = raw[t0 + i * 2] | (raw[t0 + 1 + i * 2] << 8); if (c < 0x20 || (c >= 0xd800 && c < 0xe000)) { ok = false; break; } s += String.fromCharCode(c); }
       if (!ok) continue;
-      out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, 0]), faces: new Int32Array(0), faceColors: null, text: { h, s, rot: 0, abs: true } });
+      out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, 0]), faces: new Int32Array(0), faceColors: null, text: { h, s, rot: 0, ...(absVar ? { abs: true } : {}) } });
       o = t0 + n * 2 - 1;
       continue;
     }

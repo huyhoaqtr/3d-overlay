@@ -98,12 +98,21 @@ function dashDotSeg(p: number[], q: number[], out: number[]) {
   }
 }
 
-/** Chia đoạn thẳng thành các nét đứt (đơn vị giấy). Bắt đầu bằng một nét. */
+/** Chia đoạn thẳng thành các nét đứt (hỗ trợ cả 2D và 3D). Bắt đầu bằng một nét. */
 function dashSeg(p: number[], q: number[], dash: number, gap: number, out: number[]) {
-  const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+  const len = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
   if (len <= dash) { out.push(...p, ...q); return; }
   const at = (d: number) => { const t = d / len; return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]; };
   for (let d = 0; d < len; d += dash + gap) out.push(...at(d), ...at(Math.min(len, d + dash)));
+}
+
+/** Nhân 100 phần tuyến tính 3×3 của ma trận chú thích (giữ nguyên tịnh tiến) khi ở chế độ 3D và ma trận chưa được phóng tỉ lệ in. */
+function scaleAnn3D(mat: THREE.Matrix4): THREE.Matrix4 {
+  const e = mat.elements;
+  if (Math.hypot(e[0], e[1], e[2]) >= 10) return mat;
+  const s = mat.clone(), se = s.elements;
+  for (let i = 0; i < 11; i++) if (i % 4 !== 3) se[i] *= 100;
+  return s;
 }
 
 /** Mặt cắt địa hình của view (hiệu chỉnh theo ảnh gốc — file chỉ có vật liệu texture `strokes_ogs.tif`, không có hình hatch):
@@ -688,7 +697,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           continue;
         }
         if (sh.text) {   // chữ: đưa ra danh sách riêng (dựng bằng texture canvas ở main thread)
-          const e = sh.textM ? (view ? annMatrix(view, sh.textM) : sh.textM).elements : Mann.elements, [x, y] = sh.verts;
+          const rawM = sh.textM ? (view ? annMatrix(view, sh.textM) : sh.textM) : Mann;
+          const e = (!view && !sh.text.abs && sh.text.h < 0.2 ? scaleAnn3D(rawM) : rawM).elements, [x, y] = sh.verts;
           const c = Math.cos(sh.text.rot), sn = Math.sin(sh.text.rot);   // trục chữ local (c, sn) và (−sn, c), rồi qua ma trận instance
           const ax = new THREE.Vector3(e[0] * c + e[4] * sn, e[1] * c + e[5] * sn, e[2] * c + e[6] * sn);
           const ay = new THREE.Vector3(-e[0] * sn + e[4] * c, -e[1] * sn + e[5] * c, -e[2] * sn + e[6] * c);
@@ -712,6 +722,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (sh.line) {   // đường gấp khúc: các đoạn nối tiếp giữa điểm k và k+1, áp ma trận instance
           const w = buckets.wire, vv = sh.verts;
           let Ml = view && isPaperSized(sh) ? Mann : M;
+          if (!view && ins.name === 'Grid' && sh.circle && sh.circle.r < 0.05) Ml = scaleAnn3D(Ml);
           let gridLine = false, leader = false;
           if (view?.plan && Ml === M && planBounds) {
             // Đường lưới của mặt bằng: toạ độ local đã là toạ độ mô hình tuyệt đối nhưng instance mang ma trận bậy (dời 180.6, −52.2, 7.1 và lật) -> văng ra ngoài
@@ -776,7 +787,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             v.set(vv[k + 3], vv[k + 4], vv[k + 5]).applyMatrix4(Ml);
             const p1 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz)];
             const seg = view ? clipSeg(p0, p1, view.crop) : [p0, p1];
-            if (seg) { if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else w.push(...seg[0], ...seg[1]); }
+            if (seg) { if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && color === 0x80ff80) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else w.push(...seg[0], ...seg[1]); }
           }
           if (leader) {   // tay dẫn ghi chú: đầu mũi tên mở (file không lưu mũi tên — hiệu chỉnh theo ảnh: dài 1.8 ft mô hình, mở ±10° so với đường dẫn)
             const dx = vv[6] - vv[3], dy = vv[7] - vv[4], d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, A = 1.8, th = (10 * Math.PI) / 180;
@@ -859,7 +870,18 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           const maxOffset = modelHeight > 0 ? modelHeight * 0.0005 : offsetUnit;
           dz = Math.min(offsetUnit, maxOffset);
         }
-        const me = M.elements;
+        let Ms = M;
+        if (!view && ins.name === 'Grid' && sh.verts.length <= 60) {
+          let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+          for (let k = 0; k + 2 < sh.verts.length; k += 3) {
+            const vx = sh.verts[k], vy = sh.verts[k + 1], vz = sh.verts[k + 2];
+            if (vx < x0) x0 = vx; if (vx > x1) x1 = vx;
+            if (vy < y0) y0 = vy; if (vy > y1) y1 = vy;
+            if (vz < z0) z0 = vz; if (vz > z1) z1 = vz;
+          }
+          if (Math.max(x1 - x0, y1 - y0, z1 - z0) < 0.05) Ms = scaleAnn3D(M);
+        }
+        const me = Ms.elements;
         const tx = me[12] - ox, ty = me[13] - oy, tz = me[14] - dz - oz;
         if (indexed && !faceColors && !glass) {
           const base = out.length / 3;
