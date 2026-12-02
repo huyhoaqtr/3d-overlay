@@ -300,6 +300,80 @@ export function computeSnapPoint(params: {
 
   for (const l of layers) {
     if (!l.holder.visible) continue;
+
+    if (l.model.explodeFactor !== 0 && l.model.isGpuExplode) {
+      const gMat = l.model.group.matrixWorld;
+      const gOrigin = new THREE.Vector3(0, 0, 0).applyMatrix4(gMat);
+      const wOff = new THREE.Vector3();
+      l.selection.forEachEntityInSphere(bestHit.point, worldSearchRadius, (id, off) => {
+        if (off) {
+          wOff.set(off[0], off[1], off[2]).applyMatrix4(gMat).sub(gOrigin);
+        } else {
+          wOff.set(0, 0, 0);
+        }
+        for (const { batch, range } of l.model.parts.get(id) ?? []) {
+          if (batch.kind === 'glass' && batch.opacity === 0) continue;
+          if (batch.kind === 'wire') {
+            if (!range.eCount) continue;
+            const pts = edgeRange(batch, range.eStart, range.eCount);
+            const eMat = batch.lines.matrixWorld;
+            for (let i = 0; i + 5 < pts.length; i += 6) {
+              _vA.set(pts[i], pts[i + 1], pts[i + 2]).applyMatrix4(eMat).add(wOff);
+              _vC.set(pts[i + 3], pts[i + 4], pts[i + 5]).applyMatrix4(eMat).add(wOff);
+              const pA: [number, number, number] = [_vA.x, _vA.y, _vA.z];
+              const pB: [number, number, number] = [_vC.x, _vC.y, _vC.z];
+              testVertex(pA[0], pA[1], pA[2]);
+              testVertex(pB[0], pB[1], pB[2]);
+              wireSegments.push([pA, pB]);
+            }
+            continue;
+          }
+          const idx = range.iCount !== undefined ? (batch.vIndexOrig ?? batch.vIndex) : null;
+          const start = range.iStart ?? range.vStart;
+          const count = range.iCount ?? range.vCount;
+          const q = batch.posQ;
+          const pos = batch.positions;
+          const bx = batch.box;
+          const readWorldV = (vi: number, out: THREE.Vector3) => {
+            const p = vi * 3;
+            if (q && bx) {
+              out.set((q[p] / 32767) * bx[3] + bx[0], (q[p + 1] / 32767) * bx[4] + bx[1], (q[p + 2] / 32767) * bx[5] + bx[2]);
+            } else {
+              out.set(pos[p], pos[p + 1], pos[p + 2]);
+            }
+            out.applyMatrix4(gMat).add(wOff);
+          };
+          for (let k = start, end = start + count; k + 2 < end; k += 3) {
+            if (idx) {
+              readWorldV(idx[k], _vA); readWorldV(idx[k + 1], _vB); readWorldV(idx[k + 2], _vC);
+            } else {
+              readWorldV(k, _vA); readWorldV(k + 1, _vB); readWorldV(k + 2, _vC);
+            }
+            const pA: [number, number, number] = [_vA.x, _vA.y, _vA.z];
+            const pB: [number, number, number] = [_vB.x, _vB.y, _vB.z];
+            const pC: [number, number, number] = [_vC.x, _vC.y, _vC.z];
+            testVertex(pA[0], pA[1], pA[2]);
+            testVertex(pB[0], pB[1], pB[2]);
+            testVertex(pC[0], pC[1], pC[2]);
+            _edgeAB.subVectors(_vB, _vA);
+            _edgeAC.subVectors(_vC, _vA);
+            _normal.crossVectors(_edgeAB, _edgeAC);
+            const nLen = _normal.length();
+            if (nLen > 1e-12) {
+              _normal.divideScalar(nLen);
+              collectedTris.push({
+                a: pA,
+                b: pB,
+                c: pC,
+                normal: [_normal.x, _normal.y, _normal.z],
+              });
+            }
+          }
+        }
+      });
+      continue;
+    }
+
     l.model.ensureBvh(raycaster.ray);
 
     for (const batch of l.model.batches) {

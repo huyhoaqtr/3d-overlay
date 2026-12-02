@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { SceneModel, SelectionController } from '../vsfx';
-import { isLowMemoryDevice } from '../vsfx/device';
 import { applyCameraRange, flatFit, setOrthoHalf, setSheetControls } from './cameraUtils';
 import type { SelectionApi } from './selectionApi';
 import type { LayerState, ViewLayer, ViewerCallbacks, ViewerContext } from './types';
@@ -80,7 +79,6 @@ export function syncLayers(
       c.anchored = true;
     }
     c.world.updateMatrixWorld(true);         // mesh con tắt matrixAutoUpdate nên phải cập nhật tường minh
-    if (!isLowMemoryDevice()) model.warmBvh();   // điện thoại: BVH dựng lúc chọn lần đầu (dựng sẵn cho file lớn tốn thêm trăm MB RAM)
   }
   for (const l of layers) {
     const st = c.layers.get(l.key);

@@ -93,6 +93,9 @@ export class SelectionController {
   /** Giao điểm gần nhất của tia với model này (bỏ đối tượng đang ẩn và mặt trong suốt 100%, vd khối 延焼ライン ở
    *  file_2.vsfx, để còn chọn được vật phía sau). Viewer gọi cho mọi model rồi chọn cái gần nhất (overlay). */
   hitTest(raycaster: THREE.Raycaster, clippingPlanes: readonly THREE.Plane[] = []): { id: number; distance: number; point?: THREE.Vector3 } | null {
+    if (this.model.explodeFactor !== 0 && this.model.isGpuExplode) {
+      return this.hitTestExploded(raycaster, clippingPlanes);
+    }
     this.model.ensureBvh(raycaster.ray);
     let best: { id: number; distance: number; point?: THREE.Vector3 } | null = null;
     const isClipped = (pt: THREE.Vector3) => clippingPlanes.some(p => p.distanceToPoint(pt) < 0);
@@ -128,6 +131,72 @@ export class SelectionController {
         break;
       }
       raycaster.params.Line.threshold = prev;
+    }
+    return best;
+  }
+
+  private hitTestExploded(raycaster: THREE.Raycaster, clippingPlanes: readonly THREE.Plane[]): { id: number; distance: number; point?: THREE.Vector3 } | null {
+    this.ensureEntityBoxes();
+    const boxes = this.entityBoxes!;
+    const valid = this.entityBoxValid!;
+    this.model.group.updateMatrixWorld();
+    const invGroup = new THREE.Matrix4().copy(this.model.group.matrixWorld).invert();
+    const localRay = new THREE.Ray(
+      raycaster.ray.origin.clone().applyMatrix4(invGroup),
+      raycaster.ray.direction.clone().transformDirection(invGroup),
+    );
+    const shiftedRay = new THREE.Ray();
+    const box = new THREE.Box3();
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3();
+    const isClipped = (pt: THREE.Vector3) => clippingPlanes.some(p => p.distanceToPoint(pt) < 0);
+
+    let best: { id: number; distance: number; point?: THREE.Vector3 } | null = null;
+    for (let id = 0; id < valid.length; id++) {
+      if (!valid[id] || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
+      const off = this.model.explodeOffset(id);
+      const ox = off ? off[0] : 0, oy = off ? off[1] : 0, oz = off ? off[2] : 0;
+      const o = id * 6;
+      box.min.set(boxes[o] + ox, boxes[o + 1] + oy, boxes[o + 2] + oz);
+      box.max.set(boxes[o + 3] + ox, boxes[o + 4] + oy, boxes[o + 5] + oz);
+      if (!localRay.intersectsBox(box)) continue;
+
+      shiftedRay.origin.set(localRay.origin.x - ox, localRay.origin.y - oy, localRay.origin.z - oz);
+      shiftedRay.direction.copy(localRay.direction);
+
+      for (const { batch, range } of this.model.parts.get(id) ?? []) {
+        if (batch.kind === 'wire' || (batch.kind === 'glass' && batch.opacity === 0)) continue;
+        const idx = range.iCount !== undefined ? (batch.vIndexOrig ?? batch.vIndex) : null;
+        const start = range.iStart ?? range.vStart;
+        const count = range.iCount ?? range.vCount;
+        const q = batch.posQ;
+        const pos = batch.positions;
+        const bx = batch.box;
+
+        const readV = (vi: number, out: THREE.Vector3) => {
+          const p = vi * 3;
+          if (q && bx) {
+            out.set((q[p] / 32767) * bx[3] + bx[0], (q[p + 1] / 32767) * bx[4] + bx[1], (q[p + 2] / 32767) * bx[5] + bx[2]);
+          } else {
+            out.set(pos[p], pos[p + 1], pos[p + 2]);
+          }
+        };
+
+        for (let k = start, end = start + count; k + 2 < end; k += 3) {
+          if (idx) {
+            readV(idx[k], a); readV(idx[k + 1], b); readV(idx[k + 2], c);
+          } else {
+            readV(k, a); readV(k + 1, b); readV(k + 2, c);
+          }
+          if (!shiftedRay.intersectTriangle(a, b, c, false, hit)) continue;
+          hit.x += ox; hit.y += oy; hit.z += oz;
+          hit.applyMatrix4(this.model.group.matrixWorld);
+          if (clippingPlanes.length && isClipped(hit)) continue;
+          const dist = raycaster.ray.origin.distanceTo(hit);
+          if (!best || dist < best.distance) {
+            best = { id, distance: dist, point: hit.clone() };
+          }
+        }
+      }
     }
     return best;
   }
@@ -237,8 +306,10 @@ export class SelectionController {
     for (let id = 0; id < valid.length; id++) {
       if (!valid[id] || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
       const o = id * 6;
-      const bx0 = boxes[o], by0 = boxes[o + 1], bz0 = boxes[o + 2];
-      const bx1 = boxes[o + 3], by1 = boxes[o + 4], bz1 = boxes[o + 5];
+      const off = this.model.explodeOffset(id);
+      const ox = off ? off[0] : 0, oy = off ? off[1] : 0, oz = off ? off[2] : 0;
+      const bx0 = boxes[o] + ox, by0 = boxes[o + 1] + oy, bz0 = boxes[o + 2] + oz;
+      const bx1 = boxes[o + 3] + ox, by1 = boxes[o + 4] + oy, bz1 = boxes[o + 5] + oz;
       if (hasClip) {
         let allClippedBySomePlane = false;
         for (let p = 0; p < localClippingPlanes.length; p++) {
@@ -284,7 +355,7 @@ export class SelectionController {
           const start = (wire ? range.eStart : range.vStart) * 3;
           const end = start + (wire ? range.eCount : range.vCount) * 3;
           for (let i = start; i < end; i += 3) {
-            const vx = q[i] * sx + b[0], vy = q[i + 1] * sy + b[1], vz = q[i + 2] * sz + b[2];
+            const vx = q[i] * sx + b[0] + ox, vy = q[i + 1] * sy + b[1] + oy, vz = q[i + 2] * sz + b[2] + oz;
             if (hasClip && isVertClipped(vx, vy, vz)) continue;
             const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
             if (cw <= 1e-6) continue;
@@ -298,7 +369,7 @@ export class SelectionController {
           const start = (wire ? range.eStart : range.vStart) * 3;
           const end = start + (wire ? range.eCount : range.vCount) * 3;
           for (let i = start; i < end; i += 3) {
-            const vx = arr[i], vy = arr[i + 1], vz = arr[i + 2];
+            const vx = arr[i] + ox, vy = arr[i + 1] + oy, vz = arr[i + 2] + oz;
             if (hasClip && isVertClipped(vx, vy, vz)) continue;
             const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
             if (cw <= 1e-6) continue;
@@ -405,6 +476,12 @@ export class SelectionController {
           if (batch.kind === 'wire' || (batch.kind === 'glass') !== isGlass) continue;
           const vc = triVertCount(range);
           copyTriPosRange(batch, range, pos, vo);
+          const off = this.model.explodeOffset(id);
+          if (off) {
+            for (let i = vo, end = vo + vc * 3; i < end; i += 3) {
+              pos[i] += off[0]; pos[i + 1] += off[1]; pos[i + 2] += off[2];
+            }
+          }
           for (let i = vo, end = vo + vc * 3; i < end; i += 3) {
             col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b;
           }
@@ -426,6 +503,29 @@ export class SelectionController {
     };
     buildLayer(vOpq, false);
     buildLayer(vGlass, true);
+  }
+
+  /** Duyệt các entity (không ẩn) có hộp bao (đã cộng offset bung) giao với hình cầu world. */
+  forEachEntityInSphere(worldCenter: THREE.Vector3, worldRadius: number, cb: (id: number, off: [number, number, number] | null) => void) {
+    this.ensureEntityBoxes();
+    const boxes = this.entityBoxes!;
+    const valid = this.entityBoxValid!;
+    this.model.group.updateMatrixWorld();
+    const inv = new THREE.Matrix4().copy(this.model.group.matrixWorld).invert();
+    const localCenter = worldCenter.clone().applyMatrix4(inv);
+    const sc = new THREE.Vector3().setFromMatrixScale(this.model.group.matrixWorld);
+    const minScale = Math.max(1e-6, Math.min(sc.x, sc.y, sc.z));
+    const sphere = new THREE.Sphere(localCenter, worldRadius / minScale);
+    const box = new THREE.Box3();
+    for (let id = 0; id < valid.length; id++) {
+      if (!valid[id] || this.model.isHidden(id)) continue;
+      const off = this.model.explodeOffset(id);
+      const ox = off ? off[0] : 0, oy = off ? off[1] : 0, oz = off ? off[2] : 0;
+      const o = id * 6;
+      box.min.set(boxes[o] + ox, boxes[o + 1] + oy, boxes[o + 2] + oz);
+      box.max.set(boxes[o + 3] + ox, boxes[o + 4] + oy, boxes[o + 5] + oz);
+      if (sphere.intersectsBox(box)) cb(id, off);
+    }
   }
 
   /** Bounding box (toạ độ local của `model.group`) của các entity đang chọn, hoặc null nếu rỗng. */
@@ -519,10 +619,20 @@ export class SelectionController {
     const fill = new Float32Array(vN * 3), edge = new Float32Array(eN * 3);
     let vo = 0, eo = 0;
     for (const id of this.selected) {
+      const off = this.model.explodeOffset(id);
       for (const { batch, range } of this.model.parts.get(id) ?? []) {
+        const vc = triVertCount(range);
         copyTriPosRange(batch, range, fill, vo);
         copyEdgeRange(batch, range.eStart, range.eCount, edge, eo);
-        vo += triVertCount(range) * 3;
+        if (off) {
+          for (let i = vo, end = vo + vc * 3; i < end; i += 3) {
+            fill[i] += off[0]; fill[i + 1] += off[1]; fill[i + 2] += off[2];
+          }
+          for (let i = eo, end = eo + range.eCount * 3; i < end; i += 3) {
+            edge[i] += off[0]; edge[i + 1] += off[1]; edge[i + 2] += off[2];
+          }
+        }
+        vo += vc * 3;
         eo += range.eCount * 3;
       }
     }

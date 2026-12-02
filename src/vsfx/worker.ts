@@ -7,8 +7,7 @@ import { parseRaw, summarize } from './parse';
 import { parseIfc } from './parseIfc';
 import { parseTv } from './parseTv';
 import { scanShells } from './scan';
-import { isLowMemoryDevice } from './device';
-import { buildMeshData, computeModelOrigin, concatMeshData, entityIds, meshDataTransferables, mergeMeshData } from './meshData';
+import { buildMeshData, computeModelOrigin, concatMeshData, entityIds, meshDataTransferables } from './meshData';
 import type { ScanJob, ScanResult, ScanTask, SliceJob, WorkerRequest, WorkerResponse } from './messages';
 import type { BuildOptions, MeshData, VsfxModel } from './types';
 
@@ -29,8 +28,6 @@ const post = (msg: WorkerResponse, transfer: Transferable[] = []) => scope.postM
  * chỉ chấp nhận tới COPY_MAX. Không đủ điều kiện (không phải IFC, luồng quá lớn để sao chép) hoặc lỗi -> trả null để phân tích tuần tự như cũ. */
 const COPY_MAX = 320 * 1024 * 1024;
 const PARSE_PARALLEL_MIN = 32 * 1024 * 1024;   // dưới ngưỡng này phân tích tuần tự đã nhanh (khởi động worker phụ không đáng)
-/** Thiết bị ít RAM: ít worker phụ hơn và không sao chép luồng 263 MB (mỗi worker phụ và mỗi bản sao đều tính vào giới hạn ~1–1.5 GB của tab iOS) — xem device.ts. */
-const lowMemory = isLowMemoryDevice();
 
 const scanHelpers: Worker[] = [];
 let scanJobId = 0;
@@ -51,7 +48,7 @@ function rehydrateXfs(f: Float64Array): { off: number; M: THREE.Matrix4 }[] {
 
 async function parseParallel(raw: Uint8Array): Promise<VsfxModel | null> {
   const shared = typeof SharedArrayBuffer !== 'undefined' && raw.buffer instanceof SharedArrayBuffer;
-  if (raw.length < PARSE_PARALLEL_MIN || (!shared && (lowMemory || raw.length > COPY_MAX))) return null;
+  if (raw.length < PARSE_PARALLEL_MIN || (!shared && raw.length > COPY_MAX)) return null;
   const ifc = looksLikeIfc(raw);
   // IFC: 3 nhóm quét. OdTv/Revit (file_1: 13 lượt quét độc lập, ~7.3 s tuần tự): 4 nhóm cân nhau ~1.2–2 s — chữ/đường/vòng tròn; ma trận + tên phần tử + đơn vị; bản ghi + phần tử + màu; vật liệu + dò marker IFC.
   const tasks: ScanTask[] = ifc ? ['nodesXfs', 'entUnit', 'srcExt'] : ['tvText', 'tvXfm', 'tvRecs', 'tvMats'];
@@ -89,7 +86,6 @@ interface SliceReply { id: number; data?: MeshData; error?: string }
 const helpers: Worker[] = [];
 let jobId = 0;
 const PARALLEL_MIN_VERTS = 400_000, PARALLEL_MIN_INSTANCES = 1000;
-const LOWMEM_QUANT_VERTS = 1_500_000;
 
 const modelCosts = (m: VsfxModel) => m.instances.map(i => i.parts.reduce((a, p) => a + p.shells.reduce((b, s) => b + s.verts.length / 3, 0), 0));
 
@@ -97,8 +93,8 @@ function dropHelpers() { for (const h of helpers) h.terminate(); helpers.length 
 
 async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[]): Promise<MeshData | null> {
   const cores = (self as unknown as { navigator?: { hardwareConcurrency?: number } }).navigator?.hardwareConcurrency ?? 4;
-  const nHelpers = Math.max(0, Math.min(lowMemory ? 2 : 8, cores - 1));   // chừa 1 lõi cho main thread/UI; worker này chỉ điều phối (không dựng lát) nên luôn phản hồi ngay
-  if (nHelpers < (lowMemory ? 1 : 2)) return null;
+  const nHelpers = Math.max(0, Math.min(8, cores - 1));   // chừa 1 lõi cho main thread/UI; worker này chỉ điều phối (không dựng lát) nên luôn phản hồi ngay
+  if (nHelpers < 2) return null;
   // Nhiều lát nhỏ hơn số worker (×6) và lấy lát kế tiếp khi rảnh: chi phí thật mỗi instance (lọc cạnh) không tỉ lệ đúng với số đỉnh nên chia đều từ đầu bị lệch (lát chậm nhất 5.5 s so với 2 s)
   const nSlices = Math.min(costs.length, nHelpers * 6), total = costs.reduce((a, b) => a + b, 0);
   const bounds = [0];
@@ -120,7 +116,7 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
   const maybeFinish = () => { if (outstanding === 0 && (failed || nextSlice >= nS)) finish(); };
 
   // Mỗi worker phụ giữ sẵn tối đa DEPTH lát trong hàng đợi để không phải chờ vòng giao việc kế tiếp (sao chép dữ liệu lát nằm ở worker này)
-  const DEPTH = lowMemory ? 1 : 2;
+  const DEPTH = 2;
   const jobSlice = new Map<number, number>();
   const dispatch = (h: Worker) => {
     const k = takeSlice();
@@ -146,8 +142,8 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
   maybeFinish();
   await allDone;
   if (failed) throw failed;
-  // thiết bị ít RAM: không nối chunk (nối cần thêm một bản sao toàn bộ lưới — đỉnh bộ nhớ gấp đôi)
-  return (lowMemory ? concatMeshData : mergeMeshData)(results as MeshData[], names, handles, unselectable, options.origin);
+  // Không nối chunk để tránh nhân đôi đỉnh bộ nhớ
+  return concatMeshData(results as MeshData[], names, handles, unselectable, options.origin);
 }
 
 let keptBuffer: ArrayBuffer | null = null;
@@ -165,7 +161,7 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   try {
     if (req.type === 'load') {
       model = null;
-      keptBuffer = lowMemory ? req.buffer : null;
+      keptBuffer = null;
       post({ type: 'progress', id: req.id, stage: 'decompress' });
       model = await loadModel(req.buffer, req.id);
       post({ type: 'loaded', id: req.id, summary: summarize(model) });
@@ -177,8 +173,8 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       let data: MeshData | null = null;
       const costs = !model.sheet && !model.plan ? modelCosts(model) : null;
       const totalVerts = costs ? costs.reduce((a, b) => a + b, 0) : 0;
-      // thiết bị ít RAM + model rất lớn (file_14 ≈ 4 triệu đỉnh shell): nén đỉnh/cạnh xuống Int16 và dùng indexed geometry để vừa giữ cạnh vừa tiết kiệm RAM
-      let options: BuildOptions = lowMemory && totalVerts >= LOWMEM_QUANT_VERTS
+      // Nén đỉnh/cạnh xuống Int16 và dùng indexed geometry cho mọi model 3D để tiết kiệm RAM
+      let options: BuildOptions = !model.sheet && !model.plan
         ? { ...req.options, quantEdges: true, indexed: true }
         : req.options;
       if (!options.origin && !model.sheet && !model.plan) {
@@ -189,10 +185,6 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         try { data = await buildParallel(model, options, costs); } catch (err) { console.warn('Dựng song song lỗi, dựng tuần tự:', err); dropHelpers(); data = null; }
       }
       if (!data) data = buildMeshData(model, options);
-      if (lowMemory) {
-        dropHelpers();   // giải phóng bộ nhớ 2 worker phụ ngay trước khi main thread tạo buffer WebGL
-        if (keptBuffer) model = null;
-      }
       post({ type: 'built', id: req.id, data }, meshDataTransferables(data));
     }
   } catch (err) {

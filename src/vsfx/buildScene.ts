@@ -1,11 +1,8 @@
 /* Main thread: tạo Three.js object từ MeshData (worker đã triangulate, tính normal và cạnh). */
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
-import { isLowMemoryDevice } from './device';
 import { RANGE_STRIDE } from './types';
 import type { ChunkKind, ImageItem, MeshData, TextItem } from './types';
-
-const LOW_MEM = isLowMemoryDevice();
 
 // Raycast tăng tốc bằng BVH (mesh chưa có cây thì three tự rơi về duyệt từng tam giác).
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -28,26 +25,6 @@ export const GLASS = {
   /** cường độ tự phát sáng cùng màu (giữ tông xanh khi nằm trong bóng) */
   emissive: 0,
 };
-
-/** Chống z-fighting giữa các ĐỐI TƯỢNG: hai lớp tường / object chồng lên nhau trên cùng một mặt phẳng (vd hai phần tử Revit trùng nhau) có độ
- *  sâu y hệt nên GPU chọn mặt thắng khác nhau theo từng pixel -> chớp khi di chuyển. Mỗi đỉnh mang `aBias` (1..DEPTH_BIAS_LEVELS, băm từ ID
- *  đối tượng); shader đẩy xa thêm aBias × DEPTH_BIAS_NDC trong không gian clip, nên mỗi đối tượng có một độ sâu hơi khác và luôn có một mặt
- *  thắng cố định. Độ lệch rất nhỏ (≈ vài đơn vị độ sâu: ~1 mm ở 10 m trong perspective, ~1 cm trong ortho) và không đổi giữa các khung hình.
- *  Thử bằng độ lệch theo VẬT LIỆU không đủ: mô hình Revit chỉ có một vật liệu đục (màu theo mặt), các đối tượng nằm chung một lô vẽ. */
-const DEPTH_BIAS_LEVELS = 6;
-const DEPTH_BIAS_NDC = 3.6e-7;   // ≈ 3 đơn vị của depth buffer 24-bit (2 / 2^24 ≈ 1.2e-7 mỗi đơn vị)
-function entityBias(entity: number): number {
-  return 1 + (Math.imul(entity + 1, 0x9e3779b1) >>> 0) % DEPTH_BIAS_LEVELS;
-}
-function addEntityDepthBias(m: THREE.Material) {
-  m.onBeforeCompile = shader => {
-    shader.vertexShader = 'attribute float aBias;\n' + shader.vertexShader.replace(
-      '#include <project_vertex>',
-      `#include <project_vertex>\n  gl_Position.z += aBias * ${DEPTH_BIAS_NDC.toExponential(3)} * gl_Position.w;`,
-    );
-  };
-  m.customProgramCacheKey = () => 'vsfx-entity-bias';
-}
 
 /** Đoạn của một entity trong một batch (đơn vị: đỉnh). */
 export interface PartRange {
@@ -182,7 +159,6 @@ export class SceneModel {
             side: THREE.DoubleSide, flatShading: true,
             polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
           });
-        if (!LOW_MEM && kind !== 'glass' && !(data.sheet || data.plan)) addEntityDepthBias(m);
         mats.set(key, m);
         this.mats.push(m);
       }
@@ -196,11 +172,6 @@ export class SceneModel {
       if (c.normals.length) g.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));   // chỉ kính có (vật liệu đặc flatShading không đọc normal)
       if (!wire && c.colors) g.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, !(c.colors instanceof Float32Array)));
       if (!wire && c.indices) g.setIndex(new THREE.BufferAttribute(c.indices, 1));
-      if (!LOW_MEM && !wire && c.kind !== 'glass' && !(data.sheet || data.plan)) {   // độ lệch độ sâu theo đối tượng (xem addEntityDepthBias)
-        const bias = new Uint8Array(c.positionsQ ? c.positionsQ.length / 3 : c.positions.length / 3);
-        for (let k = 0; k < c.ranges.length; k += RANGE_STRIDE) bias.fill(entityBias(c.ranges[k]), c.ranges[k + 1], c.ranges[k + 1] + c.ranges[k + 2]);
-        g.setAttribute('aBias', new THREE.BufferAttribute(bias, 1));
-      }
       if (!wire) g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, wire ? edgeMat : getMat(c.kind, c.color, c.opacity));
       if (c.kind === 'glass') mesh.renderOrder = 1;
@@ -474,9 +445,24 @@ export class SceneModel {
   private explodeVec: Map<number, [number, number, number]> | null = null;
   private explodeApplied = 0;
   private bvhStale = false;
+  private gpuExplode = false;
+  private gpuExplodeReady = false;
+  private gpuExplodeFactor = { value: 0 };
 
   get canExplode(): boolean {
-    return this.batches.every(b => !b.posQ && !b.edgeQ);
+    return true;
+  }
+
+  get isGpuExplode(): boolean {
+    return this.gpuExplode;
+  }
+
+  /** Offset bung hiện tại (toạ độ chunk/group) của 1 entity khi dùng GPU explode. */
+  explodeOffset(id: number): [number, number, number] | null {
+    if (!this.gpuExplode || this.explodeApplied === 0 || !this.explodeVec) return null;
+    const v = this.explodeVec.get(id);
+    if (!v) return null;
+    return [v[0] * this.explodeApplied, v[1] * this.explodeApplied, v[2] * this.explodeApplied];
   }
 
   private computeExplodeVectors(): Map<number, [number, number, number]> {
@@ -486,12 +472,33 @@ export class SceneModel {
       const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
       for (const { batch, range } of parts) {
         const useV = range.vCount > 0;
-        const arr = useV ? batch.positions : batch.edgePositions;
-        const from = (useV ? range.vStart : range.eStart) * 3, to = from + (useV ? range.vCount : range.eCount) * 3;
-        for (let i = from; i < to; i += 3) for (let d = 0; d < 3; d++) {
-          const x = arr[i + d];
-          if (x < mn[d]) mn[d] = x;
-          if (x > mx[d]) mx[d] = x;
+        const q = useV ? batch.posQ : batch.edgeQ;
+        const from = (useV ? range.vStart : range.eStart) * 3;
+        const to = from + (useV ? range.vCount : range.eCount) * 3;
+        if (q && batch.box) {
+          let qx0 = 32767, qy0 = 32767, qz0 = 32767, qx1 = -32768, qy1 = -32768, qz1 = -32768;
+          for (let i = from; i < to; i += 3) {
+            const x = q[i], y = q[i + 1], z = q[i + 2];
+            if (x < qx0) qx0 = x; if (x > qx1) qx1 = x;
+            if (y < qy0) qy0 = y; if (y > qy1) qy1 = y;
+            if (z < qz0) qz0 = z; if (z > qz1) qz1 = z;
+          }
+          if (qx0 <= qx1) {
+            const b = batch.box;
+            const x0 = (qx0 / 32767) * b[3] + b[0], x1 = (qx1 / 32767) * b[3] + b[0];
+            const y0 = (qy0 / 32767) * b[4] + b[1], y1 = (qy1 / 32767) * b[4] + b[1];
+            const z0 = (qz0 / 32767) * b[5] + b[2], z1 = (qz1 / 32767) * b[5] + b[2];
+            if (x0 < mn[0]) mn[0] = x0; if (x1 > mx[0]) mx[0] = x1;
+            if (y0 < mn[1]) mn[1] = y0; if (y1 > mx[1]) mx[1] = y1;
+            if (z0 < mn[2]) mn[2] = z0; if (z1 > mx[2]) mx[2] = z1;
+          }
+        } else {
+          const arr = useV ? batch.positions : batch.edgePositions;
+          for (let i = from; i < to; i += 3) for (let d = 0; d < 3; d++) {
+            const x = arr[i + d];
+            if (x < mn[d]) mn[d] = x;
+            if (x > mx[d]) mx[d] = x;
+          }
         }
       }
       if (mn[0] > mx[0]) continue;
@@ -504,13 +511,113 @@ export class SceneModel {
     return vec;
   }
 
-  /** Đặt hệ số bung. Trả false nếu không hỗ trợ (geometry nén). */
+  private initGpuExplode() {
+    if (this.gpuExplodeReady) return;
+    this.gpuExplodeReady = true;
+    const vec = this.explodeVec!;
+    const n = Math.max(1, this.entityNames.length);
+    const texW = Math.min(2048, n);
+    const texH = Math.ceil(n / texW);
+    const data = new Float32Array(texW * texH * 4);
+    for (const [id, o] of vec) {
+      if (id < 0 || id >= n) continue;
+      const k = id * 4;
+      data[k] = o[0]; data[k + 1] = o[1]; data[k + 2] = o[2];
+    }
+    const tex = new THREE.DataTexture(data, texW, texH, THREE.RGBAFormat, THREE.FloatType);
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    this.textures.push(tex);
+
+    const useU16 = n < 65536;
+    const patchMat = (mat: THREE.Material, scaleVec: THREE.Vector3): THREE.Material => {
+      const m = mat.clone();
+      const prevCompile = m.onBeforeCompile;
+      const factor = this.gpuExplodeFactor;
+      m.onBeforeCompile = (shader, renderer) => {
+        prevCompile?.call(m, shader, renderer);
+        shader.uniforms.uExplodeTex = { value: tex };
+        shader.uniforms.uExplodeTexW = { value: texW };
+        shader.uniforms.uExplodeTexH = { value: texH };
+        shader.uniforms.uExplodeFactor = factor;
+        shader.uniforms.uExplodeScale = { value: scaleVec };
+        shader.vertexShader =
+          'attribute float aExplodeId;\n' +
+          'uniform sampler2D uExplodeTex;\n' +
+          'uniform float uExplodeTexW;\n' +
+          'uniform float uExplodeTexH;\n' +
+          'uniform float uExplodeFactor;\n' +
+          'uniform vec3 uExplodeScale;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            if (uExplodeFactor != 0.0) {
+              float fid = floor(aExplodeId + 0.5);
+              float fy = floor(fid / uExplodeTexW);
+              float fx = fid - fy * uExplodeTexW;
+              vec2 eUv = vec2((fx + 0.5) / uExplodeTexW, (fy + 0.5) / uExplodeTexH);
+              vec3 eOff = texture2D(uExplodeTex, eUv).xyz;
+              transformed += eOff * (uExplodeFactor * uExplodeScale);
+            }`,
+          );
+      };
+      m.customProgramCacheKey = () => 'vsfx-explode';
+      m.needsUpdate = true;
+      this.mats.push(m);
+      return m;
+    };
+
+    for (const b of this.batches) {
+      const vAttr = b.mesh.geometry.getAttribute('position');
+      if (vAttr && vAttr.count > 0) {
+        const ids = useU16 ? new Uint16Array(vAttr.count) : new Float32Array(vAttr.count);
+        for (const r of b.ranges) {
+          if (r.vCount > 0) ids.fill(r.entity, r.vStart, r.vStart + r.vCount);
+        }
+        b.mesh.geometry.setAttribute('aExplodeId', new THREE.BufferAttribute(ids, 1));
+        const sv = b.posQ && b.box
+          ? new THREE.Vector3(1 / (b.box[3] || 1), 1 / (b.box[4] || 1), 1 / (b.box[5] || 1))
+          : new THREE.Vector3(1, 1, 1);
+        b.mesh.material = patchMat(b.mesh.material as THREE.Material, sv);
+      }
+
+      const eAttr = b.lines.geometry.getAttribute('position');
+      if (eAttr && eAttr.count > 0) {
+        const ids = useU16 ? new Uint16Array(eAttr.count) : new Float32Array(eAttr.count);
+        for (const r of b.ranges) {
+          if (r.eCount > 0) ids.fill(r.entity, r.eStart, r.eStart + r.eCount);
+        }
+        b.lines.geometry.setAttribute('aExplodeId', new THREE.BufferAttribute(ids, 1));
+        const sv = b.box
+          ? new THREE.Vector3(1 / (b.box[3] || 1), 1 / (b.box[4] || 1), 1 / (b.box[5] || 1))
+          : new THREE.Vector3(1, 1, 1);
+        b.lines.material = patchMat(b.lines.material as THREE.Material, sv);
+      }
+    }
+  }
+
+  /** Đặt hệ số bung: dùng GPU shader cho mọi model (không sửa CPU buffer). */
   setExplode(f: number): boolean {
-    if (!this.canExplode) return false;
-    if (!this.explodeVec) this.explodeVec = this.computeExplodeVectors();
+    if (!this.explodeVec) {
+      this.gpuExplode = true;
+      this.explodeVec = this.computeExplodeVectors();
+    }
     const d = f - this.explodeApplied;
     if (d === 0) return true;
     this.explodeApplied = f;
+
+    if (this.gpuExplode) {
+      this.initGpuExplode();
+      this.gpuExplodeFactor.value = f;
+      for (const b of this.batches) {
+        b.mesh.frustumCulled = f === 0;
+        b.lines.frustumCulled = f === 0;
+      }
+      return true;
+    }
+
     const touched = new Set<Batch>();
     for (const [id, o] of this.explodeVec) {
       const ox = o[0] * d, oy = o[1] * d, oz = o[2] * d;
