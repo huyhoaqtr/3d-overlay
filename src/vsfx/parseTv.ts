@@ -244,8 +244,18 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   const MO = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
 
   // cây handle: cha + anh em kế tiếp -> end(H)
+  // Một cha (r.h) có thể tách danh sách con qua nhiều TvRecord liên tiếp -> nối lastKid -> r.kids[0].
   const parent = new Map<number, number | null>(), next = new Map<number, number | null>();
-  for (const r of recs) r.kids.forEach((k, i) => { parent.set(k, r.h); next.set(k, i + 1 < r.kids.length ? r.kids[i + 1] : null); });
+  const lastKid = new Map<number, number>();
+  for (const r of recs) {
+    if (!r.kids.length) continue;
+    if (r.h != null) {
+      const prev = lastKid.get(r.h);
+      if (prev !== undefined && r.kids[0] > prev && next.get(prev) == null) next.set(prev, r.kids[0]);
+      lastKid.set(r.h, r.kids[r.kids.length - 1]);
+    }
+    r.kids.forEach((k, i) => { parent.set(k, r.h); next.set(k, i + 1 < r.kids.length ? r.kids[i + 1] : null); });
+  }
   /** a là tổ tiên của b? (đi ngược cha từ b, tối đa 500 bước) */
   const isAncestor = (a: number, b: number) => {
     let x: number | null | undefined = b;
