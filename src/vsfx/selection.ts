@@ -428,6 +428,29 @@ export class SelectionController {
     buildLayer(vGlass, true);
   }
 
+  /** Bounding box (toạ độ local của `model.group`) của các entity đang chọn, hoặc null nếu rỗng. */
+  getSelectionBox(): THREE.Box3 | null {
+    if (!this.selected.size) return null;
+    this.ensureEntityBoxes();
+    const boxes = this.entityBoxes!;
+    const valid = this.entityBoxValid!;
+    const mn = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const mx = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    let any = false;
+    for (const id of this.selected) {
+      if (!valid[id]) continue;
+      const o = id * 6;
+      if (boxes[o] < mn.x) mn.x = boxes[o];
+      if (boxes[o + 1] < mn.y) mn.y = boxes[o + 1];
+      if (boxes[o + 2] < mn.z) mn.z = boxes[o + 2];
+      if (boxes[o + 3] > mx.x) mx.x = boxes[o + 3];
+      if (boxes[o + 4] > mx.y) mx.y = boxes[o + 4];
+      if (boxes[o + 5] > mx.z) mx.z = boxes[o + 5];
+      any = true;
+    }
+    return any ? new THREE.Box3(mn, mx) : null;
+  }
+
   private info(): SelectionInfo {
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     let tris = 0, segs = 0;

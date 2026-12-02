@@ -17,7 +17,11 @@ export function createWheelZoom(c: ViewerContext, interaction: Interaction) {
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (c.state.fpActive) return; // 1st Person: không zoom, di chuyển bằng WASD
+    if (c.state.fpActive) {
+      interaction.begin(150);
+      c.firstPerson.moveForward(-e.deltaY / 100);
+      return;
+    }
     if (c.state.anim) c.state.anim = null;
     if (c.state.rollAnim) c.state.rollAnim = null;
     interaction.begin(150);

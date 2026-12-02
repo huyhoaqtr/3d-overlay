@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { CLICK_SLOP_PX } from './constants';
 import { updatePanSpeed } from './cameraUtils';
+import {
+  resolveOrbitPivot,
+  rotateAroundPivot,
+} from './orbitPivot';
 import type { SelectionApi } from './selectionApi';
 import type { LayerState, ViewerContext } from './types';
 
@@ -95,6 +99,27 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;   // BVH dừng ở giao điểm đầu
   let down: { x: number; y: number } | null = null;
   let boxSelecting = false;
+  let orbitDrag: {
+    pivot: THREE.Vector3;
+    lastX: number;
+    lastY: number;
+    active: boolean;
+  } | null = null;
+  let restoreRotate = false;
+
+  const cancelOrbitDrag = () => {
+    if (!orbitDrag) return;
+    const wasActive = orbitDrag.active;
+    orbitDrag = null;
+    if (restoreRotate) {
+      controls.enableRotate = true;
+      restoreRotate = false;
+    }
+    if (wasActive) {
+      if (idleTimer != null) clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(endInteraction, 150);
+    }
+  };
 
   const onDown = (e: PointerEvent) => {
     if (performance.now() - c.state.lastUIActionTime < 500) {
@@ -104,12 +129,29 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     if (c.state.anim) c.state.anim = null; // Huỷ animation nếu người dùng tương tác chuột
     if (c.state.rollAnim) c.state.rollAnim = null;
     down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
-    if (down && e.shiftKey) {
+    if (down) {
       const rect = dom.getBoundingClientRect();
-      if (!cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top)) {
+      const overCube = cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top);
+      if (e.shiftKey && !overCube) {
         boxSelecting = true;
         controls.enabled = false;
         e.stopPropagation();
+      } else if (
+        !e.shiftKey &&
+        !overCube &&
+        !c.state.fpActive &&
+        controls.enableRotate &&
+        controls.mouseButtons.LEFT === THREE.MOUSE.ROTATE
+      ) {
+        const { pivot } = resolveOrbitPivot(c, e.clientX, e.clientY, raycaster);
+        orbitDrag = {
+          pivot,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          active: false,
+        };
+        controls.enableRotate = false;
+        restoreRotate = true;
       }
     }
 
@@ -132,6 +174,24 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
         boxEl.style.height = `${Math.abs(y - y0)}px`;
         boxEl.style.borderStyle = e.clientX >= down.x ? 'solid' : 'dashed';
       }
+      return;
+    }
+
+    if (orbitDrag && down) {
+      if (!orbitDrag.active) {
+        if (Math.hypot(e.clientX - down.x, e.clientY - down.y) <= CLICK_SLOP_PX) return;
+        orbitDrag.active = true;
+        begin();
+      }
+      const dx = e.clientX - orbitDrag.lastX;
+      const dy = e.clientY - orbitDrag.lastY;
+      orbitDrag.lastX = e.clientX;
+      orbitDrag.lastY = e.clientY;
+      const h = Math.max(1, c.size[1]);
+      const dTheta = -2 * Math.PI * (dx / h) * controls.rotateSpeed;
+      const dPhi = -2 * Math.PI * (dy / h) * controls.rotateSpeed;
+      rotateAroundPivot(c, orbitDrag.pivot, dTheta, dPhi);
+      c.invalidate();
       return;
     }
 
@@ -191,6 +251,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   };
 
   const onUp = (e: PointerEvent) => {
+    const wasOrbit = !!orbitDrag?.active;
+    cancelOrbitDrag();
     if (performance.now() - c.state.lastUIActionTime < 500 || c.state.anim || c.state.rollAnim) {
       down = null;
       if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
@@ -204,6 +266,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       controls.enabled = true;
       boxEl.style.display = 'none';
     }
+    if (wasOrbit) return;
     if (!d || e.button !== 0) return;
 
     const rect = dom.getBoundingClientRect();
@@ -263,8 +326,15 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     measure.handleClick(x, y, 2);
   };
 
+  const onCancel = () => {
+    down = null;
+    cancelOrbitDrag();
+    if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
+  };
+
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointerup', onUp);
+  dom.addEventListener('pointercancel', onCancel);
   dom.addEventListener('dblclick', onDblClick);
   dom.addEventListener('pointermove', onMove);
   dom.addEventListener('pointerleave', onLeave);
@@ -274,8 +344,10 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     dispose() {
       if (idleTimer != null) clearTimeout(idleTimer);
       clearMeasureResumeTimer();
+      cancelOrbitDrag();
       dom.removeEventListener('pointerdown', onDown, { capture: true } as EventListenerOptions);
       dom.removeEventListener('pointerup', onUp);
+      dom.removeEventListener('pointercancel', onCancel);
       dom.removeEventListener('dblclick', onDblClick);
       dom.removeEventListener('pointermove', onMove);
       dom.removeEventListener('pointerleave', onLeave);

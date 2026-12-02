@@ -22,6 +22,8 @@ export interface FirstPersonController {
   exit(): void;
   /** một bước mô phỏng (gọi mỗi khung hình khi đang ở 1st Person) */
   step(now: number): void;
+  /** tịnh tiến tới/lùi theo hướng nhìn ngang (dùng cho scroll chuột) */
+  moveForward(steps: number): void;
   /** vẽ lại minimap nếu người dùng vừa pan/zoom nó */
   drawMinimapIfDirty(): void;
   /** vẽ lại minimap (sau khi cảnh chính vừa dựng) */
@@ -53,7 +55,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
   const minimap = createMinimap(c, () => fp.yaw);
   const toast = createSpeedToast(c.el);
   const adjustSpeed = (up: boolean) => {
-    fp.speedMul = THREE.MathUtils.clamp(fp.speedMul * (up ? 1.25 : 1 / 1.25), 0.1, 20);
+    fp.speedMul = THREE.MathUtils.clamp(Math.round((fp.speedMul + (up ? 0.25 : -0.25)) * 4) / 4, 0.25, 5);
     const v = FP_WALK_SPEED * c.state.fpScale * fp.speedMul;
     toast.show(`Tốc độ đi: ${v >= 0.1 ? v.toFixed(1) : v.toPrecision(2)} m/s (×${fp.speedMul.toFixed(2)})`);
   };
@@ -140,6 +142,8 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
   let pending = false; // vừa thả Q/E: cần xét lại sàn một lần
   let sunk = false;    // Q đã được giữ (có thể đang chìm vào sàn)
   let popping = false; // đang trồi lên sàn sau khi chìm: giữ tầm tìm sàn FP_POP cho tới khi lên hẳn
+  let wheelDir = 0;    // 1 = tiến (như giữ W), -1 = lùi (như giữ S), 0 = dừng
+  let wheelUntil = 0;  // thời điểm hết hiệu lực giữ từ lần scroll gần nhất
 
   const step = (now: number) => {
     const dt = Math.min(0.1, (now - fp.last) / 1000);
@@ -151,9 +155,11 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     const fast = k.has('shift') ? 3 : 1;
     const tm = touch.move;
     const keyMove = k.has('w') || k.has('s') || k.has('a') || k.has('d') || k.has('arrowup') || k.has('arrowdown') || k.has('arrowleft') || k.has('arrowright');
-    const move = keyMove || tm.x !== 0 || tm.y !== 0;
+    const wheelMove = now < wheelUntil ? wheelDir : 0;
+    const move = keyMove || tm.x !== 0 || tm.y !== 0 || wheelMove !== 0;
     const vertUp = k.has('e') || touch.up, vertDown = k.has('q') || touch.down;
     const vert = vertUp || vertDown;
+    const prevX = pos.x, prevZ = pos.z;
     if (move) {
       const speed = FP_WALK_SPEED * sc * fp.speedMul * fast * dt; // Shift = chạy
       // đi theo mặt phẳng ngang (không bay theo hướng ngẩng/cúi)
@@ -161,6 +167,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
       const right = new THREE.Vector3().crossVectors(walk, new THREE.Vector3(0, 1, 0)).normalize();
       if (k.has('w') || k.has('arrowup')) pos.addScaledVector(walk, speed);
       if (k.has('s') || k.has('arrowdown')) pos.addScaledVector(walk, -speed);
+      if (wheelMove !== 0) pos.addScaledVector(walk, speed * 3 * wheelMove);
       if (k.has('d') || k.has('arrowright')) pos.addScaledVector(right, speed);
       if (k.has('a') || k.has('arrowleft')) pos.addScaledVector(right, -speed);
       if (tm.y !== 0) pos.addScaledVector(walk, speed * tm.y);
@@ -177,22 +184,53 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     }
     const settling = targetY !== null && Math.abs(targetY - pos.y) > 1e-3;
     if (!move && !air && !settling && !pending) return;
+
+    // Khi di chuyển nhanh qua dốc/cầu thang, chia nhỏ quãng ngang để không bị tụt xuyên dưới mặt sàn kế tiếp.
+    const stepMax = FP_STEP * sc;
+    const dx = pos.x - prevX, dz = pos.z - prevZ;
+    const horizDist = Math.hypot(dx, dz);
+    const subSteps = move && horizDist > stepMax * 0.5
+      ? Math.min(8, Math.ceil(horizDist / (stepMax * 0.5)))
+      : 1;
+    if (subSteps > 1) {
+      const endX = pos.x, endZ = pos.z;
+      for (let s = 1; s < subSteps; s++) {
+        const ratio = s / subSteps;
+        pos.x = prevX + dx * ratio;
+        pos.z = prevZ + dz * ratio;
+        const midY = floorY(stepMax);
+        if (midY !== null) {
+          const mt = midY + eyeH;
+          if (pos.y < mt) pos.y = mt;
+        }
+      }
+      pos.x = endX;
+      pos.z = endZ;
+    }
+
     // Vừa chìm bằng Q: nếu mặt sàn còn trong tầm FP_POP phía trên chân thì trồi lên; chìm sâu hơn thì chỉ xét sàn bên dưới.
     const usePop = (sunk && pending) || popping;
-    const fy = floorY((usePop ? FP_POP : FP_STEP) * sc);
+    const fy = floorY(usePop ? FP_POP * sc : stepMax);
     pending = false; sunk = false;
     if (fy !== null) {
       const t = fy + eyeH;
       targetY = t;
       if (pos.y > t + 1e-3) {
-        // rơi có gia tốc: nhanh dần để từ độ cao lớn xuống sàn không phải chờ lâu (tối đa 30 m/s), theo hệ số tốc độ +/-
-        vy = Math.min(vy + 15 * sc * Math.max(1, fp.speedMul) * dt, 30 * sc * Math.max(1, fp.speedMul));
-        pos.y = Math.max(t, pos.y - vy * dt);
+        if (!air && pos.y - t <= stepMax * 1.5) {
+          // Xuống dốc / bậc nhỏ: bám mượt theo sàn thay vì trễ do rơi tự do từ vy = 0
+          pos.y += (t - pos.y) * Math.min(1, 18 * dt);
+        } else {
+          // Rơi có gia tốc từ độ cao lớn (hoặc sau khi dùng E)
+          const maxFall = Math.max(30 * sc * Math.max(1, fp.speedMul), horizDist / Math.max(1e-3, dt));
+          vy = Math.min(vy + 15 * sc * Math.max(1, fp.speedMul) * dt, maxFall);
+          pos.y = Math.max(t, pos.y - vy * dt);
+        }
       } else if (pos.y < t - 1e-3) {
-        pos.y += (t - pos.y) * Math.min(1, 12 * dt);    // leo bậc / trồi lên mượt
+        const climbAlpha = t - pos.y > stepMax * 0.6 ? 1 : Math.min(1, 24 * dt);
+        pos.y += (t - pos.y) * climbAlpha;    // leo bậc / trồi lên nhanh để không tụt dưới dốc khi chạy nhanh
       }
       if (pos.y <= t + 1e-3) vy = 0;
-      air = pos.y > t + 1e-3;
+      air = pos.y > t + stepMax * 1.5;
       popping = usePop && pos.y < t - 1e-3;
     } else {
       popping = false;
@@ -309,11 +347,19 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     c.invalidate();
   };
 
+  const moveForward = (steps: number) => {
+    if (!c.state.fpActive || !Number.isFinite(steps) || steps === 0) return;
+    wheelDir = steps > 0 ? 1 : -1;
+    wheelUntil = performance.now() + 180;
+    c.invalidate();
+  };
+
   return {
     enter,
     syncFromCamera,
     exit,
     step,
+    moveForward,
     drawMinimapIfDirty: minimap.drawIfDirty,
     drawMinimap: minimap.draw,
     dispose() {
