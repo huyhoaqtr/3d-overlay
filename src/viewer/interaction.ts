@@ -97,9 +97,11 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
   const raycaster = new THREE.Raycaster();
   (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;   // BVH dừng ở giao điểm đầu
-  let down: { x: number; y: number } | null = null;
+  let down: { x: number; y: number; pointerId: number } | null = null;
   let boxSelecting = false;
+  const activePointers = new Set<number>();
   let orbitDrag: {
+    pointerId: number;
     pivot: THREE.Vector3;
     lastX: number;
     lastY: number;
@@ -122,13 +124,21 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   };
 
   const onDown = (e: PointerEvent) => {
+    activePointers.add(e.pointerId);
+    if (activePointers.size > 1) {
+      // Multi-touch (zoom/pan 2 ngón trên iPad/mobile): nhường hoàn toàn cho OrbitControls
+      down = null;
+      cancelOrbitDrag();
+      if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
+      return;
+    }
     if (performance.now() - c.state.lastUIActionTime < 500) {
       down = null;
       return;
     }
     if (c.state.anim) c.state.anim = null; // Huỷ animation nếu người dùng tương tác chuột
     if (c.state.rollAnim) c.state.rollAnim = null;
-    down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+    down = (e.pointerType !== 'mouse' || e.button === 0) ? { x: e.clientX, y: e.clientY, pointerId: e.pointerId } : null;
     if (down) {
       const rect = dom.getBoundingClientRect();
       const overCube = cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top);
@@ -145,6 +155,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       ) {
         const { pivot } = resolveOrbitPivot(c, e.clientX, e.clientY, raycaster);
         orbitDrag = {
+          pointerId: e.pointerId,
           pivot,
           lastX: e.clientX,
           lastY: e.clientY,
@@ -177,7 +188,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       return;
     }
 
-    if (orbitDrag && down) {
+    if (orbitDrag && down && e.pointerId === orbitDrag.pointerId && activePointers.size === 1) {
       if (!orbitDrag.active) {
         if (Math.hypot(e.clientX - down.x, e.clientY - down.y) <= CLICK_SLOP_PX) return;
         orbitDrag.active = true;
@@ -251,6 +262,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   };
 
   const onUp = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
     const wasOrbit = !!orbitDrag?.active;
     cancelOrbitDrag();
     if (performance.now() - c.state.lastUIActionTime < 500 || c.state.anim || c.state.rollAnim) {
@@ -326,7 +338,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     measure.handleClick(x, y, 2);
   };
 
-  const onCancel = () => {
+  const onCancel = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
     down = null;
     cancelOrbitDrag();
     if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
