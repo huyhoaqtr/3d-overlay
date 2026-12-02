@@ -130,6 +130,10 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     const revitGlass = cr === 0 && (cg === 0x7f || cg === 0x80) && (cb === 0xbf || cb === 0xc0);
     const isGlass = revitGlass || (e.glass && (cb > cr + 40 || (cr >= 0xd0 && cb > cr && cg > cr)));
     if (isGlass) part.opacity = 0.35;
+    else {
+      const nodeAlpha = ifcNodeOpacity(raw, e.p);
+      if (nodeAlpha !== undefined) part.opacity = nodeAlpha;
+    }
     for (let k = si; k < shells.length && shells[k].off < bound; k++) part.shells.push(shells[k]);
     const parent = top[top.length - 1];
     if (!e.insert && isSub(e.name) && parent && parent.ni === ni) {
@@ -195,6 +199,29 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     format: 'IFC', shells, instances, records: nodes.length, transforms: xfs.length,
     inserts: defs.size, skipped, unitMM,
   };
+}
+
+/** Đọc AcCmTransparency (`0c 02 00 00 00 74 ... 00 c0 <alpha> 00 00 02 00`) của node đứng ngay trước header entity (`e.p - 148`). */
+function ifcNodeOpacity(raw: Uint8Array, entityPos: number): number | undefined {
+  const p = entityPos - 148;
+  if (p < 0 || p + 65 >= raw.length) return undefined;
+  if (
+    raw[p + 29] !== 0x0c ||
+    raw[p + 30] !== 0x02 ||
+    raw[p + 34] !== 0x74 ||
+    raw[p + 46] !== 0x01 ||
+    raw[p + 47] !== 0x00 ||
+    raw[p + 58] !== 0x00 ||
+    raw[p + 59] !== 0xc0 ||
+    raw[p + 60] === 0xff ||
+    raw[p + 61] !== 0x00 ||
+    raw[p + 62] !== 0x00 ||
+    raw[p + 63] !== 0x02 ||
+    raw[p + 64] !== 0x00
+  ) {
+    return undefined;
+  }
+  return raw[p + 60] / 255;
 }
 
 /* Handle bản ghi trong cơ sở dữ liệu .vsfx (khác handle IFC ở node): lấy từ bảng extents — bbox world của nhóm khớp
