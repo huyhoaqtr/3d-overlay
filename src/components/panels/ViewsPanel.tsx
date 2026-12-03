@@ -1,91 +1,119 @@
-import React, { useMemo, useRef, useState } from 'react';
-import type { Viewpoint } from '../../types/viewpoint';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cube3DIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
   UploadIcon,
-  EyeIcon,
 } from '../ui/Icons';
+import type { OdaStatus } from '../../oda/odaApi';
+import type { UploadItem } from '../../oda/useOdaUploads';
+
+const STATUS_LABEL: Record<OdaStatus, string> = {
+  none: 'Not converted',
+  waiting: 'Waiting',
+  inprogress: 'Converting',
+  done: 'Ready',
+  failed: 'Failed',
+  stuck: 'Stuck',
+};
+
+const STATUS_HINT: Record<OdaStatus, string> = {
+  none: 'File chưa được convert sang .vsfx — bấm "Convert" để bắt đầu',
+  waiting: 'Job convert đang chờ server xử lý',
+  inprogress: 'Server đang convert file sang .vsfx',
+  done: '',
+  failed: 'Convert thất bại — bấm "Thử lại" để chạy lại',
+  stuck: 'Job convert bị treo — bấm "Thử lại" để chạy lại',
+};
 
 interface ViewsPanelProps {
-  onClose: () => void;
+  /** Không truyền = panel cố định (màn lớn), ẩn nút đóng */
+  onClose?: () => void;
+  /** Tên các file trên server (mọi trạng thái) */
   samples: readonly string[];
+  /** Trạng thái convert theo tên file; không có = sẵn sàng (vd file mở từ máy) */
+  sampleStatus?: ReadonlyMap<string, OdaStatus>;
   activeSample: string | null;
   onSelectSample: (name: string | null) => void;
+  /** Đang tải danh sách file từ server */
+  samplesLoading?: boolean;
+  /** Lỗi khi tải danh sách file từ server */
+  samplesError?: string | null;
+  onReloadSamples?: () => void;
+  /** Convert lại file chưa có / lỗi convert */
+  onConvertSample?: (name: string) => void;
+  /** Mở file .vsfx từ máy (không qua server) */
   onOpenFile?: (file: File) => void;
+  /** Upload file lên server */
+  onUploadFiles?: (files: File[]) => void;
+  uploadAccept?: string;
+  uploads?: readonly UploadItem[];
+  onDismissUpload?: (id: number) => void;
   currentModelName?: string;
-  viewpoints?: Viewpoint[];
-  onSelectViewpoint?: (vp: Viewpoint) => void;
-  onSaveViewpoint?: () => void;
-  onDeleteViewpoint?: (guid: string) => void;
 }
 
 export const ViewsPanel: React.FC<ViewsPanelProps> = ({
   onClose,
   samples,
+  sampleStatus,
   activeSample,
   onSelectSample,
+  samplesLoading = false,
+  samplesError = null,
+  onReloadSamples,
+  onConvertSample,
   onOpenFile,
+  onUploadFiles,
+  uploadAccept = '',
+  uploads = [],
+  onDismissUpload,
   currentModelName,
-  viewpoints = [],
-  onSelectViewpoint,
-  onSaveViewpoint,
-  onDeleteViewpoint,
 }) => {
   const [modelsOpen, setModelsOpen] = useState(true);
-  const [viewpointsOpen, setViewpointsOpen] = useState(true);
   const [filterText, setFilterText] = useState('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const localInputRef = useRef<HTMLInputElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const activeName = activeSample || currentModelName || null;
 
-  const allList = useMemo(() => {
-    if (currentModelName && !samples.includes(currentModelName)) {
-      return [currentModelName, ...samples];
-    }
-    return samples;
-  }, [samples, currentModelName]);
+  // File mở từ máy không nằm trong danh sách server -> hiển thị riêng
+  const localName = currentModelName && !samples.includes(currentModelName) ? currentModelName : null;
+  const allList = samples;
 
-  const activeModel = useMemo(() => {
-    return allList.find(s => s === activeName) || activeName;
-  }, [allList, activeName]);
-
-  const remainingSamples = useMemo(() => {
-    return allList.filter(s => s !== activeModel);
-  }, [allList, activeModel]);
-
-  const filteredRemaining = useMemo(() => {
-    if (!filterText.trim()) return remainingSamples;
+  const filteredList = useMemo(() => {
+    if (!filterText.trim()) return allList;
     const q = filterText.toLowerCase();
-    return remainingSamples.filter(s => s.toLowerCase().includes(q));
-  }, [remainingSamples, filterText]);
+    return allList.filter(s => s.toLowerCase().includes(q));
+  }, [allList, filterText]);
 
-  const isMatchingActive = useMemo(() => {
-    if (!activeModel) return false;
-    if (!filterText.trim()) return true;
-    return activeModel.toLowerCase().includes(filterText.toLowerCase());
-  }, [activeModel, filterText]);
-
-  const filteredViewpoints = useMemo(() => {
-    if (!filterText.trim()) return viewpoints;
-    const q = filterText.toLowerCase();
-    return viewpoints.filter(
-      (vp, idx) =>
-        (vp.description || '').toLowerCase().includes(q) ||
-        vp.guid.toLowerCase().includes(q) ||
-        `#${idx + 1}`.includes(q)
+  // Luôn cuộn mượt model đang xem ra giữa danh sách
+  const activeRowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!modelsOpen) return;
+    const id = requestAnimationFrame(() =>
+      activeRowRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }),
     );
-  }, [viewpoints, filterText]);
+    return () => cancelAnimationFrame(id);
+  }, [activeName, modelsOpen, filteredList.length, samplesLoading]);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLocalChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file && onOpenFile) {
-      onOpenFile(file);
-    }
-    if (e.target) e.target.value = '';
+    if (file && onOpenFile) onOpenFile(file);
+    e.target.value = '';
   };
+
+  const handleUploadChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length && onUploadFiles) onUploadFiles(files);
+  };
+
+  const pendingCount = useMemo(() => {
+    let n = 0;
+    sampleStatus?.forEach(v => { if (v === 'waiting' || v === 'inprogress') n++; });
+    return n;
+  }, [sampleStatus]);
 
   return (
     <aside className="autodesk-side-drawer">
@@ -95,13 +123,15 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
           <h3 className="drawer-heading">Models & Views</h3>
         </div>
         <div className="drawer-heading-actions">
-          <button className="drawer-action-icon" onClick={onClose} title="Đóng panel">
-            <CloseIcon size={16} />
-          </button>
+          {onClose && (
+            <button className="drawer-action-icon" onClick={onClose} title="Đóng panel">
+              <CloseIcon size={16} />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Search & Actions Bar */}
+      {/* Search */}
       <div className="drawer-search-bar">
         <input
           type="text"
@@ -110,140 +140,171 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
           value={filterText}
           onChange={e => setFilterText(e.target.value)}
         />
-        {onOpenFile && (
-          <>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".vsfx"
-              style={{ display: 'none' }}
-              onChange={handleFileChange}
-            />
-            <button
-              className="drawer-upload-btn"
-              onClick={() => fileInputRef.current?.click()}
-              title="Mở file .vsfx từ máy tính"
-            >
-              <UploadIcon size={14} />
-              <span>Mở file</span>
-            </button>
-          </>
-        )}
       </div>
 
-      <div className="drawer-scroll-area">
-        {/* 1. Active File Section (Luôn đưa lên đầu tiên và tách biệt) */}
-        {activeModel && isMatchingActive && (
-          <div className="active-model-section">
-            <div className="active-model-header">
-              <span className="active-model-title">Mô hình đang xem</span>
-            </div>
-            <div className="active-model-card">
-              <div
-                className="view-item-row selected"
-                title={`Mô hình đang hiển thị: ${activeModel}`}
+      {/* Upload lên server / mở file từ máy */}
+      {(onUploadFiles || onOpenFile) && (
+        <div className="drawer-action-row">
+          {onUploadFiles && (
+            <>
+              <input
+                ref={uploadInputRef}
+                type="file"
+                multiple
+                accept={uploadAccept || undefined}
+                style={{ display: 'none' }}
+                onChange={handleUploadChange}
+              />
+              <button
+                type="button"
+                className="drawer-btn primary"
+                onClick={() => uploadInputRef.current?.click()}
+                title="Tải file lên server để convert và xem"
               >
-                <Cube3DIcon size={16} className="item-icon" />
-                <span className="item-title">{activeModel}</span>
-                <span className="active-badge">Active</span>
-              </div>
-            </div>
-          </div>
-        )}
+                <UploadIcon size={14} />
+                <span>Tải lên server</span>
+              </button>
+            </>
+          )}
+          {onOpenFile && (
+            <>
+              <input
+                ref={localInputRef}
+                type="file"
+                accept=".vsfx"
+                style={{ display: 'none' }}
+                onChange={handleLocalChange}
+              />
+              <button
+                type="button"
+                className="drawer-btn"
+                onClick={() => localInputRef.current?.click()}
+                title="Xem trực tiếp file .vsfx từ máy tính (không tải lên server)"
+              >
+                <Cube3DIcon size={14} />
+                <span>Mở từ máy</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
-
-        {/* 2. Danh sách Viewpoints */}
-        {(viewpoints.length > 0 || onSaveViewpoint) && (
-          <div className="accordion-section">
-            <div className="accordion-header" onClick={() => setViewpointsOpen(o => !o)}>
-              <span className="accordion-arrow">
-                {viewpointsOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-              </span>
-              <span className="accordion-title" style={{ flex: 1 }}>Viewpoints ({filteredViewpoints.length})</span>
-              {onSaveViewpoint && (
-                <button
-                  type="button"
-                  className="active-badge"
-                  onClick={e => { e.stopPropagation(); onSaveViewpoint(); }}
-                  title="Lưu góc nhìn & trạng thái viewer hiện tại"
-                  style={{ cursor: 'pointer', border: 'none' }}
-                >
-                  + Lưu
-                </button>
-              )}
-            </div>
-
-            {viewpointsOpen && (
-              <div className="accordion-content">
-                {filteredViewpoints.map((vp, idx) => {
-                  const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
-                  const label = vp.description?.trim() || `Viewpoint #${idx + 1}`;
-                  return (
-                    <div
-                      key={vp.guid}
-                      className="view-item-row"
-                      onClick={() => onSelectViewpoint?.(vp)}
-                      title={`${label} (${isPersp ? 'Perspective' : 'Orthogonal'})`}
-                    >
-                      <EyeIcon size={15} className="item-icon" />
-                      <span className="item-title">#{idx + 1} · {label}</span>
-                      <span className="active-badge" style={{ opacity: 0.75 }}>
-                        {isPersp ? 'Persp' : 'Ortho'}
-                      </span>
-                      {vp.viewer_state && onDeleteViewpoint && (
-                        <button
-                          type="button"
-                          className="drawer-action-icon"
-                          onClick={e => { e.stopPropagation(); onDeleteViewpoint(vp.guid); }}
-                          title="Xoá viewpoint đã lưu"
-                          style={{ marginLeft: 4, padding: 2 }}
-                        >
-                          <CloseIcon size={12} />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-                {filteredViewpoints.length === 0 && (
-                  <div className="drawer-empty-state">
-                    {filterText.trim()
-                      ? `Không tìm thấy viewpoint phù hợp "${filterText}"`
-                      : 'Chưa có viewpoint nào — nhấn "+ Lưu" để lưu góc nhìn hiện tại'}
-                  </div>
+      {/* Tiến độ upload */}
+      {uploads.length > 0 && (
+        <div className="upload-list">
+          {uploads.map(u => (
+            <div key={u.id} className={`upload-card ${u.phase}`}>
+              <div className="upload-card-head">
+                <span className="upload-card-name" title={u.name}>{u.name}</span>
+                <span className="upload-card-state">
+                  {u.phase === 'uploading' && `${u.percent}%`}
+                  {u.phase === 'converting' && 'Đang tạo job…'}
+                  {u.phase === 'error' && 'Lỗi'}
+                </span>
+                {u.phase === 'error' && onDismissUpload && (
+                  <button type="button" className="drawer-action-icon" onClick={() => onDismissUpload(u.id)} title="Ẩn">
+                    <CloseIcon size={12} />
+                  </button>
                 )}
               </div>
-            )}
-          </div>
-        )}
+              {u.phase === 'error' ? (
+                <div className="upload-card-error">{u.error}</div>
+              ) : (
+                <div className={`upload-bar${u.phase === 'converting' ? ' indeterminate' : ''}`}>
+                  <div className="upload-bar-fill" style={{ width: `${u.percent}%` }} />
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
-        {/* 3. Danh sách các file còn lại */}
-        <div className="accordion-section">
+      {localName && (
+        <div className="local-model">
+          <div className="local-model-label">Đang xem · file từ máy</div>
+          <div className="view-item-row selected" title={`Mô hình mở từ máy: ${localName}`}>
+            <Cube3DIcon size={16} className="item-icon" />
+            <span className="item-title">{localName}</span>
+            <span className="active-badge">Từ máy</span>
+          </div>
+        </div>
+      )}
+
+      <div className="drawer-scroll-area">
+        <div className={`accordion-section${modelsOpen ? ' models-fill' : ''}`}>
           <div className="accordion-header" onClick={() => setModelsOpen(o => !o)}>
             <span className="accordion-arrow">
               {modelsOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
             </span>
-            <span className="accordion-title">Mô hình có sẵn ({filteredRemaining.length})</span>
+            <span className="accordion-title" style={{ flex: 1 }}>
+              Mô hình trên server ({filteredList.length})
+              {pendingCount > 0 && <span className="pending-note"> · {pendingCount} đang convert</span>}
+            </span>
+            {onReloadSamples && (
+              <button
+                type="button"
+                className="header-chip-btn"
+                onClick={e => { e.stopPropagation(); onReloadSamples(); }}
+                disabled={samplesLoading}
+                title="Tải lại danh sách file từ server"
+              >
+                {samplesLoading ? 'Đang tải…' : '↻ Tải lại'}
+              </button>
+            )}
           </div>
 
           {modelsOpen && (
-            <div className="accordion-content">
-              {filteredRemaining.map(sample => (
-                <div
-                  key={sample}
-                  className="view-item-row"
-                  onClick={() => onSelectSample(sample)}
-                  title={`Click để chuyển sang mô hình: ${sample}`}
-                >
-                  <Cube3DIcon size={16} className="item-icon" />
-                  <span className="item-title">{sample}</span>
-                </div>
-              ))}
+            <div className="accordion-content models-list">
+              {filteredList.map(sample => {
+                const state: OdaStatus = sampleStatus?.get(sample) ?? 'done';
+                const ready = state === 'done';
+                const isActive = sample === activeName;
+                const canConvert = !!onConvertSample && (state === 'none' || state === 'failed' || state === 'stuck');
+                return (
+                  <div
+                    key={sample}
+                    ref={isActive ? activeRowRef : undefined}
+                    className={`view-item-row${isActive ? ' selected' : ''}${ready ? '' : ' not-ready'}`}
+                    onClick={ready ? () => onSelectSample(sample) : undefined}
+                    title={ready ? `Click để chuyển sang mô hình: ${sample}` : `${sample} — ${STATUS_HINT[state]}`}
+                  >
+                    <Cube3DIcon size={16} className="item-icon" />
+                    <span className="item-title">{sample}</span>
+                    {isActive && <span className="active-badge">Active</span>}
+                    {!ready && (
+                      <div className="status-line">
+                        <span className={`status-chip ${state}`}>
+                          {state === 'inprogress' && <span className="status-spinner" aria-hidden="true" />}
+                          {STATUS_LABEL[state]}
+                        </span>
+                        {canConvert && (
+                          <button
+                            type="button"
+                            className="status-action"
+                            onClick={e => { e.stopPropagation(); onConvertSample!(sample); }}
+                          >
+                            {state === 'none' ? 'Convert' : 'Retry'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
 
-              {filteredRemaining.length === 0 && (
+              {samplesError && (
+                <div className="drawer-empty-state" style={{ color: '#ef4444' }}>
+                  Không tải được danh sách file: {samplesError}
+                </div>
+              )}
+
+              {filteredList.length === 0 && !samplesError && (
                 <div className="drawer-empty-state">
-                  {filterText.trim()
-                    ? `Không tìm thấy mô hình khác phù hợp "${filterText}"`
-                    : 'Không còn mô hình nào khác.'}
+                  {samplesLoading
+                    ? 'Đang tải danh sách file từ server…'
+                    : filterText.trim()
+                    ? `Không tìm thấy mô hình phù hợp "${filterText}"`
+                    : 'Chưa có mô hình nào — hãy tải file lên server.'}
                 </div>
               )}
             </div>

@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AppBrandLogo,
   ViewsIcon,
+  EyeIcon,
   LayersIcon,
   ModelBrowserIcon,
   PropertiesIcon,
@@ -13,9 +14,15 @@ import {
 } from '../ui/Icons';
 import type { ActiveTab } from '../../types/ui';
 
+const NEED_MODEL_HINT = 'Cần mở một mô hình trước';
+
 interface HeaderProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  /** Màn lớn: panel Models & Views luôn hiện nên ẩn tab Views */
+  hideViewsTab?: boolean;
+  /** Đã có mô hình (đang tải hoặc đã mở). Chưa có thì khoá các chức năng cần mô hình */
+  hasModel?: boolean;
   compareMode?: boolean;
   onToggleCompare?: () => void;
   light: boolean;
@@ -24,6 +31,8 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  hideViewsTab = false,
+  hasModel = true,
   activeTab,
   onSelectTab,
   compareMode = false,
@@ -32,6 +41,23 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleLight,
   onOpenHelp,
 }) => {
+  const TabBtn = ({ tab, title, icon, label, needsModel = false }: {
+    tab: NonNullable<ActiveTab>; title: string; icon: React.ReactNode; label: string; needsModel?: boolean;
+  }) => {
+    const locked = needsModel && !hasModel;
+    return (
+      <button
+        className={`nav-tab-btn ${activeTab === tab ? 'active' : ''}`}
+        onClick={() => onSelectTab(activeTab === tab ? null : tab)}
+        disabled={locked}
+        title={locked ? NEED_MODEL_HINT : title}
+      >
+        {icon}
+        <span className="nav-tab-text">{label}</span>
+      </button>
+    );
+  };
+
   return (
     <header className="autodesk-header">
       {/* Left: Brand Logo & Primary Tabs */}
@@ -44,61 +70,35 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <nav className="header-nav-tabs">
-          <button
-            className={`nav-tab-btn ${activeTab === 'views' ? 'active' : ''}`}
-            onClick={() => onSelectTab(activeTab === 'views' ? null : 'views')}
-            title="Xem danh sách mô hình (Models & Views)"
-          >
-            <ViewsIcon size={15} />
-            <span className="nav-tab-text">Views</span>
-          </button>
+          {!hideViewsTab && (
+            <TabBtn tab="views" title="Xem danh sách mô hình (Models & Views)" icon={<ViewsIcon size={15} />} label="Views" />
+          )}
 
+          {/* Nhóm 1: xem / phân tích mô hình đang mở */}
+          <TabBtn tab="modelBrowser" needsModel title="Cây cấu trúc mô hình" icon={<ModelBrowserIcon size={15} />} label="Model browser" />
+          <TabBtn tab="properties" needsModel title="Bảng thuộc tính đối tượng" icon={<PropertiesIcon size={15} />} label="Properties" />
+          <TabBtn tab="viewpoints" needsModel title="Danh sách viewpoint của mô hình" icon={<EyeIcon size={15} />} label="Viewpoints" />
+
+          <span className="nav-tab-sep" aria-hidden="true" />
+
+          {/* Nhóm 2: làm việc với nhiều mô hình */}
+          <TabBtn tab="overlay" needsModel title="Chồng ghép và quản lý nhiều mô hình (Overlay)" icon={<LayersIcon size={15} />} label="Overlay" />
           {onToggleCompare && (
             <button
               className={`nav-tab-btn ${compareMode ? 'active' : ''}`}
               onClick={onToggleCompare}
-              title="So sánh 2 mô hình song song (Compare)"
+              disabled={!hasModel && !compareMode}
+              title={!hasModel && !compareMode ? NEED_MODEL_HINT : 'So sánh 2 mô hình song song (Compare)'}
             >
               <CompareIcon size={15} />
               <span className="nav-tab-text">Compare</span>
             </button>
           )}
 
-          <button
-            className={`nav-tab-btn ${activeTab === 'overlay' ? 'active' : ''}`}
-            onClick={() => onSelectTab(activeTab === 'overlay' ? null : 'overlay')}
-            title="Chồng ghép và quản lý nhiều mô hình (Overlay)"
-          >
-            <LayersIcon size={15} />
-            <span className="nav-tab-text">Overlay</span>
-          </button>
+          <span className="nav-tab-sep" aria-hidden="true" />
 
-          <button
-            className={`nav-tab-btn ${activeTab === 'modelBrowser' ? 'active' : ''}`}
-            onClick={() => onSelectTab(activeTab === 'modelBrowser' ? null : 'modelBrowser')}
-            title="Cây cấu trúc mô hình"
-          >
-            <ModelBrowserIcon size={15} />
-            <span className="nav-tab-text">Model browser</span>
-          </button>
-
-          <button
-            className={`nav-tab-btn ${activeTab === 'properties' ? 'active' : ''}`}
-            onClick={() => onSelectTab(activeTab === 'properties' ? null : 'properties')}
-            title="Bảng thuộc tính đối tượng"
-          >
-            <PropertiesIcon size={15} />
-            <span className="nav-tab-text">Properties</span>
-          </button>
-
-          <button
-            className={`nav-tab-btn ${activeTab === 'settings' ? 'active' : ''}`}
-            onClick={() => onSelectTab(activeTab === 'settings' ? null : 'settings')}
-            title="Cài đặt hiển thị"
-          >
-            <SettingsIcon size={15} />
-            <span className="nav-tab-text">Settings</span>
-          </button>
+          {/* Nhóm 3: cài đặt chung, luôn dùng được */}
+          <TabBtn tab="settings" title="Cài đặt hiển thị" icon={<SettingsIcon size={15} />} label="Settings" />
         </nav>
       </div>
 

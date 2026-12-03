@@ -4,7 +4,7 @@ import { EyeIcon, EyeOffIcon, TrashIcon, UploadIcon, LayersIcon } from '../ui/Ic
 
 export type LoadStatus =
   | { state: 'idle' }
-  | { state: 'loading'; name: string; stage: LoadStage }
+  | { state: 'loading'; name: string; stage: LoadStage; /** file lấy từ server (có bước tải) hay mở từ máy */ remote?: boolean; /** 0..1, chỉ có ở stage download khi biết dung lượng */ progress?: number }
   | { state: 'ready'; name: string }
   | { state: 'error'; name: string; message: string };
 
@@ -19,9 +19,10 @@ export interface LayerView {
 }
 
 const STAGE_LABEL: Record<LoadStage, string> = {
-  decompress: 'Giải nén',
-  parse: 'Phân tích cấu trúc',
-  mesh: 'Dựng lưới',
+  download: 'Đang tải từ server',
+  decompress: 'Đang giải nén',
+  parse: 'Đang đọc cấu trúc',
+  mesh: 'Đang dựng hình 3D',
 };
 
 const fmtSize = (s: Vec3, digits = 1) => s.map(v => v.toFixed(digits)).join(' × ') + ' m';

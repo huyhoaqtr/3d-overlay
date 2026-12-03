@@ -1,0 +1,26 @@
+{
+  "fileExt": [],
+  "limit": 500,
+  "supportFormats": [
+    "DGN",
+    "DWF",
+    "DWG",
+    "DXF",
+    "IFC",
+    "IFCZIP",
+    "NWC",
+    "NWD",
+    "OBJ",
+    "RCS",
+    "RFA",
+    "RVT",
+    "STEP",
+    "STL",
+    "STP",
+    "VSFX"
+  ],
+  "jobParameters": {
+    "geometry": "--objectTree=false",
+    "properties": "--properties_group"
+  }
+}

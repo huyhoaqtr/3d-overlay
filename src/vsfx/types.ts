@@ -234,7 +234,8 @@ export type BuildOptions = Pick<ViewOptions, 'glass' | 'debugColors'> & {
   origin?: Vec3;
 };
 
-export type LoadStage = 'decompress' | 'parse' | 'mesh';
+/** `download` do UI phát ra (tải file từ server); 3 stage còn lại do worker phát ra */
+export type LoadStage = 'download' | 'decompress' | 'parse' | 'mesh';
 
 export interface ViewOptions {
   edges: boolean;

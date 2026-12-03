@@ -3,6 +3,7 @@ import Viewer, { type ViewLayer, type ViewerHandle } from './components/Viewer';
 import { AbortedError, VsfxWorkerClient } from './vsfx';
 import type { MeshData, ModelSummary, SelectionInfo, Vec3, ViewOptions } from './vsfx';
 
+import { useIsMobile } from './hooks/useIsMobile';
 import { Header } from './components/layout/Header';
 import { BottomToolbar } from './components/layout/BottomToolbar';
 import { MarkupToolbar } from './components/layout/MarkupToolbar';
@@ -10,6 +11,7 @@ import { MarkupOverlay } from './components/viewport/MarkupOverlay';
 import type { MarkupItem, MarkupStyle, MarkupTool } from './types/markup';
 import { SidePanelContainer } from './components/panels/SidePanelContainer';
 import { ViewsPanel } from './components/panels/ViewsPanel';
+import { ViewpointsPanel } from './components/panels/ViewpointsPanel';
 import { PropertiesPanel } from './components/panels/PropertiesPanel';
 import { ModelTreePanel } from './components/panels/ModelTreePanel';
 import { SettingsPanel } from './components/panels/SettingsPanel';
@@ -19,20 +21,12 @@ import { CompareWorkspace } from './components/viewport/CompareWorkspace';
 import { HelpModal } from './components/modals/HelpModal';
 import type { ActiveTab, NavCommand, SectionType } from './types/ui';
 import type { Viewpoint } from './types/viewpoint';
+import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
 import type { MeasurePrecision, MeasureState, MeasureUnit } from './measure/measureManager';
-
-// Các file mẫu đặt trong public/ (Vite phục vụ ở gốc site)
-const SAMPLES = Object.keys(
-  import.meta.glob('/public/*.vsfx', {
-    eager: true,
-    query: '?url',
-    import: 'default',
-  })
-).map(path => path.split('/').pop()!);
-
-const DEFAULT_SAMPLE = SAMPLES.includes('revit.vsfx') ? 'revit.vsfx' : (SAMPLES[0] ?? null);
+import { downloadOdaVsfx, listOdaFiles, listOdaViewpoints, startOdaConversion, type OdaFile, type OdaStatus } from './oda/odaApi';
+import { useOdaUploads } from './oda/useOdaUploads';
 
 interface Layer {
   key: number;
@@ -52,14 +46,71 @@ declare global {
 }
 
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const fetchSample = (name: string) => async () => {
-  const r = await fetch(`${import.meta.env.BASE_URL}${name}`);
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.arrayBuffer();
-};
+
+// Tên hiển thị duy nhất cho danh sách file trên server ODA (trùng tên thì gắn thêm id rút gọn)
+function toSampleNames(files: OdaFile[]): { names: string[]; ids: Map<string, string>; status: Map<string, OdaStatus> } {
+  const count = new Map<string, number>();
+  for (const f of files) count.set(f.name, (count.get(f.name) ?? 0) + 1);
+  const ids = new Map<string, string>();
+  const status = new Map<string, OdaStatus>();
+  const names = files.map(f => {
+    const name = (count.get(f.name) ?? 0) > 1 ? `${f.name} (${f.id.slice(0, 6)})` : f.name;
+    ids.set(name, f.id);
+    status.set(name, f.geometryState);
+    return name;
+  });
+  return { names, ids, status };
+}
 
 export default function App() {
-  const [source, setSource] = useState<string | null>(DEFAULT_SAMPLE);
+  // Màn lớn: Models & Views cố định bên trái, các panel khác dock bên phải; màn nhỏ: drawer nổi
+  const isDesktop = !useIsMobile(1024);
+  const [source, setSource] = useState<string | null>(null);
+  // Danh sách file lấy từ Open Cloud Server (thay cho các file .vsfx trong public/)
+  const [remoteFiles, setRemoteFiles] = useState<OdaFile[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
+  const { names: SAMPLES, ids: sampleIds, status: sampleStatus } = useMemo(() => toSampleNames(remoteFiles), [remoteFiles]);
+  // Chỉ file đã convert xong (.vsfx sẵn sàng) mới chọn được ở Compare / Overlay
+  const READY_SAMPLES = useMemo(() => SAMPLES.filter(n => sampleStatus.get(n) === 'done'), [SAMPLES, sampleStatus]);
+  const sampleIdsRef = useRef(sampleIds);
+  sampleIdsRef.current = sampleIds;
+  const fetchSample = useCallback((name: string) => async (onProgress?: (ratio: number) => void) => {
+    const id = sampleIdsRef.current.get(name);
+    if (!id) throw new Error(`Không tìm thấy file "${name}" trên server`);
+    return downloadOdaVsfx(id, onProgress);
+  }, []);
+  // silent = làm mới ngầm (polling trạng thái), không nhấp nháy trạng thái đang tải / không xoá lỗi cũ
+  const reloadFiles = useCallback((silent = false) => {
+    if (!silent) { setFilesLoading(true); setFilesError(null); }
+    listOdaFiles()
+      .then(files => { setRemoteFiles(files); if (silent) setFilesError(null); })
+      .catch(e => { console.error(e); if (!silent) setFilesError(errorMessage(e)); })
+      .finally(() => { if (!silent) setFilesLoading(false); });
+  }, []);
+  useEffect(() => { reloadFiles(); }, [reloadFiles]);
+
+  // Còn file đang chờ / đang convert -> tự làm mới trạng thái mỗi 3 giây
+  const hasPending = useMemo(
+    () => remoteFiles.some(f => f.geometryState === 'waiting' || f.geometryState === 'inprogress'),
+    [remoteFiles],
+  );
+  useEffect(() => {
+    if (!hasPending) return;
+    const t = setInterval(() => reloadFiles(true), 3000);
+    return () => clearInterval(t);
+  }, [hasPending, reloadFiles]);
+
+  // Upload file lên server ODA (kèm tạo job convert); xong thì làm mới danh sách để thấy trạng thái
+  const { items: uploads, accept: uploadAccept, upload: uploadFiles, dismiss: dismissUpload } =
+    useOdaUploads(() => reloadFiles(true));
+  const convertSample = useCallback((name: string) => {
+    const id = sampleIdsRef.current.get(name);
+    if (!id) return;
+    startOdaConversion(id)
+      .then(() => reloadFiles(true))
+      .catch(e => { console.error(e); setFilesError(`Không tạo được job convert: ${errorMessage(e)}`); });
+  }, [reloadFiles]);
   const [layers, setLayers] = useState<Layer[]>([]);
   const [highlightKey, setHighlightKey] = useState<number | null>(null);
   const [options, setOptions] = useState<ViewOptions>({ edges: true, light: true, glass: true, debugColors: false, contrast: 1.15 });
@@ -93,15 +144,6 @@ export default function App() {
   const [markupStyle, setMarkupStyle] = useState<MarkupStyle>({ color: '#ff0000', width: 2.5, lineType: 'solid' });
   const [selectedMarkupId, setSelectedMarkupId] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch(`${import.meta.env.BASE_URL}vp.json`)
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (data && Array.isArray(data.result)) setViewpoints(data.result);
-      })
-      .catch(() => {});
-  }, []);
-
   const viewerRef = useRef<ViewerHandle>(null);
   const clients = useRef(new Map<number, VsfxWorkerClient>());
   const nextKey = useRef(0);
@@ -134,7 +176,12 @@ export default function App() {
       });
   }, [patch]);
 
-  const addLayer = useCallback(async (getBuffer: () => Promise<ArrayBuffer>, name: string, replace: boolean) => {
+  const addLayer = useCallback(async (
+    getBuffer: (onProgress: (ratio: number) => void) => Promise<ArrayBuffer>,
+    name: string,
+    replace: boolean,
+    remote = false,
+  ) => {
     const key = ++nextKey.current;
     if (replace) {
       for (const c of clients.current.values()) c.terminate();
@@ -154,14 +201,16 @@ export default function App() {
     const client = new VsfxWorkerClient();
     clients.current.set(key, client);
     const layer: Layer = {
-      key, name, status: { state: 'loading', name, stage: 'decompress' }, summary: null, data: null,
+      key, name, status: { state: 'loading', name, stage: remote ? 'download' : 'decompress', remote }, summary: null, data: null,
       building: false, visible: true, size: null,
     };
     setLayers(ls => (replace ? [layer] : [...ls, layer]));
     try {
-      const buf = await getBuffer();
+      const buf = await getBuffer(progress => {
+        if (clients.current.get(key) === client) patch(key, { status: { state: 'loading', name, stage: 'download', progress, remote } });
+      });
       if (clients.current.get(key) !== client) return;
-      const summary = await client.load(buf, stage => patch(key, { status: { state: 'loading', name, stage } }));
+      const summary = await client.load(buf, stage => patch(key, { status: { state: 'loading', name, stage, remote } }));
       if (clients.current.get(key) !== client) return;
       patch(key, { summary });
       buildLayer(key);
@@ -174,10 +223,6 @@ export default function App() {
 
   useEffect(() => () => { for (const c of clients.current.values()) c.terminate(); clients.current.clear(); }, []);
 
-  useEffect(() => {
-    if (DEFAULT_SAMPLE) addLayer(fetchSample(DEFAULT_SAMPLE), DEFAULT_SAMPLE, true);
-  }, [addLayer]);
-
   const { glass, debugColors } = options;
   const firstOptions = useRef(true);
   useEffect(() => {
@@ -187,8 +232,8 @@ export default function App() {
 
   const openSample = useCallback((name: string | null) => {
     setSource(name);
-    if (name) addLayer(fetchSample(name), name, true);
-  }, [addLayer]);
+    if (name) addLayer(fetchSample(name), name, true, true);
+  }, [addLayer, fetchSample]);
 
   const openFile = useCallback((file: File) => {
     setSource(null);
@@ -196,7 +241,7 @@ export default function App() {
   }, [addLayer]);
 
   const addFile = useCallback((file: File) => addLayer(() => file.arrayBuffer(), file.name, false), [addLayer]);
-  const addSample = useCallback((name: string) => addLayer(fetchSample(name), name, false), [addLayer]);
+  const addSample = useCallback((name: string) => addLayer(fetchSample(name), name, false, true), [addLayer, fetchSample]);
 
   const toggleLayerVisible = useCallback((key: number) => {
     patch(key, l => ({ visible: !l.visible }));
@@ -271,6 +316,27 @@ export default function App() {
   }, [layers]);
 
   const primaryLayer = layers.find(l => l.key === highlightKey) ?? layers[0] ?? null;
+  // Chưa có mô hình (đang tải cũng tính là có) -> hiện màn hình chờ và khoá các chức năng cần mô hình
+  const hasModel = layers.some(l => l.status.state === 'ready' || l.status.state === 'loading');
+  const lastLoadError = [...layers].reverse().find(l => l.status.state === 'error');
+
+  // Viewpoint thật của model đang xem, lấy từ server theo id file
+  const [viewpointsLoading, setViewpointsLoading] = useState(false);
+  const [viewpointsError, setViewpointsError] = useState<string | null>(null);
+  const primaryName = primaryLayer?.name ?? null;
+  useEffect(() => {
+    setViewpoints([]);
+    setViewpointsError(null);
+    const id = primaryName ? sampleIds.get(primaryName) : undefined;
+    if (!id) { setViewpointsLoading(false); return; }
+    const ac = new AbortController();
+    setViewpointsLoading(true);
+    listOdaViewpoints(id, ac.signal)
+      .then(list => setViewpoints(list))
+      .catch(e => { if (!ac.signal.aborted) { console.error(e); setViewpointsError(errorMessage(e)); } })
+      .finally(() => { if (!ac.signal.aborted) setViewpointsLoading(false); });
+    return () => ac.abort();
+  }, [primaryName, sampleIds]);
 
   /** Home: về góc nhìn mặc định (iso, vừa khung cả mô hình) */
   const handleHome = useCallback(() => {
@@ -300,6 +366,8 @@ export default function App() {
     <div className={`app-container ${options.light ? 'theme-light' : 'theme-dark'}`}>
       {/* Top Header */}
       <Header
+        hideViewsTab={isDesktop}
+        hasModel={hasModel}
         activeTab={compareMode ? null : activeTab}
         onSelectTab={tab => {
           setCompareMode(false);
@@ -316,10 +384,47 @@ export default function App() {
       />
 
       {/* Main Autodesk Workspace */}
-      <main className="viewer-workspace">
+      <main className={`viewer-workspace${activeTab && !compareMode ? ' has-dock' : ''}`}>
+        {!compareMode && (
+          <>
+        {/* Mobile backdrop for side drawer */}
+        {!isDesktop && activeTab && (
+          <div
+            className="drawer-mobile-backdrop"
+            onClick={() => setActiveTab(null)}
+            aria-label="Đóng bảng menu"
+          />
+        )}
+
+        {/* Autodesk Left Docked Side Drawer */}
+        {(isDesktop || activeTab === 'views') && (
+          <ViewsPanel
+            onClose={isDesktop ? undefined : () => setActiveTab(null)}
+            samples={SAMPLES}
+            sampleStatus={sampleStatus}
+            activeSample={source}
+            onSelectSample={openSample}
+            samplesLoading={filesLoading}
+            samplesError={filesError}
+            onReloadSamples={() => reloadFiles()}
+            onConvertSample={convertSample}
+            onOpenFile={openFile}
+            onUploadFiles={uploadFiles}
+            uploadAccept={uploadAccept}
+            uploads={uploads}
+            onDismissUpload={dismissUpload}
+            currentModelName={primaryLayer?.name || source || undefined}
+          />
+        )}
+
+          </>
+        )}
+
+        <div className="viewer-stage">
         {compareMode ? (
           <CompareWorkspace
-            samples={SAMPLES}
+            samples={READY_SAMPLES}
+            fetchSample={fetchSample}
             initialModelA={
               primaryLayer?.data && primaryLayer?.summary
                 ? {
@@ -404,97 +509,21 @@ export default function App() {
           />
         )}
 
-        {/* Mobile backdrop for side drawer */}
-        {activeTab && (
-          <div
-            className="drawer-mobile-backdrop"
-            onClick={() => setActiveTab(null)}
-            aria-label="Đóng bảng menu"
-          />
-        )}
-
-        {/* Autodesk Left Docked Side Drawer */}
-        {activeTab === 'views' && (
-          <ViewsPanel
-            onClose={() => setActiveTab(null)}
-            samples={SAMPLES}
-            activeSample={source}
-            onSelectSample={openSample}
+        {!hasModel && (
+          <EmptyState
+            isDesktop={isDesktop}
+            filesLoading={filesLoading}
+            filesError={filesError}
+            fileCount={READY_SAMPLES.length}
+            loadError={lastLoadError && lastLoadError.status.state === 'error' ? lastLoadError.status.message : null}
+            onReloadFiles={() => reloadFiles()}
             onOpenFile={openFile}
-            currentModelName={primaryLayer?.name || source || 'demo1.rvt'}
-            viewpoints={viewpoints}
-            onSelectViewpoint={vp => {
-              const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
-              viewerRef.current?.applyViewpoint?.(vp);
-              setFirstPerson(isPersp);
-              setSelectedMarkupId(null);
-              setMarkups(vp.viewer_state?.markups ?? []);
-              if (vp.viewer_state) {
-                setSectionType(vp.viewer_state.section?.type ?? null);
-                setExplode(vp.viewer_state.explode ?? 0);
-              } else {
-                setSectionType(null);
-              }
-            }}
-            onSaveViewpoint={handleSaveViewpoint}
-            onDeleteViewpoint={guid => {
-              setViewpoints(prev => prev.filter(v => v.guid !== guid));
-            }}
+            onShowModelList={() => setActiveTab('views')}
           />
         )}
 
-        {activeTab === 'overlay' && (
-          <SidePanelContainer activeTab="overlay" onClose={() => setActiveTab(null)}>
-            <OverlayPanel
-              layers={panelLayers}
-              highlightKey={highlightKey}
-              onHighlight={highlightLayer}
-              onToggleVisible={toggleLayerVisible}
-              onRemove={removeLayer}
-              samples={SAMPLES}
-              onAddSample={addSample}
-              onAddFile={addFile}
-            />
-          </SidePanelContainer>
-        )}
-
-        {activeTab === 'modelBrowser' && (
-          <SidePanelContainer activeTab="modelBrowser" onClose={() => setActiveTab(null)}>
-            <ModelTreePanel
-              layers={panelLayers}
-              activeLayerKey={activeTreeLayerKey ?? primaryLayer?.key ?? null}
-              onSelectLayer={setActiveTreeLayerKey}
-              meshDataMap={meshDataMap}
-              selectedEntityId={selection?.id ?? null}
-              onSelectEntity={handleSelectEntityFromTree}
-            />
-          </SidePanelContainer>
-        )}
-
-        {activeTab === 'properties' && (
-          <SidePanelContainer activeTab="properties" onClose={() => setActiveTab(null)}>
-            <PropertiesPanel
-              selection={selection}
-              activeLayer={primaryLayer}
-              fillColor={fillColor}
-              onFillColorChange={setFillColor}
-              onFillSelected={hex => viewerRef.current?.fillSelected?.(parseInt(hex.slice(1), 16))}
-              onClearSelectedColor={() => viewerRef.current?.clearSelectedColor?.()}
-              onHideSelected={() => viewerRef.current?.hideSelected()}
-              onIsolateSelected={() => viewerRef.current?.isolateSelected()}
-              onClearSelection={() => viewerRef.current?.clearSelection()}
-            />
-          </SidePanelContainer>
-        )}
-
-        {activeTab === 'settings' && (
-          <SidePanelContainer activeTab="settings" onClose={() => setActiveTab(null)}>
-            <SettingsPanel options={options} onOptionsChange={setOptions} />
-          </SidePanelContainer>
-        )}
-
-        {/* Autodesk Bottom Toolbar / Markup Toolbar */}
-        {navCommand === 'markup' ? (
+        {/* Autodesk Bottom Toolbar / Markup Toolbar (ẩn khi chưa có mô hình) */}
+        {hasModel && (navCommand === 'markup' ? (
           <MarkupToolbar
             is2D={is2D}
             tool={markupTool}
@@ -572,8 +601,89 @@ export default function App() {
               viewerRef.current?.setOrientation?.(dir);
             }}
           />
-        )}
+        ))}
         </>
+        )}
+        </div>
+        {!compareMode && (
+          <>
+        {activeTab === 'viewpoints' && (
+          <SidePanelContainer activeTab="viewpoints" onClose={() => setActiveTab(null)}>
+            <ViewpointsPanel
+              fileId={primaryName ? sampleIds.get(primaryName) : undefined}
+              modelName={primaryName ?? undefined}
+              viewpoints={viewpoints}
+              loading={viewpointsLoading}
+              error={viewpointsError}
+              onSelect={vp => {
+                const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
+                viewerRef.current?.applyViewpoint?.(vp);
+                setFirstPerson(isPersp);
+                setSelectedMarkupId(null);
+                setMarkups(vp.viewer_state?.markups ?? []);
+                if (vp.viewer_state) {
+                  setSectionType(vp.viewer_state.section?.type ?? null);
+                  setExplode(vp.viewer_state.explode ?? 0);
+                } else {
+                  setSectionType(null);
+                }
+              }}
+              onSave={handleSaveViewpoint}
+              onDelete={guid => setViewpoints(prev => prev.filter(v => v.guid !== guid))}
+            />
+          </SidePanelContainer>
+        )}
+
+        {activeTab === 'overlay' && (
+          <SidePanelContainer activeTab="overlay" onClose={() => setActiveTab(null)}>
+            <OverlayPanel
+              layers={panelLayers}
+              highlightKey={highlightKey}
+              onHighlight={highlightLayer}
+              onToggleVisible={toggleLayerVisible}
+              onRemove={removeLayer}
+              samples={READY_SAMPLES}
+              onAddSample={addSample}
+              onAddFile={addFile}
+            />
+          </SidePanelContainer>
+        )}
+
+        {activeTab === 'modelBrowser' && (
+          <SidePanelContainer activeTab="modelBrowser" onClose={() => setActiveTab(null)}>
+            <ModelTreePanel
+              layers={panelLayers}
+              activeLayerKey={activeTreeLayerKey ?? primaryLayer?.key ?? null}
+              onSelectLayer={setActiveTreeLayerKey}
+              meshDataMap={meshDataMap}
+              selectedEntityId={selection?.id ?? null}
+              onSelectEntity={handleSelectEntityFromTree}
+            />
+          </SidePanelContainer>
+        )}
+
+        {activeTab === 'properties' && (
+          <SidePanelContainer activeTab="properties" onClose={() => setActiveTab(null)}>
+            <PropertiesPanel
+              selection={selection}
+              activeLayer={primaryLayer}
+              fillColor={fillColor}
+              onFillColorChange={setFillColor}
+              onFillSelected={hex => viewerRef.current?.fillSelected?.(parseInt(hex.slice(1), 16))}
+              onClearSelectedColor={() => viewerRef.current?.clearSelectedColor?.()}
+              onHideSelected={() => viewerRef.current?.hideSelected()}
+              onIsolateSelected={() => viewerRef.current?.isolateSelected()}
+              onClearSelection={() => viewerRef.current?.clearSelection()}
+            />
+          </SidePanelContainer>
+        )}
+
+        {activeTab === 'settings' && (
+          <SidePanelContainer activeTab="settings" onClose={() => setActiveTab(null)}>
+            <SettingsPanel options={options} onOptionsChange={setOptions} />
+          </SidePanelContainer>
+        )}
+          </>
         )}
       </main>
 

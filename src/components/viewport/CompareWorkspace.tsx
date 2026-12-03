@@ -17,6 +17,8 @@ export interface CompareInitialModel {
 
 interface CompareWorkspaceProps {
   samples: string[];
+  /** Trả về hàm tải buffer .vsfx theo tên file trong danh sách samples (file trên server ODA) */
+  fetchSample: (name: string) => () => Promise<ArrayBuffer>;
   initialModelA?: CompareInitialModel | null;
   viewOptions: ViewOptions;
   onExit: () => void;
@@ -32,12 +34,6 @@ interface PaneState {
   summary: ModelSummary | null;
   size: Vec3 | null;
 }
-
-const fetchSample = (name: string) => async () => {
-  const r = await fetch(`${import.meta.env.BASE_URL}${name}`);
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.arrayBuffer();
-};
 
 function findMatchingEntity(
   target: MeshData | null,
@@ -87,6 +83,7 @@ function checkModelsCompatible(a: PaneState, b: PaneState): boolean {
 
 export const CompareWorkspace: React.FC<CompareWorkspaceProps> = ({
   samples,
+  fetchSample,
   initialModelA,
   viewOptions,
   onExit,
