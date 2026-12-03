@@ -709,50 +709,26 @@ body {
 }
 
 /* ==================== VIEWER FPS BADGE ==================== */
+/* canvas do fpsMeter.ts vẽ (số + biểu đồ, không hộp nền) */
 .viewer-fps-badge {
   position: absolute;
-  bottom: max(70px, calc(env(safe-area-inset-bottom) + 70px));
-  right: 16px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: rgba(15, 23, 42, 0.78);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
-  padding: 4px 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
+  bottom: max(60px, calc(env(safe-area-inset-bottom) + 60px));
+  right: 28px;
   pointer-events: none;
   z-index: 25;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
   user-select: none;
-  transition: opacity 0.2s ease;
 }
 
-.viewer-fps-badge .fps-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background-color: #10b981;
-  box-shadow: 0 0 6px #10b981;
-  transition: background-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.viewer-fps-badge .fps-value {
-  color: #10b981;
-  transition: color 0.2s ease;
+/* `.viewer canvas` ép 100% cho canvas WebGL -> giữ đúng kích thước của đồng hồ FPS */
+.viewer canvas.viewer-fps-badge {
+  width: 72px !important;
+  height: 40px !important;
 }
 
 @media (max-width: 768px) {
   .viewer-fps-badge {
-    bottom: calc(80px + calc(env(safe-area-inset-bottom)));
-    right: 10px;
-    padding: 3px 8px;
-    font-size: 10px;
+    bottom: max(60px, calc(env(safe-area-inset-bottom) + 60px));
+    right: 18px;
   }
 }
 

@@ -2,18 +2,12 @@ import * as THREE from 'three';
 import { tickViewAnimations } from './viewAnimations';
 import type { ViewerCallbacks, ViewerContext } from './types';
 
-/** Huy hiệu FPS (chấm màu + số) do React render; engine chỉ cập nhật nội dung. */
-export interface FpsBadge {
-  text: HTMLElement | null;
-  dot: HTMLElement | null;
-}
-
 /**
  * Một bước của vòng lặp vẽ (render-on-demand), được `useFrame` của React Three Fiber gọi mỗi khung: cập nhật FPS, mô phỏng
  * 1st Person, hoạt ảnh góc nhìn / damping của OrbitControls; chỉ dựng lại cảnh khi `state.dirty`. Sau khi dựng: nét viền theo
  * khoảng cách, lớp đo, minimap, ViewCube. (R3F chỉ tắt vẽ tự động khi có `useFrame` ưu tiên > 0, nên dựng cảnh ở đây.)
  */
-export function createFrameTick(c: ViewerContext, fps: FpsBadge, callbacks: () => ViewerCallbacks) {
+export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbacks) {
   const { renderer, scene, cubeNav, measure, state } = c;
   let lastAlignedFace: string | null = null;
   let lastCamKey = '';
@@ -26,14 +20,7 @@ export function createFrameTick(c: ViewerContext, fps: FpsBadge, callbacks: () =
     const delta = now - lastFpsTime;
     if (delta < 500) return;
     if (delta < 3000) {
-      const value = Math.round((frameCount * 1000) / delta);
-      if (fps.text) fps.text.textContent = `${value} FPS`;
-      if (fps.dot) {
-        const color = value >= 50 ? '#10b981' : value >= 30 ? '#f59e0b' : '#ef4444';
-        fps.dot.style.backgroundColor = color;
-        fps.dot.style.boxShadow = `0 0 6px ${color}`;
-        if (fps.text) fps.text.style.color = color;
-      }
+      c.fpsMeter.push(Math.round((frameCount * 1000) / delta));
     }
     frameCount = 0;
     lastFpsTime = now;

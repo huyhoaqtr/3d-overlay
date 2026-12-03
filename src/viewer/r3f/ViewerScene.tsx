@@ -16,7 +16,7 @@ export interface ViewerSceneProps extends Omit<ViewerEngineOptions, 'gl' | 'scen
  * Renderer, scene, kích thước và vòng lặp do R3F quản; engine được tạo trong effect và huỷ khi Canvas unmount.
  * Vẽ cảnh nằm ở `useFrame` ưu tiên 1 (có subscriber ưu tiên > 0 thì R3F không tự render), chỉ dựng khi `state.dirty`.
  */
-export function ViewerScene({ background, onEngine, host, measureEl, fps, selection, callbacks, getHandle }: ViewerSceneProps) {
+export function ViewerScene({ background, onEngine, host, measureEl, selection, callbacks, getHandle }: ViewerSceneProps) {
   const gl = useThree(s => s.gl);
   const scene = useThree(s => s.scene);
   const set = useThree(s => s.set);
@@ -27,7 +27,7 @@ export function ViewerScene({ background, onEngine, host, measureEl, fps, select
 
   useEffect(() => {
     const e = createViewerEngine({
-      gl, scene, host, measureEl, fps, selection, callbacks, getHandle,
+      gl, scene, host, measureEl, selection, callbacks, getHandle,
       setCamera: camera => set({ camera }),
     });
     engine.current = e;

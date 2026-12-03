@@ -39,8 +39,6 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
 ) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [measureEl, setMeasureEl] = useState<HTMLDivElement | null>(null);
-  const fpsRef = useRef<HTMLSpanElement>(null);
-  const fpsDotRef = useRef<HTMLSpanElement>(null);
 
   // ngữ cảnh engine: ref cho các getter (handle, chọn), state để effect chạy lại khi engine sẵn sàng
   const ctx = useRef<ViewerContext | null>(null);
@@ -55,10 +53,6 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   const handle = useMemo(() => createViewerHandle(() => ctx.current, selection), [selection]);
   useImperativeHandle(ref, () => handle, [handle]);
 
-  const fps = useMemo(() => ({
-    get text() { return fpsRef.current; },
-    get dot() { return fpsDotRef.current; },
-  }), []);
   const getCallbacks = useCallback(() => cbs.current, []);
   const getHandle = useCallback(() => handle, [handle]);
 
@@ -141,7 +135,6 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
             onEngine={onEngine}
             host={host}
             measureEl={measureEl}
-            fps={fps}
             selection={selection}
             callbacks={getCallbacks}
             getHandle={getHandle}
@@ -153,10 +146,6 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         id="measure-markup-layer"
         style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }}
       />
-      <div className="viewer-fps-badge" title="Tốc độ khung hình (FPS)">
-        <span ref={fpsDotRef} className="fps-dot" />
-        <span ref={fpsRef} className="fps-value">-- FPS</span>
-      </div>
     </div>
   );
 });

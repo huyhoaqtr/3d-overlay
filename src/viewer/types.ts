@@ -4,6 +4,7 @@ import type { SceneModel, SelectionController } from '../vsfx';
 import type { MeshData, SelectionInfo, Vec3 } from '../vsfx';
 import type { CubeNavigator } from '../components/viewport/cubeNavigator';
 import type { AxisGizmo } from '../components/viewport/axisGizmo';
+import type { FpsMeter } from '../components/viewport/fpsMeter';
 import type { NavCommand, SectionType } from '../types/ui';
 import type { Viewpoint } from '../types/viewpoint';
 import type { MeasureManager, MeasurePrecision, MeasureState, MeasureUnit } from '../measure/measureManager';
@@ -193,6 +194,7 @@ export interface ViewerContext {
   modelRadius: number;
   cubeNav: CubeNavigator;
   axisGizmo: AxisGizmo;
+  fpsMeter: FpsMeter;
   capGroup: THREE.Group;
   updateSectionCaps: () => void;
   /** mặt phẳng cắt có tay nắm (kéo / xoay) — X, Y, Z theo trục file */

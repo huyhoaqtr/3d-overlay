@@ -4,7 +4,8 @@ import { setActiveCamera } from './cameraUtils';
 import { createRig } from './createRig';
 import { createAxisGizmo } from '../components/viewport/axisGizmo';
 import { createFirstPerson } from './firstPerson/controller';
-import { createFrameTick, type FpsBadge } from './frameTick';
+import { createFrameTick } from './frameTick';
+import { createFpsMeter } from '../components/viewport/fpsMeter';
 import { createInteraction } from './interaction';
 import { createKeyboardShortcuts } from './keyboard';
 import { createSectionCaps } from './section/sectionCaps';
@@ -23,7 +24,6 @@ export interface ViewerEngineOptions {
   host: HTMLDivElement;
   /** lớp phủ SVG/DOM của Measure */
   measureEl: HTMLDivElement;
-  fps: FpsBadge;
   selection: SelectionApi;
   callbacks: () => ViewerCallbacks;
   getHandle: () => ViewerHandle;
@@ -46,7 +46,7 @@ export interface ViewerEngine {
  * một `ViewerContext`. Không phụ thuộc React.
  */
 export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
-  const { gl, scene, host, measureEl, fps, selection, callbacks, getHandle, setCamera } = opts;
+  const { gl, scene, host, measureEl, selection, callbacks, getHandle, setCamera } = opts;
   const rig = createRig(gl, scene, host);
   const { perspCamera, orthoCamera, cubeNav } = rig;
 
@@ -68,6 +68,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     modelRadius: 50,
     cubeNav,
     axisGizmo: createAxisGizmo(host),
+    fpsMeter: createFpsMeter(host),
     capGroup: rig.capGroup,
   } as unknown as ViewerContext;   // các trường còn lại (invalidate, measure, snapView…) gán ngay bên dưới
 
@@ -104,7 +105,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
   const interaction = createInteraction(c, selection);
   const wheel = createWheelZoom(c, interaction);
   const keyboard = createKeyboardShortcuts(c, getHandle);
-  const frameTick = createFrameTick(c, fps, callbacks);
+  const frameTick = createFrameTick(c, callbacks);
 
   /** kích thước đổi: khung nhìn hai camera, ViewCube, độ phân giải đường viền của từng layer */
   const resize = (w: number, h: number) => {
@@ -137,6 +138,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
       c.firstPerson.dispose();
       c.measure.dispose();
       c.axisGizmo.dispose();
+      c.fpsMeter.dispose();
       caps.clear();
       for (const l of c.layers.values()) { l.selection.dispose(); l.model.dispose(); }
       rig.dispose();
