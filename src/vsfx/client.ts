@@ -4,6 +4,7 @@
  *  - build(): dựng lưới từ model worker đang giữ (dùng lại khi đổi tùy chọn hiển thị). */
 import type { WorkerRequest, WorkerResponse } from './messages';
 import type { BuildOptions, LoadStage, MeshData, ModelSummary } from './types';
+import VsfxWorker from './worker.ts?worker&inline';
 
 export class AbortedError extends Error {
   constructor() {
@@ -29,7 +30,7 @@ export class VsfxWorkerClient {
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
-    const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    const w = new VsfxWorker();
     w.onmessage = (e: MessageEvent<WorkerResponse>) => this.handle(e.data);
     w.onerror = e => this.failAll(new Error(e.message || 'Worker gặp lỗi'));
     this.worker = w;

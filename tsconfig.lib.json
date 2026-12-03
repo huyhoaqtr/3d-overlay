@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist-lib",
+    "rootDir": "src"
+  },
+  "include": [
+    "src/index.ts",
+    "src/components/Viewer.tsx",
+    "src/viewer/**/*",
+    "src/vsfx/**/*",
+    "src/measure/**/*",
+    "src/types/**/*",
+    "src/components/viewport/cubeNavigator.ts",
+    "src/components/viewport/axisGizmo.ts",
+    "src/components/viewport/viewCube.ts"
+  ]
+}

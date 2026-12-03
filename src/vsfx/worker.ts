@@ -11,6 +11,8 @@ import { isLowMemoryDevice } from './device';
 import { buildMeshData, computeModelOrigin, concatMeshData, entityIds, meshDataTransferables } from './meshData';
 import type { ScanJob, ScanResult, ScanTask, SliceJob, WorkerRequest, WorkerResponse } from './messages';
 import type { BuildOptions, MeshData, VsfxModel } from './types';
+import ScanWorker from './scanWorker.ts?worker&inline';
+import BuildWorker from './buildWorker.ts?worker&inline';
 
 // Kiểu tối thiểu cho phạm vi worker (lib "WebWorker" xung đột với lib "DOM" trong cùng tsconfig).
 interface WorkerScope {
@@ -54,7 +56,7 @@ async function parseParallel(raw: Uint8Array): Promise<VsfxModel | null> {
   const ifc = looksLikeIfc(raw);
   // IFC: 3 nhóm quét. OdTv/Revit (file_1: 13 lượt quét độc lập, ~7.3 s tuần tự): 4 nhóm cân nhau ~1.2–2 s — chữ/đường/vòng tròn; ma trận + tên phần tử + đơn vị; bản ghi + phần tử + màu; vật liệu + dò marker IFC.
   const tasks: ScanTask[] = ifc ? ['nodesXfs', 'entUnit', 'srcExt'] : ['tvText', 'tvXfm', 'tvRecs', 'tvMats'];
-  while (scanHelpers.length < tasks.length) scanHelpers.push(new Worker(new URL('./scanWorker.ts', import.meta.url), { type: 'module' }));
+  while (scanHelpers.length < tasks.length) scanHelpers.push(new ScanWorker());
   const run = (h: Worker, task: ScanTask) => new Promise<ScanResult>((resolve, reject) => {
     const id = ++scanJobId;
     h.onmessage = (e: MessageEvent<ScanResult>) => { if (e.data.id !== id) return; if (e.data.error) reject(new Error(e.data.error)); else resolve(e.data); };
@@ -109,7 +111,7 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
   const nS = bounds.length - 1;
   const { idOf, names, handles, unselectable } = entityIds(m.instances);
 
-  while (helpers.length < nHelpers) helpers.push(new Worker(new URL('./buildWorker.ts', import.meta.url), { type: 'module' }));
+  while (helpers.length < nHelpers) helpers.push(new BuildWorker());
   const results: (MeshData | undefined)[] = new Array(nS);
   let nextSlice = 0, outstanding = 0, failed: Error | null = null;
   let finish: () => void = () => {};
