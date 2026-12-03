@@ -27,6 +27,31 @@ const STATUS_HINT: Record<OdaStatus, string> = {
   stuck: 'Job convert bị treo — bấm "Thử lại" để chạy lại',
 };
 
+export interface SampleInfo {
+  /** Kích thước file gốc (byte) */
+  size?: number;
+  /** Thời điểm upload lên server (ISO) */
+  uploadedAt?: string;
+}
+
+const formatSize = (bytes?: number): string => {
+  if (!bytes || bytes <= 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+};
+
+const parseDate = (iso?: string): Date | null => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const formatDate = (d: Date): string =>
+  d.toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
 interface ViewsPanelProps {
   /** Không truyền = panel cố định (màn lớn), ẩn nút đóng */
   onClose?: () => void;
@@ -34,6 +59,8 @@ interface ViewsPanelProps {
   samples: readonly string[];
   /** Trạng thái convert theo tên file; không có = sẵn sàng (vd file mở từ máy) */
   sampleStatus?: ReadonlyMap<string, OdaStatus>;
+  /** Kích thước + thời gian upload theo tên file */
+  sampleInfo?: ReadonlyMap<string, SampleInfo>;
   activeSample: string | null;
   onSelectSample: (name: string | null) => void;
   /** Đang tải danh sách file từ server */
@@ -57,6 +84,7 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
   onClose,
   samples,
   sampleStatus,
+  sampleInfo,
   activeSample,
   onSelectSample,
   samplesLoading = false,
@@ -259,6 +287,10 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                 const ready = state === 'done';
                 const isActive = sample === activeName;
                 const canConvert = !!onConvertSample && (state === 'none' || state === 'failed' || state === 'stuck');
+                const info = sampleInfo?.get(sample);
+                const sizeText = formatSize(info?.size);
+                const uploaded = parseDate(info?.uploadedAt);
+                const metaText = [sizeText, uploaded && formatDate(uploaded)].filter(Boolean).join(' · ');
                 return (
                   <div
                     key={sample}
@@ -268,7 +300,14 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                     title={ready ? `Click để chuyển sang mô hình: ${sample}` : `${sample} — ${STATUS_HINT[state]}`}
                   >
                     <Cube3DIcon size={16} className="item-icon" />
-                    <span className="item-title">{sample}</span>
+                    <div className="item-text">
+                      <span className="item-title">{sample}</span>
+                      {metaText && (
+                        <span className="item-meta" title={uploaded ? `Upload lúc ${uploaded.toLocaleString('vi-VN')}` : undefined}>
+                          {metaText}
+                        </span>
+                      )}
+                    </div>
                     {!ready && (
                       <div className="status-line">
                         <span className={`status-chip ${state}`}>

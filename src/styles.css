@@ -1168,6 +1168,28 @@ body {
   text-overflow: ellipsis;
 }
 
+.item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.item-meta {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.view-item-row.selected .item-meta {
+  color: rgba(255, 255, 255, 0.8);
+}
+
 /* ==================== AUTODESK BOTTOM TOOLBAR ==================== */
 .autodesk-bottom-bar-wrapper {
   position: absolute;

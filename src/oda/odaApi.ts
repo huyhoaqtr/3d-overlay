@@ -28,6 +28,8 @@ export interface OdaFile {
   size: number;
   type: string;
   updatedAt?: string;
+  /** thời điểm upload file lên server (ISO) */
+  createdAt?: string;
   /** trạng thái job convert geometry (VSFX) phía server */
   geometryState: OdaStatus;
 }
@@ -100,6 +102,7 @@ export async function listOdaFiles(signal?: AbortSignal): Promise<OdaFile[]> {
       size: Number(d.size ?? 0),
       type: String(d.type ?? ''),
       updatedAt: d.updatedAt,
+      createdAt: d.created ?? d.createdAt ?? d.updatedAt,
       geometryState: geometryStateOf(d),
     }));
 }

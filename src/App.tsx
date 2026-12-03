@@ -11,7 +11,7 @@ import { MarkupToolbar } from './components/layout/MarkupToolbar';
 import { MarkupOverlay } from './components/viewport/MarkupOverlay';
 import type { MarkupItem, MarkupStyle, MarkupTool } from './types/markup';
 import { SidePanelContainer } from './components/panels/SidePanelContainer';
-import { ViewsPanel } from './components/panels/ViewsPanel';
+import { ViewsPanel, type SampleInfo } from './components/panels/ViewsPanel';
 import { ViewpointsPanel } from './components/panels/ViewpointsPanel';
 import { PropertiesPanel } from './components/panels/PropertiesPanel';
 import { ModelTreePanel } from './components/panels/ModelTreePanel';
@@ -49,19 +49,29 @@ declare global {
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // Tên hiển thị duy nhất cho danh sách file trên server ODA (trùng tên thì gắn thêm id rút gọn)
-function toSampleNames(files: OdaFile[]): { names: string[]; ids: Map<string, string>; status: Map<string, OdaStatus> } {
+function toSampleNames(files: OdaFile[]): {
+  names: string[];
+  ids: Map<string, string>;
+  status: Map<string, OdaStatus>;
+  info: Map<string, SampleInfo>;
+} {
   const count = new Map<string, number>();
   for (const f of files) count.set(f.name, (count.get(f.name) ?? 0) + 1);
   const ids = new Map<string, string>();
   const status = new Map<string, OdaStatus>();
+  const info = new Map<string, SampleInfo>();
   const names = files.map(f => {
     const name = (count.get(f.name) ?? 0) > 1 ? `${f.name} (${f.id.slice(0, 6)})` : f.name;
     ids.set(name, f.id);
     status.set(name, f.geometryState);
+    info.set(name, { size: f.size, uploadedAt: f.createdAt });
     return name;
   });
-  return { names, ids, status };
+  return { names, ids, status, info };
 }
+
+/** Request danh sách file treo quá lâu thì huỷ (để polling không bị chặn mãi) */
+const FILES_TIMEOUT_MS = 30_000;
 
 export default function App() {
   // iPad: bàn phím đóng / thanh công cụ thu lại để cửa sổ bị kéo lệch (dải trống ở đáy) -> đưa viewport về chỗ
@@ -73,7 +83,7 @@ export default function App() {
   const [remoteFiles, setRemoteFiles] = useState<OdaFile[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
-  const { names: SAMPLES, ids: sampleIds, status: sampleStatus } = useMemo(() => toSampleNames(remoteFiles), [remoteFiles]);
+  const { names: SAMPLES, ids: sampleIds, status: sampleStatus, info: sampleInfo } = useMemo(() => toSampleNames(remoteFiles), [remoteFiles]);
   // Chỉ file đã convert xong (.vsfx sẵn sàng) mới chọn được ở Compare / Overlay
   const READY_SAMPLES = useMemo(() => SAMPLES.filter(n => sampleStatus.get(n) === 'done'), [SAMPLES, sampleStatus]);
   const sampleIdsRef = useRef(sampleIds);
@@ -84,24 +94,40 @@ export default function App() {
     return downloadOdaVsfx(id, onProgress);
   }, []);
   // silent = làm mới ngầm (polling trạng thái), không nhấp nháy trạng thái đang tải / không xoá lỗi cũ
-  const reloadFiles = useCallback((silent = false) => {
+  // Chỉ một request danh sách chạy cùng lúc: server chậm thì không dồn thêm request (gọi lúc đang
+  // có request thì dùng chung kết quả của nó). Quá FILES_TIMEOUT_MS thì huỷ để không treo mãi.
+  const filesInflight = useRef<Promise<void> | null>(null);
+  const reloadFiles = useCallback((silent = false): Promise<void> => {
     if (!silent) { setFilesLoading(true); setFilesError(null); }
-    listOdaFiles()
-      .then(files => { setRemoteFiles(files); if (silent) setFilesError(null); })
-      .catch(e => { console.error(e); if (!silent) setFilesError(errorMessage(e)); })
+    let p = filesInflight.current;
+    if (!p) {
+      const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(FILES_TIMEOUT_MS) : undefined;
+      p = listOdaFiles(signal)
+        .then(files => { setRemoteFiles(files); setFilesError(null); })
+        .finally(() => { filesInflight.current = null; });
+      filesInflight.current = p;
+    }
+    return p
+      .catch(e => {
+        console.error(e);
+        if (!silent) setFilesError(e?.name === 'TimeoutError' ? `server không phản hồi sau ${FILES_TIMEOUT_MS / 1000} giây` : errorMessage(e));
+      })
       .finally(() => { if (!silent) setFilesLoading(false); });
   }, []);
   useEffect(() => { reloadFiles(); }, [reloadFiles]);
 
-  // Còn file đang chờ / đang convert -> tự làm mới trạng thái mỗi 3 giây
+  // Còn file đang chờ / đang convert -> tự làm mới trạng thái, lần sau hẹn 3 giây SAU KHI lần trước
+  // trả về (không dùng setInterval: request chậm hơn 3 giây sẽ chồng lên nhau)
   const hasPending = useMemo(
     () => remoteFiles.some(f => f.geometryState === 'waiting' || f.geometryState === 'inprogress'),
     [remoteFiles],
   );
   useEffect(() => {
     if (!hasPending) return;
-    const t = setInterval(() => reloadFiles(true), 3000);
-    return () => clearInterval(t);
+    let stopped = false, t = 0;
+    const tick = () => { t = window.setTimeout(() => reloadFiles(true).then(() => { if (!stopped) tick(); }), 3000); };
+    tick();
+    return () => { stopped = true; clearTimeout(t); };
   }, [hasPending, reloadFiles]);
 
   // Upload file lên server ODA (kèm tạo job convert); xong thì làm mới danh sách để thấy trạng thái
@@ -327,10 +353,13 @@ export default function App() {
   const [viewpointsLoading, setViewpointsLoading] = useState(false);
   const [viewpointsError, setViewpointsError] = useState<string | null>(null);
   const primaryName = primaryLayer?.name ?? null;
+  // Chỉ phụ thuộc id (string): sampleIds là Map mới sau mỗi lần poll danh sách file,
+  // dùng trực tiếp sẽ gọi lại API viewpoints mỗi 3 giây.
+  const primaryFileId = primaryName ? sampleIds.get(primaryName) : undefined;
   useEffect(() => {
     setViewpoints([]);
     setViewpointsError(null);
-    const id = primaryName ? sampleIds.get(primaryName) : undefined;
+    const id = primaryFileId;
     if (!id) { setViewpointsLoading(false); return; }
     const ac = new AbortController();
     setViewpointsLoading(true);
@@ -339,7 +368,7 @@ export default function App() {
       .catch(e => { if (!ac.signal.aborted) { console.error(e); setViewpointsError(errorMessage(e)); } })
       .finally(() => { if (!ac.signal.aborted) setViewpointsLoading(false); });
     return () => ac.abort();
-  }, [primaryName, sampleIds]);
+  }, [primaryFileId]);
 
   /** Home: về góc nhìn mặc định (iso, vừa khung cả mô hình) */
   const handleHome = useCallback(() => {
@@ -405,6 +434,7 @@ export default function App() {
             onClose={isDesktop ? undefined : () => setActiveTab(null)}
             samples={SAMPLES}
             sampleStatus={sampleStatus}
+            sampleInfo={sampleInfo}
             activeSample={source}
             onSelectSample={openSample}
             samplesLoading={filesLoading}
@@ -613,7 +643,7 @@ export default function App() {
         {activeTab === 'viewpoints' && (
           <SidePanelContainer activeTab="viewpoints" onClose={() => setActiveTab(null)}>
             <ViewpointsPanel
-              fileId={primaryName ? sampleIds.get(primaryName) : undefined}
+              fileId={primaryFileId}
               modelName={primaryName ?? undefined}
               viewpoints={viewpoints}
               loading={viewpointsLoading}
