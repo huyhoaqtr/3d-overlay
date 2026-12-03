@@ -653,7 +653,7 @@ export default function App() {
               error={viewpointsError}
               onSelect={vp => {
                 const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
-                viewerRef.current?.applyViewpoint?.(vp);
+                viewerRef.current?.applyViewpoint?.(vp, primaryLayer?.summary?.unitMM);
                 setFirstPerson(isPersp);
                 setSelectedMarkupId(null);
                 setMarkups(vp.viewer_state?.markups ?? []);

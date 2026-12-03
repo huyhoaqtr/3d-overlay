@@ -83,24 +83,34 @@ export function captureViewpoint(c: ViewerContext, description = 'Viewpoint'): V
   return vp;
 }
 
-/** Áp một viewpoint (BCF-style, toạ độ mm của file): camera + mặt phẳng cắt + trạng thái viewer (explode, ẩn/hiện, tô màu, đo). */
-export function applyViewpoint(c: ViewerContext, vp: Viewpoint) {
+/**
+ * Áp một viewpoint: camera + mặt phẳng cắt + trạng thái viewer (explode, ẩn/hiện, tô màu, đo).
+ * - Viewpoint lưu bởi `captureViewpoint` (có `viewer_state`) dùng đơn vị mm.
+ * - Viewpoint từ server ODA (không có `viewer_state`) dùng đơn vị gốc của file (`unitMM`, vd IFC mm = 1, Revit feet = 304.8).
+ */
+export function applyViewpoint(c: ViewerContext, vp: Viewpoint, unitMM?: number) {
   c.world.updateMatrixWorld(true);
-  const toWorld = (p: { x: number; y: number; z: number }) =>
-    new THREE.Vector3(p.x / 1000, p.y / 1000, p.z / 1000).applyMatrix4(c.world.matrixWorld);
+  // Quy đổi toạ độ viewpoint -> mét trong hệ local của `world`
+  const camScale = vp.viewer_state
+    ? 0.001
+    : (unitMM ? unitMM / 1000 : (c.layers.values().next().value?.holder.scale.x ?? 0.001));
+  const toWorld = (p: { x: number; y: number; z: number }, scale = camScale) =>
+    new THREE.Vector3(p.x * scale, p.y * scale, p.z * scale).applyMatrix4(c.world.matrixWorld);
   const toWorldDir = (v: { x: number; y: number; z: number }) =>
     new THREE.Vector3(v.x, v.y, v.z).applyQuaternion(c.world.quaternion).normalize();
   const resolveTarget = (vpPos: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, eye: THREE.Vector3) => {
     const len = Math.hypot(dir.x, dir.y, dir.z);
     const diff = Math.hypot(dir.x - vpPos.x, dir.y - vpPos.y, dir.z - vpPos.z);
-    if (len > 10 && diff > 10) return toWorld(dir);
-    return eye.clone().addScaledVector(toWorldDir(dir), Math.max(1, c.modelRadius));
+    if (Math.abs(len - 1) < 1e-3 || (len * camScale <= 0.01 && diff * camScale <= 0.01)) {
+      return eye.clone().addScaledVector(toWorldDir(dir), Math.max(1, c.modelRadius));
+    }
+    return toWorld(dir);
   };
 
   const vs = vp.viewer_state;
   if (vs) {
     if (vs.section) {
-      const wp = toWorld({ x: vs.section.point[0], y: vs.section.point[1], z: vs.section.point[2] });
+      const wp = toWorld({ x: vs.section.point[0], y: vs.section.point[1], z: vs.section.point[2] }, 0.001);
       const wn = toWorldDir({ x: vs.section.normal[0], y: vs.section.normal[1], z: vs.section.normal[2] });
       c.section.restore({ type: vs.section.type, point: [wp.x, wp.y, wp.z], normal: [wn.x, wn.y, wn.z] });
     } else {
@@ -132,7 +142,7 @@ export function applyViewpoint(c: ViewerContext, vp: Viewpoint) {
       c.measure.importPaths(
         vs.measures.map(m =>
           m.points.map(pt => {
-            const w = toWorld({ x: pt[0], y: pt[1], z: pt[2] });
+            const w = toWorld({ x: pt[0], y: pt[1], z: pt[2] }, 0.001);
             return [w.x, w.y, w.z] as [number, number, number];
           }),
         ),
@@ -154,7 +164,11 @@ export function applyViewpoint(c: ViewerContext, vp: Viewpoint) {
     const target = resolveTarget(oc.view_point, oc.direction, eye);
     const up = toWorldDir(oc.up_vector);
     const aspect = c.size[0] / Math.max(1, c.size[1]);
-    const halfH = (oc.field_height || oc.field_width || 10000) / 2000;
+    const halfH = oc.field_height
+      ? (oc.field_height * camScale) / 2
+      : oc.field_width
+        ? ((oc.field_width * camScale) / 2) / aspect
+        : Math.max(5, c.modelRadius);
     const halfW = halfH * aspect;
     c.orthoCamera.left = -halfW;
     c.orthoCamera.right = halfW;

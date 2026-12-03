@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { copyPartEdges, copyPartTris, expandPartBox, partEdges, partTris, partVerts, triVertCount, type SceneModel } from './buildScene';
+import { copyPartEdges, copyPartTris, edgeRange, expandPartBox, partEdges, partTris, partVerts, triVertCount, type Batch, type SceneModel } from './buildScene';
 import type { Vec3 } from './types';
 
 const COLOR = 0xff9800;
@@ -70,52 +70,102 @@ export class SelectionController {
     if (this.model.explodeFactor !== 0 && this.model.isGpuExplode) {
       return this.hitTestExploded(raycaster, clippingPlanes);
     }
-    if (buildBvh) this.model.ensureBvh(raycaster.ray);
     let best: { id: number; distance: number; point?: THREE.Vector3 } | null = null;
     const isClipped = (pt: THREE.Vector3) => clippingPlanes.some(p => p.distanceToPoint(pt) < 0);
-    const pickable: THREE.Object3D[] = this.model.batches.filter(b => b.kind !== 'wire' && !(b.kind === 'glass' && b.opacity === 0) && b.bvh).map(b => b.mesh);
-    // mẫu lặp: InstancedMesh.raycast thử từng instance (BVH của hình học mẫu), trả instanceId
+    /** giao điểm đầu tiên hợp lệ (không bị cắt / ẩn / không chọn được) trong danh sách đã xếp theo khoảng cách */
+    const firstValid = (hits: THREE.Intersection[], batch: Batch | null) => {
+      for (const h of hits) {
+        if (clippingPlanes.length && isClipped(h.point)) continue;
+        let id: number | null = null;
+        if (!batch) { const ig = this.model.instMeshOf.get(h.object); if (ig && h.instanceId != null) id = ig.entityIds[h.instanceId]; }
+        else if (h.faceIndex != null) id = this.model.entityAt(batch, h.faceIndex);
+        if (id == null || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
+        return { id, distance: h.distance, point: h.point.clone() };
+      }
+      return null;
+    };
+    // mẫu lặp: InstancedMesh.raycast thử từng instance (BVH của hình học mẫu, nhỏ: dựng hết một lần), trả instanceId
+    const inst: THREE.Object3D[] = [];
     for (const g of this.model.instGroups) {
       if (g.empty) continue;
-      g.meshes.forEach((m, k) => { if (!(g.parts[k].kind === 'glass' && g.parts[k].opacity === 0)) pickable.push(m); });
+      g.meshes.forEach((m, k) => { if (!(g.parts[k].kind === 'glass' && g.parts[k].opacity === 0)) inst.push(m); });
     }
-    for (const h of raycaster.intersectObjects(pickable, false)) {
-      if (clippingPlanes.length && isClipped(h.point)) continue;
-      const ig = this.model.instMeshOf.get(h.object);
-      const batch = ig ? null : this.model.batches.find(b => b.mesh === h.object);
-      let id: number | null = null;
-      if (ig) { if (h.instanceId != null) id = ig.entityIds[h.instanceId]; }
-      else if (batch && h.faceIndex != null) id = this.model.entityAt(batch, h.faceIndex);
-      if (id == null || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
-      best = { id, distance: h.distance, point: h.point.clone() };
-      break;
+    if (inst.length) {
+      if (buildBvh) this.model.ensureProtoBvh();
+      best = firstValid(raycaster.intersectObjects(inst, false), null);
+    }
+    // phần nướng: batch gần trước (theo điểm vào hộp bao); hết khi batch kế tiếp bắt đầu xa hơn giao điểm tốt nhất -> chỉ dựng BVH cho batch cần
+    for (const { b, t } of this.model.batchesAlongRay(raycaster.ray, buildBvh)) {
+      if (best && t > best.distance) break;
+      this.model.ensureBatchBvh(b);
+      const r = firstValid(raycaster.intersectObject(b.mesh, false), b);
+      if (r && (!best || r.distance < best.distance)) best = r;
     }
     // Đường gấp khúc (kiểu 05) mỏng nên bắt bằng dung sai theo PIXEL: Three chỉ nhận ngưỡng theo đơn vị world, nên lấy ngưỡng
     // rộng rồi lọc lại theo khoảng cách từ điểm trúng tới tia so với kích thước 1 pixel tại khoảng cách đó.
     const cam = (raycaster as THREE.Raycaster & { camera?: THREE.Camera }).camera as THREE.PerspectiveCamera | undefined;
-    const wires = this.model.batches.filter(b => b.kind === 'wire');
-    if (wires.length && cam?.isPerspectiveCamera) {
-      const prev = raycaster.params.Line.threshold;
-      // ngưỡng Three tính theo toạ độ LOCAL của đường (model có thể nhân tỉ lệ đơn vị -> mm/feet/m), nên chia cho tỉ lệ world
-      const sc = new THREE.Vector3().setFromMatrixScale(wires[0].lines.matrixWorld);
-      raycaster.params.Line.threshold = WIRE_THRESHOLD / (((sc.x + sc.y + sc.z) / 3) || 1);
+    if (cam?.isPerspectiveCamera && this.model.batches.some(b => b.kind === 'wire')) {
       const perPx = (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)) / Math.max(1, this.resolution.y);
-      for (const h of raycaster.intersectObjects(wires.map(b => b.lines), false)) {
+      for (const h of this.wireHits(raycaster.ray, best ? best.distance : Infinity)) {
         if (best && h.distance >= best.distance) break;
         if (clippingPlanes.length && isClipped(h.point)) continue;
-        const batch = wires.find(b => b.lines === h.object);
-        if (!batch || h.index == null) continue;
         if (raycaster.ray.distanceToPoint(h.point) > WIRE_PICK_PX * perPx * h.distance) continue;
-        // h.index là vị trí trong index buffer; index vẽ đã dồn các đoạn còn hiện (ẩn/cô lập) nên đổi về số đỉnh gốc trước khi tra range
-        const eIdx = batch.lines.geometry.getIndex();
-        const id = this.model.entityAtEdge(batch, eIdx ? eIdx.getX(h.index) : h.index);
-        if (id == null || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
-        best = { id, distance: h.distance, point: h.point.clone() };
+        if (this.model.isHidden(h.id) || this.model.isUnselectable(h.id)) continue;
+        best = h;
         break;
       }
-      raycaster.params.Line.threshold = prev;
     }
     return best;
+  }
+
+  /** hộp bao (hệ `model.group`) các đoạn của từng range trong batch đường 'wire' — tính lười một lần */
+  private wireBoxes = new Map<Batch, Float32Array>();
+  /** Giao điểm (gần đúng theo ngưỡng WIRE_THRESHOLD m) của tia với các đường kiểu 05, xếp theo khoảng cách. Lọc trước theo hộp bao từng đối tượng:
+   *  trước đây Line.raycast của three duyệt thô MỌI đoạn của mọi batch đường có cầu bao chạm tia — MP14: 738 079 đoạn cho MỖI tia,
+   *  mỗi lần rê chuột đo bắn 6–30 tia. */
+  private wireHits(ray: THREE.Ray, maxDist: number): { id: number; distance: number; point: THREE.Vector3 }[] {
+    const gm = this.model.group.matrixWorld;
+    const gs = new THREE.Vector3().setFromMatrixScale(gm);
+    const s = (gs.x + gs.y + gs.z) / 3 || 1;   // group: tỉ lệ đều (holder) + quay
+    const inv = new THREE.Matrix4().copy(gm).invert();
+    const lr = ray.clone().applyMatrix4(inv);   // tia trong hệ group (hướng đã chuẩn hoá lại)
+    const thr = WIRE_THRESHOLD / s, thr2 = thr * thr, lMax = maxDist / s;
+    const box = new THREE.Box3(), v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), onRay = new THREE.Vector3(), onSeg = new THREE.Vector3();
+    const out: { id: number; distance: number; point: THREE.Vector3 }[] = [];
+    for (const b of this.model.batches) {
+      if (b.kind !== 'wire') continue;
+      let boxes = this.wireBoxes.get(b);
+      if (!boxes) {
+        boxes = new Float32Array(b.ranges.length * 6);
+        const mn = [0, 0, 0], mx = [0, 0, 0];
+        b.ranges.forEach((r, k) => {
+          mn[0] = mn[1] = mn[2] = Infinity; mx[0] = mx[1] = mx[2] = -Infinity;
+          expandPartBox({ batch: b, range: r }, mn, mx);
+          boxes!.set([mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]], k * 6);
+        });
+        this.wireBoxes.set(b, boxes);
+      }
+      for (let k = 0; k < b.ranges.length; k++) {
+        const r = b.ranges[k];
+        if (!r.eCount || this.model.isHidden(r.entity)) continue;
+        const o = k * 6;
+        if (!(boxes[o] <= boxes[o + 3])) continue;
+        box.min.set(boxes[o] - thr, boxes[o + 1] - thr, boxes[o + 2] - thr);
+        box.max.set(boxes[o + 3] + thr, boxes[o + 4] + thr, boxes[o + 5] + thr);
+        if (!box.containsPoint(lr.origin) && (!lr.intersectBox(box, onRay) || onRay.distanceTo(lr.origin) > lMax)) continue;
+        const pts = edgeRange(b, r.eStart, r.eCount);
+        let bestD = Infinity;
+        const pBest = new THREE.Vector3();
+        for (let i = 0; i + 5 < pts.length; i += 6) {
+          v0.set(pts[i], pts[i + 1], pts[i + 2]); v1.set(pts[i + 3], pts[i + 4], pts[i + 5]);
+          if (lr.distanceSqToSegment(v0, v1, onRay, onSeg) > thr2) continue;
+          const d = onRay.distanceTo(lr.origin);
+          if (d < bestD && onRay.clone().sub(lr.origin).dot(lr.direction) >= 0) { bestD = d; pBest.copy(onSeg); }
+        }
+        if (bestD < Infinity) out.push({ id: r.entity, distance: bestD * s, point: pBest.applyMatrix4(gm) });
+      }
+    }
+    return out.sort((p, q) => p.distance - q.distance);
   }
 
   private hitTestExploded(raycaster: THREE.Raycaster, clippingPlanes: readonly THREE.Plane[]): { id: number; distance: number; point?: THREE.Vector3 } | null {

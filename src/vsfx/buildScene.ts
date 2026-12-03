@@ -122,6 +122,8 @@ export interface Batch {
   resident?: boolean;
   /** lần cuối batch nằm trong khung nhìn (performance.now) */
   lastSeen?: number;
+  /** số mesh nắp mặt cắt đang dùng CHUNG buffer position của batch (sectionCaps): > 0 thì paging GPU không giải phóng batch */
+  capPins?: number;
 }
 
 function decodeInto(q: Int16Array, box: number[], start: number, count: number, out: Float32Array, outOff: number) {
@@ -663,7 +665,7 @@ export class SceneModel {
     }
     // vượt ngân sách: giải phóng chunk ngoài khung nhìn, lâu không thấy nhất trước
     if (resident > budget) {
-      const cand = this.batches.filter(b => b.resident && now - (b.lastSeen ?? 0) >= SceneModel.EVICT_AFTER_MS)
+      const cand = this.batches.filter(b => b.resident && !b.capPins && now - (b.lastSeen ?? 0) >= SceneModel.EVICT_AFTER_MS)
         .sort((p, q) => (p.lastSeen ?? 0) - (q.lastSeen ?? 0));
       for (const b of cand) {
         if (resident <= budget * 0.9) break;
@@ -1199,6 +1201,55 @@ export class SceneModel {
       for (const b of this.batches) if (b.bvh) (b.mesh.geometry as THREE.BufferGeometry & { boundsTree?: { refit(): void } }).boundsTree?.refit();
       this.bvhStale = false;
     }
+  }
+
+  private static _box = new THREE.Box3();
+  private static _hit = new THREE.Vector3();
+  /** Hộp bao (world) của batch: chunk nén Int16 có sẵn hộp [-1,1]³ trong hệ mesh (ma trận mesh đưa về toạ độ chunk) — không phải quét đỉnh. */
+  private batchWorldBox(b: Batch, out: THREE.Box3): THREE.Box3 {
+    const g = b.mesh.geometry;
+    if (!g.boundingBox) {
+      if (b.posQ && b.box) g.boundingBox = new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1));
+      else g.computeBoundingBox();
+    }
+    return out.copy(g.boundingBox!).applyMatrix4(b.mesh.matrixWorld);
+  }
+
+  /** Batch mặt (không phải đường, không trong suốt 100%) có hộp bao giao tia, xếp theo khoảng cách tới điểm vào hộp (world) — để raycast gần trước
+   *  và chỉ dựng BVH cho batch thật sự nằm trước điểm trúng (trước đây dựng cho MỌI batch có cầu bao bị tia cắt: MP14 0.1–1.3 s mỗi lần rê chuột đo,
+   *  khựng tới 0.7 s khi đi bộ 1st person). `withoutBvh` = false: chỉ batch đã có BVH. */
+  batchesAlongRay(ray: THREE.Ray, withoutBvh = true): { b: Batch; t: number }[] {
+    this.refitIfStale();
+    const out: { b: Batch; t: number }[] = [];
+    for (const b of this.batches) {
+      if (b.kind === 'wire' || (b.kind === 'glass' && b.opacity === 0)) continue;
+      if (!b.bvh && !withoutBvh) continue;
+      const box = this.batchWorldBox(b, SceneModel._box);
+      if (box.containsPoint(ray.origin)) { out.push({ b, t: 0 }); continue; }
+      if (!ray.intersectBox(box, SceneModel._hit)) continue;
+      out.push({ b, t: SceneModel._hit.distanceTo(ray.origin) });
+    }
+    return out.sort((p, q) => p.t - q.t);
+  }
+
+  /** Dựng BVH (nếu chưa) cho một batch. */
+  ensureBatchBvh(b: Batch) {
+    if (!b.bvh) this.buildBvh(b);
+  }
+
+  /** Bảo đảm BVH cho các batch có hộp bao chạm cầu `sphere` (world) — dò snap quanh một điểm chỉ cần các batch này. */
+  ensureBvhInSphere(sphere: THREE.Sphere) {
+    this.refitIfStale();
+    for (const b of this.batches) {
+      if (b.bvh || b.kind === 'wire') continue;
+      if (this.batchWorldBox(b, SceneModel._box).intersectsSphere(sphere)) this.buildBvh(b);
+    }
+  }
+
+  private refitIfStale() {
+    if (!this.bvhStale) return;
+    for (const b of this.batches) if (b.bvh) (b.mesh.geometry as THREE.BufferGeometry & { boundsTree?: { refit(): void } }).boundsTree?.refit();
+    this.bvhStale = false;
   }
 
   /** Dựng BVH dần lúc rảnh (mỗi batch một lần) để lần click đầu không bị khựng. */

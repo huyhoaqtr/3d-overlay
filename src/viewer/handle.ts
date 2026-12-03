@@ -99,10 +99,10 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       const l = c.layers.get(key);
       if (l) selection.selectIn(l, id);
     },
-    applyViewpoint: vp => {
+    applyViewpoint: (vp, unitMM) => {
       const c = getCtx();
       if (!c) return;
-      applyViewpoint(c, vp);
+      applyViewpoint(c, vp, unitMM);
       selection.reportHidden();
     },
     captureViewpoint: description => {

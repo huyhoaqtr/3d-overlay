@@ -45,7 +45,7 @@ export interface ViewerHandle {
   stepView?(dir: 'up' | 'down' | 'left' | 'right'): void;
   rollView?(dir: 'ccw' | 'cw'): void;
   selectEntity?(key: number, entityId: number): void;
-  applyViewpoint?(vp: Viewpoint): void;
+  applyViewpoint?(vp: Viewpoint, unitMM?: number): void;
   captureViewpoint?(description?: string): Viewpoint | null;
   getCameraSnapshot?(): CameraSnapshot | null;
   applyCameraSnapshot?(snap: CameraSnapshot): void;
@@ -196,7 +196,8 @@ export interface ViewerContext {
   axisGizmo: AxisGizmo;
   fpsMeter: FpsMeter;
   capGroup: THREE.Group;
-  updateSectionCaps: () => void;
+  /** dựng lại nắp mặt cắt; `interactive` = đang kéo mặt cắt (nắp quá lớn trên máy ít RAM thì tạm ẩn, dựng khi thả) */
+  updateSectionCaps: (opts?: { interactive?: boolean }) => void;
   /** mặt phẳng cắt có tay nắm (kéo / xoay) — X, Y, Z theo trục file */
   section: SectionTool;
   /** bung mô hình theo slider */

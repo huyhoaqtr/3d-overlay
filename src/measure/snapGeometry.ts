@@ -26,6 +26,11 @@ export interface SnapLayer {
 
 const COPLANAR_COS_THRESHOLD = Math.cos((5 * Math.PI) / 180);
 const DEFAULT_SNAP_RADIUS_PX = 8;
+/** số tia kiểm tra che khuất tối đa cho ứng viên đỉnh (và riêng cho ứng viên cạnh) mỗi lần snap */
+const MAX_VIS_RAYS = 12;
+/** trần số tam giác gom quanh điểm trúng mỗi lần snap: nhìn xa vùng dày đặc (MP14: 8 px ≈ vài mét, ~400k tam giác trong cầu dò) thì gom thêm
+ *  cũng không làm snap chính xác hơn, chỉ tốn ~0.5 s mỗi lần rê chuột */
+const MAX_SNAP_TRIS = 60_000;
 
 const _proj = new THREE.Vector3();
 const _vA = new THREE.Vector3();
@@ -36,6 +41,7 @@ const _clipPt = new THREE.Vector3();
 const _edgeAB = new THREE.Vector3();
 const _edgeAC = new THREE.Vector3();
 const _normal = new THREE.Vector3();
+const _triBox = new THREE.Box3();
 const _localPoint = new THREE.Vector3();
 const _localSphere = new THREE.Sphere();
 const _invMatrix = new THREE.Matrix4();
@@ -257,8 +263,19 @@ export function computeSnapPoint(params: {
     (y - rayOrigin[1]) * rayDir[1] +
     (z - rayOrigin[2]) * rayDir[2];
 
+  // Tia kiểm tra che khuất: cùng pixel cho cùng kết quả -> nhớ theo pixel; và giới hạn số tia mỗi lượt (đỉnh rồi cạnh). Trước đây mỗi ứng viên một tia
+  // (đỉnh chung của nhiều tam giác lặp lại): MP14, chỗ dày đặc toàn ứng viên bị che -> 8 467 tia, 34 s một lần rê chuột.
+  const visCache = new Map<number, { distance: number } | null>();
+  let visRaysLeft = MAX_VIS_RAYS;
   const isPointOccluded = (pt: [number, number, number], sp: [number, number]): boolean => {
-    const visHit = raycastAt(sp[0], sp[1]);
+    const key = Math.round(sp[0]) * 65536 + Math.round(sp[1]);
+    let visHit = visCache.get(key);
+    if (visHit === undefined) {
+      if (visRaysLeft <= 0) return true;   // hết lượt: coi như bị che (rơi về snap cạnh / mặt)
+      visRaysLeft--;
+      visHit = raycastAt(Math.round(sp[0]), Math.round(sp[1]));
+      visCache.set(key, visHit);
+    }
     if (!visHit) return false;
     const ptDist = Math.hypot(
       pt[0] - rayOrigin[0],
@@ -301,6 +318,7 @@ export function computeSnapPoint(params: {
     }
   };
 
+  const searchSphere = new THREE.Sphere(bestHit.point.clone(), worldSearchRadius);
   for (const l of layers) {
     if (!l.holder.visible) continue;
 
@@ -325,11 +343,16 @@ export function computeSnapPoint(params: {
           }
           continue;
         }
+        if (collectedTris.length >= MAX_SNAP_TRIS) return;
         const t = partTris(part);
-        for (let k = 0; k + 8 < t.length; k += 9) {
+        for (let k = 0; k + 8 < t.length && collectedTris.length < MAX_SNAP_TRIS; k += 9) {
           _vA.set(t[k], t[k + 1], t[k + 2]).applyMatrix4(gMat).add(wOff);
           _vB.set(t[k + 3], t[k + 4], t[k + 5]).applyMatrix4(gMat).add(wOff);
           _vC.set(t[k + 6], t[k + 7], t[k + 8]).applyMatrix4(gMat).add(wOff);
+          // chỉ tam giác chạm cầu dò (như shapecast phần nướng): entity lớn / dày tam giác chỉ cần chạm hộp bao là trước đây gom HẾT
+          // (MP14: 446k tam giác, 2 s một lần rê chuột)
+          _triBox.makeEmpty().expandByPoint(_vA).expandByPoint(_vB).expandByPoint(_vC);
+          if (!_triBox.intersectsSphere(searchSphere)) continue;
           const pA: [number, number, number] = [_vA.x, _vA.y, _vA.z];
           const pB: [number, number, number] = [_vB.x, _vB.y, _vB.z];
           const pC: [number, number, number] = [_vC.x, _vC.y, _vC.z];
@@ -363,7 +386,8 @@ export function computeSnapPoint(params: {
       continue;
     }
 
-    l.model.ensureBvh(raycaster.ray);
+    // BVH chỉ cần cho batch chạm cầu dò (trước đây: mọi batch có cầu bao bị tia giữa cắt qua)
+    l.model.ensureBvhInSphere(searchSphere);
     // mẫu lặp (instancing): không nằm trong batch nướng -> tìm theo hộp bao đối tượng quanh điểm trúng
     if (l.model.instGroups.length) {
       const zero = new THREE.Vector3();
@@ -426,6 +450,10 @@ export function computeSnapPoint(params: {
       bvh.shapecast({
         intersectsBounds: (box: THREE.Box3) => box.intersectsSphere(_localSphere),
         intersectsTriangle: (tri: { a: THREE.Vector3; b: THREE.Vector3; c: THREE.Vector3 }, triIndex: number) => {
+          // lá BVH chạm cầu nhưng tam giác thì chưa chắc: lọc theo hộp tam giác (MP14 vùng ống dày đặc: 400k -> vài chục nghìn tam giác)
+          _triBox.makeEmpty().expandByPoint(tri.a).expandByPoint(tri.b).expandByPoint(tri.c);
+          if (!_triBox.intersectsSphere(_localSphere)) return false;
+          if (collectedTris.length >= MAX_SNAP_TRIS) return true;   // đủ trần: dừng duyệt cây
           const id = l.model.entityAt(batch, triIndex);
           if (id == null || l.model.isHidden(id)) return false;
 
@@ -547,6 +575,7 @@ export function computeSnapPoint(params: {
   }
 
   edgeCandidates.sort((a, b) => a.dist - b.dist);
+  visRaysLeft = MAX_VIS_RAYS;
   let bestEdgePoint: [number, number, number] | null = null;
   let bestEdgePair: [[number, number, number], [number, number, number]] | undefined;
   for (const cand of edgeCandidates) {

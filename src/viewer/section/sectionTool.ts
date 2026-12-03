@@ -135,7 +135,7 @@ export function createSectionTool(c: ViewerContext): SectionTool {
   const applyPlane = (final: boolean) => {
     plane.setFromNormalAndCoplanarPoint(n, P);
     const now = performance.now();
-    if (final || now - lastCaps > CAP_UPDATE_MS) { lastCaps = now; c.updateSectionCaps(); }
+    if (final || now - lastCaps > CAP_UPDATE_MS) { lastCaps = now; c.updateSectionCaps(final ? undefined : { interactive: true }); }
     c.invalidate();
   };
 

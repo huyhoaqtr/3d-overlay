@@ -23,7 +23,7 @@ export function createViewerCommands(ref: RefObject<ViewerHandle | null>) {
     stepView: (dir: StepViewDir) => h()?.stepView?.(dir),
     rollView: (dir: RollViewDir) => h()?.rollView?.(dir),
     selectEntity: (key: number, entityId: number) => h()?.selectEntity?.(key, entityId),
-    applyViewpoint: (vp: Viewpoint) => h()?.applyViewpoint?.(vp),
+    applyViewpoint: (vp: Viewpoint, unitMM?: number) => h()?.applyViewpoint?.(vp, unitMM),
     captureViewpoint: (description?: string): Viewpoint | null => h()?.captureViewpoint?.(description) ?? null,
     getCameraSnapshot: (): CameraSnapshot | null => h()?.getCameraSnapshot?.() ?? null,
     applyCameraSnapshot: (snap: CameraSnapshot) => h()?.applyCameraSnapshot?.(snap),
