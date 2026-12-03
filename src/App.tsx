@@ -370,6 +370,9 @@ export default function App() {
     return () => ac.abort();
   }, [primaryFileId]);
 
+  // File chứa đối tượng đang chọn (overlay nhiều file: selection.file = tên layer = tên sample)
+  const selectionFileId = (selection?.file ? sampleIds.get(selection.file) : undefined) ?? primaryFileId;
+
   /** Home: về góc nhìn mặc định (iso, vừa khung cả mô hình) */
   const handleHome = useCallback(() => {
     viewerRef.current?.home?.();
@@ -699,6 +702,7 @@ export default function App() {
           <SidePanelContainer activeTab="properties" onClose={() => setActiveTab(null)}>
             <PropertiesPanel
               selection={selection}
+              fileId={selectionFileId}
               activeLayer={primaryLayer}
               fillColor={fillColor}
               onFillColorChange={setFillColor}

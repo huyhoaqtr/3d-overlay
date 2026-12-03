@@ -203,7 +203,8 @@ body {
 .empty-state {
   position: absolute;
   inset: 0;
-  z-index: 30; /* trên ViewCube (25) và FPS badge, dưới màn hình loading (40) */
+  z-index: 30;
+  /* trên ViewCube (25) và FPS badge, dưới màn hình loading (40) */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -212,6 +213,7 @@ body {
   color: var(--text-main);
   font-family: var(--font-sans);
 }
+
 .empty-state-card {
   max-width: 420px;
   width: 100%;
@@ -221,6 +223,7 @@ body {
   text-align: center;
   gap: 10px;
 }
+
 .empty-state-icon {
   width: 84px;
   height: 84px;
@@ -233,10 +236,34 @@ body {
   border: 1px dashed var(--autodesk-blue-border);
   margin-bottom: 6px;
 }
-.empty-state-title { margin: 0; font-size: 18px; font-weight: 700; }
-.empty-state-desc { margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
-.empty-state-error { margin: 0; font-size: 12px; color: #ef4444; }
-.empty-state-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
+
+.empty-state-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.empty-state-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.empty-state-error {
+  margin: 0;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 8px;
+}
+
 .empty-state-btn {
   display: inline-flex;
   align-items: center;
@@ -250,13 +277,23 @@ body {
   border-radius: 6px;
   cursor: pointer;
 }
-.empty-state-btn:hover { border-color: var(--autodesk-blue-border); }
+
+.empty-state-btn:hover {
+  border-color: var(--autodesk-blue-border);
+}
+
 .empty-state-btn.primary {
   color: #fff;
   background: var(--autodesk-blue-active);
   border-color: var(--autodesk-blue-active);
 }
-.empty-state-status { margin-top: 10px; font-size: 11px; color: var(--text-muted); }
+
+.empty-state-status {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .empty-state-link {
   margin-left: 8px;
   background: none;
@@ -267,8 +304,17 @@ body {
   cursor: pointer;
   text-decoration: underline;
 }
-.empty-state-hint { font-size: 11px; color: var(--text-muted); opacity: 0.8; }
-.empty-state-hint code { font-family: inherit; font-weight: 700; }
+
+.empty-state-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+
+.empty-state-hint code {
+  font-family: inherit;
+  font-weight: 700;
+}
 
 /* Header Right Actions */
 .header-right {
@@ -352,7 +398,8 @@ body {
 /* Vùng viewer: chiếm phần còn lại của workspace (bên phải menu dock) */
 .viewer-stage {
   position: relative;
-  isolation: isolate; /* z-index bên trong (ViewCube, FPS, màn hình chờ...) không đè lên drawer bên ngoài */
+  isolation: isolate;
+  /* z-index bên trong (ViewCube, FPS, màn hình chờ...) không đè lên drawer bên ngoài */
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -366,10 +413,10 @@ body {
     flex-direction: row;
   }
 
-  .viewer-workspace > .autodesk-side-drawer {
+  .viewer-workspace>.autodesk-side-drawer {
     position: relative;
-    flex: 0 0 280px;
-    width: 280px;
+    flex: 0 0 300px;
+    width: 300px;
     height: 100%;
     box-shadow: none;
     animation: none;
@@ -377,19 +424,25 @@ body {
   }
 
   /* Panel chức năng dock bên phải viewer */
-  .viewer-stage ~ .autodesk-side-drawer {
+  .viewer-stage~.autodesk-side-drawer {
     border-right: none;
     border-left: 1px solid var(--border-color);
   }
 
   /* Toolbar đáy nằm trong vùng viewer nên panel dock không cần chừa chỗ */
-  .viewer-workspace > .autodesk-side-drawer /* Hàng nút: tải lên server / mở từ máy */
+  .viewer-workspace>.autodesk-side-drawer .drawer-scroll-area {
+    padding-bottom: 0;
+  }
+}
+
+/* Hàng nút: tải lên server / mở từ máy */
 .drawer-action-row {
   display: flex;
   gap: 8px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-color);
 }
+
 .drawer-btn {
   flex: 1;
   display: inline-flex;
@@ -408,17 +461,24 @@ body {
   white-space: nowrap;
   transition: all 0.15s ease;
 }
+
 .drawer-btn:hover {
   border-color: var(--autodesk-blue-active);
   color: var(--autodesk-blue-active);
   background: var(--autodesk-blue-light);
 }
+
 .drawer-btn.primary {
   color: #fff;
   background: var(--autodesk-blue-active);
   border-color: var(--autodesk-blue-active);
 }
-.drawer-btn.primary:hover { filter: brightness(1.08); color: #fff; background: var(--autodesk-blue-active); }
+
+.drawer-btn.primary:hover {
+  filter: brightness(1.08);
+  color: #fff;
+  background: var(--autodesk-blue-active);
+}
 
 .header-chip-btn {
   font-size: 10px;
@@ -430,12 +490,28 @@ body {
   border: 1px solid var(--border-color);
   cursor: pointer;
 }
-.header-chip-btn:hover:not(:disabled) { color: var(--autodesk-blue-active); border-color: var(--autodesk-blue-active); }
-.header-chip-btn:disabled { cursor: wait; opacity: 0.6; }
-.pending-note { font-weight: 500; color: var(--autodesk-blue-active); }
+
+.header-chip-btn:hover:not(:disabled) {
+  color: var(--autodesk-blue-active);
+  border-color: var(--autodesk-blue-active);
+}
+
+.header-chip-btn:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.pending-note {
+  font-weight: 500;
+  color: var(--autodesk-blue-active);
+}
 
 /* Model mở từ máy (không thuộc danh sách server) */
-.local-model { flex-shrink: 0; border-bottom: 1px solid var(--border-color); }
+.local-model {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
 .local-model-label {
   padding: 8px 14px 4px;
   font-size: 10px;
@@ -456,14 +532,25 @@ body {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-color);
 }
+
 .upload-card {
   padding: 8px 10px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background: var(--surface-drawer);
 }
-.upload-card.error { border-color: #ef4444; }
-.upload-card-head { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+
+.upload-card.error {
+  border-color: #ef4444;
+}
+
+.upload-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
 .upload-card-name {
   flex: 1;
   min-width: 0;
@@ -473,9 +560,26 @@ body {
   color: var(--text-main);
   font-weight: 600;
 }
-.upload-card-state { flex-shrink: 0; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.upload-card.error .upload-card-state { color: #ef4444; font-weight: 700; }
-.upload-card-error { margin-top: 4px; font-size: 11px; color: #ef4444; line-height: 1.4; word-break: break-word; }
+
+.upload-card-state {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-card.error .upload-card-state {
+  color: #ef4444;
+  font-weight: 700;
+}
+
+.upload-card-error {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #ef4444;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
 .upload-bar {
   position: relative;
   height: 4px;
@@ -484,34 +588,43 @@ body {
   background: var(--border-color);
   overflow: hidden;
 }
+
 .upload-bar-fill {
   height: 100%;
   background: var(--autodesk-blue-active);
   transition: width 0.15s linear;
 }
+
 .upload-bar.indeterminate .upload-bar-fill {
   width: 40% !important;
   animation: upload-slide 1.1s ease-in-out infinite;
 }
+
 @keyframes upload-slide {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(260%); }
+  0% {
+    transform: translateX(-100%);
+  }
+
+  100% {
+    transform: translateX(260%);
+  }
 }
 
 /* Trạng thái convert của file trên server */
-.view-item-row.not-ready { cursor: default; opacity: 0.85; flex-wrap: wrap; row-gap: 5px; }
-.view-item-row.not-ready .item-title { flex: 1; min-width: 0; }
-/* Tag trạng thái xuống dòng dưới tên model để tên dài không bị che */
-.status-line {
-  flex-basis: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-left: 26px;
+.view-item-row.not-ready {
+  cursor: default;
+  opacity: 0.85;
 }
-.status-line .status-chip { margin-left: 0; }
-.view-item-row.not-ready:hover { background: transparent; }
-.view-item-row.not-ready .item-title { color: var(--text-muted); }
+
+/* Tag trạng thái nằm cùng hàng kích thước / thời gian upload, dưới tên model */
+.view-item-row.not-ready:hover {
+  background: transparent;
+}
+
+.view-item-row.not-ready .item-title {
+  color: var(--text-muted);
+}
+
 .status-chip {
   margin-left: auto;
   flex-shrink: 0;
@@ -527,10 +640,28 @@ body {
   color: var(--text-muted);
   border: 1px solid var(--border-color);
 }
-.status-chip.inprogress { color: var(--autodesk-blue-active); border-color: var(--autodesk-blue-border); background: var(--autodesk-blue-light); }
-.status-chip.waiting { color: var(--text-muted); }
-.status-chip.failed, .status-chip.stuck { color: #ef4444; border-color: #ef4444; }
-.status-chip.none { color: #d97706; border-color: #d97706; }
+
+.status-chip.inprogress {
+  color: var(--autodesk-blue-active);
+  border-color: var(--autodesk-blue-border);
+  background: var(--autodesk-blue-light);
+}
+
+.status-chip.waiting {
+  color: var(--text-muted);
+}
+
+.status-chip.failed,
+.status-chip.stuck {
+  color: #ef4444;
+  border-color: #ef4444;
+}
+
+.status-chip.none {
+  color: #d97706;
+  border-color: #d97706;
+}
+
 .status-spinner {
   width: 6px;
   height: 6px;
@@ -539,7 +670,13 @@ body {
   border-right-color: transparent;
   animation: status-spin 0.8s linear infinite;
 }
-@keyframes status-spin { to { transform: rotate(360deg); } }
+
+@keyframes status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .status-action {
   flex-shrink: 0;
   font-size: 9px;
@@ -551,12 +688,11 @@ body {
   border: 1px solid var(--autodesk-blue-active);
   cursor: pointer;
 }
-.status-action:hover { background: var(--autodesk-blue-light); }
 
-.drawer-scroll-area {
-    padding-bottom: 0;
-  }
+.status-action:hover {
+  background: var(--autodesk-blue-light);
 }
+
 
 .viewer {
   width: 100%;
@@ -575,7 +711,7 @@ body {
 /* ==================== VIEWER FPS BADGE ==================== */
 .viewer-fps-badge {
   position: absolute;
-  bottom: 60px;
+  bottom: max(70px, calc(env(safe-area-inset-bottom) + 70px));
   right: 16px;
   display: flex;
   align-items: center;
@@ -613,7 +749,7 @@ body {
 
 @media (max-width: 768px) {
   .viewer-fps-badge {
-    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(80px + calc(env(safe-area-inset-bottom)));
     right: 10px;
     padding: 3px 8px;
     font-size: 10px;
@@ -706,6 +842,7 @@ body {
   left: 50%;
   transform: translateX(-50%);
 }
+
 .cube-arrow-btn.up.is-visible:hover {
   transform: translateX(-50%) scale(1.25);
 }
@@ -715,6 +852,7 @@ body {
   left: 50%;
   transform: translateX(-50%);
 }
+
 .cube-arrow-btn.down.is-visible:hover {
   transform: translateX(-50%) scale(1.25);
 }
@@ -724,6 +862,7 @@ body {
   top: 50%;
   transform: translateY(-50%);
 }
+
 .cube-arrow-btn.left.is-visible:hover {
   transform: translateY(-50%) scale(1.25);
 }
@@ -733,6 +872,7 @@ body {
   top: 50%;
   transform: translateY(-50%);
 }
+
 .cube-arrow-btn.right.is-visible:hover {
   transform: translateY(-50%) scale(1.25);
 }
@@ -897,6 +1037,7 @@ body {
     opacity: 0;
     transform: translateX(-20px);
   }
+
   to {
     opacity: 1;
     transform: translateX(0);
@@ -1114,6 +1255,7 @@ body {
 .drawer-scroll-area:has(.vp-fill) {
   overflow-y: hidden;
 }
+
 .accordion-section.models-fill {
   flex: 1;
   min-height: 0;
@@ -1121,6 +1263,7 @@ body {
   flex-direction: column;
   border-bottom: none;
 }
+
 .accordion-content.models-list {
   flex: 1;
   min-height: 0;
@@ -1186,6 +1329,22 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.item-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.item-meta-row .item-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.item-meta-row .status-chip {
+  margin-left: 0;
+}
+
 .view-item-row.selected .item-meta {
   color: rgba(255, 255, 255, 0.8);
 }
@@ -1199,7 +1358,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
   z-index: 30;
   pointer-events: none;
 }
@@ -1357,13 +1516,27 @@ body {
 }
 
 @keyframes subbarIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translate(-50%, 8px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .hud-info {
@@ -1519,6 +1692,43 @@ body {
 
 .prop-value {
   color: var(--text-main);
+  word-break: break-word;
+}
+
+.prop-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 6px 4px;
+}
+
+.prop-status.error {
+  color: #ef4444;
+  word-break: break-word;
+}
+
+.server-props .prop-group-row td {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-main);
+  background: rgba(0, 0, 0, 0.03);
+  user-select: none;
+}
+
+.theme-dark .server-props .prop-group-row td {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.prop-group-arrow {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-right: 4px;
+  color: var(--text-muted);
+}
+
+.server-props .prop-name {
   word-break: break-word;
 }
 
@@ -1943,6 +2153,7 @@ body {
 
 /* ---------- 2. Tablet & Màn hình di động (<= 768px) ---------- */
 @media (max-width: 768px) {
+
   /* Header tinh gọn */
   .autodesk-header {
     height: 42px;
@@ -2010,7 +2221,7 @@ body {
   /* Toolbar đáy trên tablet/mobile */
   .autodesk-bottom-bar-wrapper {
     width: 100%;
-    padding: 0 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 0 6px max(6px, env(safe-area-inset-bottom, 0px));
   }
 
   .autodesk-main-toolbar {
@@ -2129,7 +2340,7 @@ body {
     padding: 1px 4px;
   }
 
-  .tool-cmd-btn > svg {
+  .tool-cmd-btn>svg {
     width: 17px;
     height: 17px;
   }
@@ -2357,34 +2568,179 @@ body {
   color: var(--text-main);
   font-family: var(--font-sans);
 }
-.load-cube-wrap { width: 64px; height: 64px; perspective: 360px; margin-bottom: 22px; }
-.load-cube { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; animation: load-rotate 5s linear infinite; }
+
+.load-cube-wrap {
+  width: 64px;
+  height: 64px;
+  perspective: 360px;
+  margin-bottom: 22px;
+}
+
+.load-cube {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  animation: load-rotate 5s linear infinite;
+}
+
 .load-face {
-  position: absolute; inset: 0;
+  position: absolute;
+  inset: 0;
   border: 1.5px solid var(--autodesk-blue);
   background: color-mix(in srgb, var(--autodesk-blue) 8%, transparent);
   box-shadow: inset 0 0 12px color-mix(in srgb, var(--autodesk-blue) 25%, transparent);
   animation: load-pulse 2s ease-in-out infinite;
 }
-.load-face.front  { transform: translateZ(32px); }
-.load-face.back   { transform: rotateY(180deg) translateZ(32px); }
-.load-face.right  { transform: rotateY(90deg) translateZ(32px); }
-.load-face.left   { transform: rotateY(-90deg) translateZ(32px); }
-.load-face.top    { transform: rotateX(90deg) translateZ(32px); }
-.load-face.bottom { transform: rotateX(-90deg) translateZ(32px); }
-.load-core { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; background: var(--autodesk-blue); border-radius: 2px; opacity: 0.85; animation: load-pulse 2s ease-in-out infinite reverse; }
-.load-name { max-width: min(420px, 80vw); font-size: 13px; font-weight: 600; letter-spacing: 0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.load-stage { font-size: 12px; color: var(--text-muted); }
-.load-dots::after { content: ''; animation: load-dots 1.2s steps(4, end) infinite; }
-.load-step { margin-left: 8px; font-size: 11px; color: var(--text-muted); opacity: 0.8; font-variant-numeric: tabular-nums; }
-.load-bar { width: 180px; height: 2px; margin-top: 6px; background: var(--border-color); border-radius: 1px; overflow: hidden; }
-.load-bar-fill { height: 100%; background: var(--autodesk-blue); transition: width 0.5s ease; position: relative; }
-.load-bar-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.7), transparent); animation: load-shine 1.4s ease-in-out infinite; }
-@keyframes load-rotate { from { transform: rotateX(-24deg) rotateY(0deg); } to { transform: rotateX(-24deg) rotateY(360deg); } }
-@keyframes load-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
-@keyframes load-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
-@keyframes load-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-@keyframes load-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+.load-face.front {
+  transform: translateZ(32px);
+}
+
+.load-face.back {
+  transform: rotateY(180deg) translateZ(32px);
+}
+
+.load-face.right {
+  transform: rotateY(90deg) translateZ(32px);
+}
+
+.load-face.left {
+  transform: rotateY(-90deg) translateZ(32px);
+}
+
+.load-face.top {
+  transform: rotateX(90deg) translateZ(32px);
+}
+
+.load-face.bottom {
+  transform: rotateX(-90deg) translateZ(32px);
+}
+
+.load-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  background: var(--autodesk-blue);
+  border-radius: 2px;
+  opacity: 0.85;
+  animation: load-pulse 2s ease-in-out infinite reverse;
+}
+
+.load-name {
+  max-width: min(420px, 80vw);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.load-stage {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.load-dots::after {
+  content: '';
+  animation: load-dots 1.2s steps(4, end) infinite;
+}
+
+.load-step {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
+.load-bar {
+  width: 180px;
+  height: 2px;
+  margin-top: 6px;
+  background: var(--border-color);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.load-bar-fill {
+  height: 100%;
+  background: var(--autodesk-blue);
+  transition: width 0.5s ease;
+  position: relative;
+}
+
+.load-bar-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
+  animation: load-shine 1.4s ease-in-out infinite;
+}
+
+@keyframes load-rotate {
+  from {
+    transform: rotateX(-24deg) rotateY(0deg);
+  }
+
+  to {
+    transform: rotateX(-24deg) rotateY(360deg);
+  }
+}
+
+@keyframes load-pulse {
+
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes load-dots {
+  0% {
+    content: '';
+  }
+
+  25% {
+    content: '.';
+  }
+
+  50% {
+    content: '..';
+  }
+
+  75% {
+    content: '...';
+  }
+}
+
+@keyframes load-shine {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes load-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
 
 /* ==================== EXPLODE SLIDER ==================== */
 .view-orientation-subbar {
@@ -2673,7 +3029,11 @@ body {
   color: var(--autodesk-blue-active, #0696d7);
 }
 
-.explode-sub-toolbar { gap: 12px; padding: 8px 14px; }
+.explode-sub-toolbar {
+  gap: 12px;
+  padding: 8px 14px;
+}
+
 .explode-range {
   -webkit-appearance: none;
   appearance: none;
@@ -2684,6 +3044,7 @@ body {
   cursor: pointer;
   background: linear-gradient(to right, var(--autodesk-blue) var(--explode-fill, 0%), var(--border-strong) var(--explode-fill, 0%));
 }
+
 .explode-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -2694,6 +3055,7 @@ body {
   border: 2px solid var(--surface-toolbar);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
+
 .explode-range::-moz-range-thumb {
   width: 14px;
   height: 14px;
@@ -2702,6 +3064,7 @@ body {
   border: 2px solid var(--surface-toolbar);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
+
 .explode-value {
   min-width: 28px;
   text-align: right;

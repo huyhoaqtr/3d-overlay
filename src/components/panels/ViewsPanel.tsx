@@ -12,7 +12,7 @@ import type { UploadItem } from '../../oda/useOdaUploads';
 const STATUS_LABEL: Record<OdaStatus, string> = {
   none: 'Not converted',
   waiting: 'Waiting',
-  inprogress: 'Converting',
+  inprogress: 'Processing',
   done: 'Ready',
   failed: 'Failed',
   stuck: 'Stuck',
@@ -23,8 +23,8 @@ const STATUS_HINT: Record<OdaStatus, string> = {
   waiting: 'Job convert đang chờ server xử lý',
   inprogress: 'Server đang convert file sang .vsfx',
   done: '',
-  failed: 'Convert thất bại — bấm "Thử lại" để chạy lại',
-  stuck: 'Job convert bị treo — bấm "Thử lại" để chạy lại',
+  failed: 'Convert thất bại',
+  stuck: 'Job convert bị treo',
 };
 
 export interface SampleInfo {
@@ -263,16 +263,20 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
             <span className="accordion-arrow">
               {modelsOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
             </span>
-            <span className="accordion-title" style={{ flex: 1 }}>
-              Mô hình trên server ({filteredList.length})
-              {pendingCount > 0 && <span className="pending-note"> · {pendingCount} đang convert</span>}
-            </span>
+            <div>
+              <span className="accordion-title" style={{ flex: 1 }}>
+                Mô hình trên server ({filteredList.length})
+              </span>
+              <br />
+              {pendingCount > 0 && <span className="pending-note">{pendingCount} đang convert</span>}
+            </div>
             {onReloadSamples && (
               <button
                 type="button"
                 className="header-chip-btn"
                 onClick={e => { e.stopPropagation(); onReloadSamples(); }}
                 disabled={samplesLoading}
+                style={{ marginLeft: 'auto' }}
                 title="Tải lại danh sách file từ server"
               >
                 {samplesLoading ? 'Đang tải…' : '↻ Tải lại'}
@@ -286,7 +290,7 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                 const state: OdaStatus = sampleStatus?.get(sample) ?? 'done';
                 const ready = state === 'done';
                 const isActive = sample === activeName;
-                const canConvert = !!onConvertSample && (state === 'none' || state === 'failed' || state === 'stuck');
+                const canConvert = !!onConvertSample && state === 'none';
                 const info = sampleInfo?.get(sample);
                 const sizeText = formatSize(info?.size);
                 const uploaded = parseDate(info?.uploadedAt);
@@ -302,29 +306,31 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                     <Cube3DIcon size={16} className="item-icon" />
                     <div className="item-text">
                       <span className="item-title">{sample}</span>
-                      {metaText && (
-                        <span className="item-meta" title={uploaded ? `Upload lúc ${uploaded.toLocaleString('vi-VN')}` : undefined}>
-                          {metaText}
-                        </span>
+                      {(metaText || !ready) && (
+                        <div className="item-meta-row">
+                          {metaText && (
+                            <span className="item-meta" title={uploaded ? `Upload lúc ${uploaded.toLocaleString('vi-VN')}` : undefined}>
+                              {metaText}
+                            </span>
+                          )}
+                          {!ready && (
+                            <span className={`status-chip ${state}`} title={STATUS_HINT[state]} style={{ marginLeft: 'auto' }}>
+                              {state === 'inprogress' && <span className="status-spinner" aria-hidden="true" />}
+                              {STATUS_LABEL[state]}
+                            </span>
+                          )}
+                          {canConvert && (
+                            <button
+                              type="button"
+                              className="status-action"
+                              onClick={e => { e.stopPropagation(); onConvertSample!(sample); }}
+                            >
+                              Convert
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
-                    {!ready && (
-                      <div className="status-line">
-                        <span className={`status-chip ${state}`}>
-                          {state === 'inprogress' && <span className="status-spinner" aria-hidden="true" />}
-                          {STATUS_LABEL[state]}
-                        </span>
-                        {canConvert && (
-                          <button
-                            type="button"
-                            className="status-action"
-                            onClick={e => { e.stopPropagation(); onConvertSample!(sample); }}
-                          >
-                            {state === 'none' ? 'Convert' : 'Retry'}
-                          </button>
-                        )}
-                      </div>
-                    )}
                   </div>
                 );
               })}
@@ -340,8 +346,8 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                   {samplesLoading
                     ? 'Đang tải danh sách file từ server…'
                     : filterText.trim()
-                    ? `Không tìm thấy mô hình phù hợp "${filterText}"`
-                    : 'Chưa có mô hình nào — hãy tải file lên server.'}
+                      ? `Không tìm thấy mô hình phù hợp "${filterText}"`
+                      : 'Chưa có mô hình nào — hãy tải file lên server.'}
                 </div>
               )}
             </div>

@@ -218,14 +218,15 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
   };
 }
 
-/** Đọc AcCmTransparency (`0c 02 00 00 00 74 ... 00 c0 <alpha> 00 00 02 00`) của node đứng ngay trước header entity (`e.p - 148`). */
+/** Đọc AcCmTransparency (`0c 02 00 00 00 ?? ... 00 c0 <alpha> 00 00 02 00`) của node đứng ngay trước header entity (`e.p - 148`).
+ *  Byte +34 thay đổi theo bản ghi (không phải dấu nhận dạng): trước đây bắt buộc 0x74 nên bỏ sót, vd ô kính trên cửa chớp
+ *  355793 / 355841 của mp.vsfx (0x2b, alpha 0x18, không có màu) bị vẽ thành khối xám đặc. */
 function ifcNodeOpacity(raw: Uint8Array, entityPos: number): number | undefined {
   const p = entityPos - 148;
   if (p < 0 || p + 65 >= raw.length) return undefined;
   if (
     raw[p + 29] !== 0x0c ||
     raw[p + 30] !== 0x02 ||
-    raw[p + 34] !== 0x74 ||
     raw[p + 46] !== 0x01 ||
     raw[p + 47] !== 0x00 ||
     raw[p + 58] !== 0x00 ||

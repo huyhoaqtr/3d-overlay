@@ -1,11 +1,14 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { SelectionInfo, Vec3 } from '../../vsfx';
 import type { LayerView } from './OverlayPanel';
 import { unitLabel } from '../../vsfx';
-import { EyeOffIcon, IsolateIcon, CloseIcon, InfoIcon, BoxIcon } from '../ui/Icons';
+import { getOdaProperties, toOdaHandle, type OdaPropertyGroup } from '../../oda/odaApi';
+import { EyeOffIcon, IsolateIcon, CloseIcon, InfoIcon, BoxIcon, ChevronDownIcon, ChevronRightIcon } from '../ui/Icons';
 
 interface PropertiesPanelProps {
   selection: SelectionInfo | null;
+  /** id file trên server chứa đối tượng đang chọn (để lấy thuộc tính theo handle) */
+  fileId?: string;
   activeLayer: LayerView | null;
   fillColor?: string;
   onFillColorChange?: (hex: string) => void;
@@ -18,8 +21,100 @@ interface PropertiesPanelProps {
 
 const fmtSize = (s: Vec3, digits = 2) => s.map(v => v.toFixed(digits)).join(' × ') + ' m';
 
+type PropsState =
+  | { state: 'idle' }
+  | { state: 'loading' }
+  | { state: 'error'; message: string }
+  | { state: 'done'; props: OdaPropertyGroup | null };
+
+/** Thuộc tính từ server ODA theo handle; chỉ phụ thuộc chuỗi fileId + handle (1 request mỗi lần đổi chọn). */
+function useServerProperties(fileId: string | undefined, handle: string | null): PropsState {
+  const [st, setSt] = useState<PropsState>({ state: 'idle' });
+  useEffect(() => {
+    if (!fileId || !handle) { setSt({ state: 'idle' }); return; }
+    const ac = new AbortController();
+    setSt({ state: 'loading' });
+    getOdaProperties(fileId, handle, ac.signal)
+      .then(props => setSt({ state: 'done', props }))
+      .catch(e => {
+        if (ac.signal.aborted) return;
+        console.error('[ODA] properties', e);
+        setSt({ state: 'error', message: e instanceof Error ? e.message : String(e) });
+      });
+    return () => ac.abort();
+  }, [fileId, handle]);
+  return st;
+}
+
+interface PropRow { name: string; value: string | null; level: number; path: string }
+
+/** Làm phẳng cây nhóm -> danh sách dòng (sắp xếp theo tên như WebViewer) */
+function flatten(group: OdaPropertyGroup, level = 0, parent = '', out: PropRow[] = []): PropRow[] {
+  for (const name of Object.keys(group).sort((a, b) => a.localeCompare(b))) {
+    const v = group[name];
+    const path = parent ? `${parent}\u0000${name}` : name;
+    if (v && typeof v === 'object') {
+      out.push({ name, value: null, level, path });
+      flatten(v, level + 1, path, out);
+    } else {
+      out.push({ name, value: v == null ? '' : String(v), level, path });
+    }
+  }
+  return out;
+}
+
+const ServerProperties: React.FC<{ props: OdaPropertyGroup }> = ({ props }) => {
+  const rows = useMemo(() => flatten(props), [props]);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => setCollapsed(new Set()), [props]);
+
+  const toggle = (path: string) =>
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path); else next.add(path);
+      return next;
+    });
+
+  // dòng bị ẩn khi một nhóm cha bất kỳ đang thu gọn
+  const isHidden = (path: string) => {
+    let i = path.lastIndexOf('\u0000');
+    while (i > 0) {
+      if (collapsed.has(path.slice(0, i))) return true;
+      i = path.lastIndexOf('\u0000', i - 1);
+    }
+    return false;
+  };
+
+  if (!rows.length) return <div className="prop-status">Đối tượng không có thuộc tính.</div>;
+
+  return (
+    <table className="property-table server-props">
+      <tbody>
+        {rows.filter(r => !isHidden(r.path)).map(r =>
+          r.value === null ? (
+            <tr key={r.path} className="prop-group-row" onClick={() => toggle(r.path)}>
+              <td colSpan={2} style={{ paddingLeft: 4 + r.level * 12 }}>
+                <span className="prop-group-arrow">
+                  {collapsed.has(r.path) ? <ChevronRightIcon size={11} /> : <ChevronDownIcon size={11} />}
+                </span>
+                {r.name}
+              </td>
+            </tr>
+          ) : (
+            <tr key={r.path}>
+              <td className="prop-name" style={{ paddingLeft: 4 + r.level * 12 }} title={r.name}>{r.name}</td>
+              <td className="prop-value">{r.value}</td>
+            </tr>
+          ),
+        )}
+      </tbody>
+    </table>
+  );
+};
+
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   selection,
+  fileId,
   activeLayer,
   fillColor = '#ef4444',
   onFillColorChange,
@@ -29,8 +124,11 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onIsolateSelected,
   onClearSelection,
 }) => {
+  const multi = (selection?.count ?? 1) > 1;
+  const odaHandle = selection && !multi ? toOdaHandle(selection.handle) : null;
+  const server = useServerProperties(fileId, odaHandle);
+
   if (selection) {
-    const volume = (selection.size[0] * selection.size[1] * selection.size[2]).toFixed(2);
     return (
       <div className="panel-content">
         <div className="panel-section">
@@ -52,12 +150,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <td className="prop-value font-medium">{selection.name || 'Phần tử không tên'}</td>
               </tr>
               <tr>
-                <td className="prop-name">ID / Handle</td>
+                <td className="prop-name">{multi ? 'Số đối tượng' : 'Handle'}</td>
                 <td className="prop-value code-badge">{selection.handle}</td>
-              </tr>
-              <tr>
-                <td className="prop-name">Chỉ số Entity</td>
-                <td className="prop-value">#{selection.id}</td>
               </tr>
             </tbody>
           </table>
@@ -66,31 +160,23 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         <div className="panel-section">
           <div className="section-title">
             <BoxIcon size={15} />
-            <span>HÌNH HỌC & ĐO LƯỜNG</span>
+            <span>THUỘC TÍNH</span>
           </div>
-
-          <table className="property-table">
-            <tbody>
-              <tr>
-                <td className="prop-name">Kích thước (DxRxC)</td>
-                <td className="prop-value">{fmtSize(selection.size, 2)}</td>
-              </tr>
-              <tr>
-                <td className="prop-name">Thể tích bao ước tính</td>
-                <td className="prop-value">{volume} m³</td>
-              </tr>
-              <tr>
-                <td className="prop-name">Số tam giác lưới</td>
-                <td className="prop-value">{selection.triangles.toLocaleString()} faces</td>
-              </tr>
-              {selection.lines > 0 && (
-                <tr>
-                  <td className="prop-name">Đoạn thẳng / Wire</td>
-                  <td className="prop-value">{selection.lines.toLocaleString()} segments</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+          {multi ? (
+            <div className="prop-status">Đang chọn nhiều đối tượng — chọn một đối tượng để xem thuộc tính.</div>
+          ) : !fileId ? (
+            <div className="prop-status">Mô hình không nằm trên server nên không có thuộc tính.</div>
+          ) : !odaHandle ? (
+            <div className="prop-status">Đối tượng không có handle để tra thuộc tính.</div>
+          ) : server.state === 'loading' || server.state === 'idle' ? (
+            <div className="prop-status"><span className="status-spinner" aria-hidden="true" /> Đang tải thuộc tính…</div>
+          ) : server.state === 'error' ? (
+            <div className="prop-status error">Không tải được thuộc tính: {server.message}</div>
+          ) : server.props ? (
+            <ServerProperties props={server.props} />
+          ) : (
+            <div className="prop-status">Server không có thuộc tính cho handle {odaHandle}.</div>
+          )}
         </div>
 
         <div className="panel-actions-wrapper prop-actions-3col">

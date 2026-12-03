@@ -114,6 +114,51 @@ export async function listOdaViewpoints(fileId: string, signal?: AbortSignal): P
   return list.filter(v => v && v.guid && (v.perspective_camera || v.orthogonal_camera));
 }
 
+/** Nhóm thuộc tính -> (tên -> giá trị); giá trị có thể lồng thêm nhóm con */
+export interface OdaPropertyGroup {
+  [name: string]: string | OdaPropertyGroup;
+}
+
+const propertiesCache = new Map<string, Promise<OdaPropertyGroup | null>>();
+
+/** Handle hiển thị trong viewer -> handle của server (thập phân). null = không tra được ('#n', nhiều đối tượng…). */
+export function toOdaHandle(handle: string | null | undefined): string | null {
+  const h = handle?.trim();
+  if (!h) return null;
+  if (/^0x[0-9a-f]{1,13}$/i.test(h)) return String(parseInt(h.slice(2), 16));
+  return /^\d+$/.test(h) ? h : null;
+}
+
+/**
+ * Thuộc tính của một đối tượng theo handle (GET /files/{id}/properties?handles=&group=true).
+ * Trả về các nhóm thuộc tính (đã bỏ trường `handle`), null nếu server không có đối tượng đó.
+ */
+export function getOdaProperties(fileId: string, handle: string, signal?: AbortSignal): Promise<OdaPropertyGroup | null> {
+  const key = `${fileId}:${handle}`;
+  let p = propertiesCache.get(key);
+  if (!p) {
+    const q = new URLSearchParams({ handles: handle, group: 'true' });
+    // không truyền signal vào request dùng chung (cache) — huỷ ở phía người gọi
+    p = odaFetch(`/files/${encodeURIComponent(fileId)}/properties?${q}`)
+      .then(r => r.json())
+      .then((json: any) => {
+        const list: any[] = Array.isArray(json) ? json : json ? [json] : [];
+        const item = list.find(x => String(x?.handle) === handle) ?? list[0];
+        if (!item || typeof item !== 'object') return null;
+        const { handle: _h, ...rest } = item;
+        return rest as OdaPropertyGroup;
+      })
+      .catch(e => { propertiesCache.delete(key); throw e; });
+    propertiesCache.set(key, p);
+  }
+  if (!signal) return p;
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    p!.then(resolve, reject);
+  });
+}
+
 const snapshotCache = new Map<string, Promise<string | null>>();
 
 /** Ảnh thumbnail của viewpoint (GET /files/{id}/viewpoints/{guid}/snapshot -> data URL). null nếu không có ảnh. */

@@ -17,14 +17,18 @@ const HIGHLIGHT_COLOR = 0xff9800;
 export const GLASS = {
   /** mức pha màu kính với trắng: 0 = giữ nguyên màu file, 1 = trắng */
   whiteMix: 0,
-  /** độ đục: 0 = trong hẳn, 1 = đặc */
+  /** độ đục của kính nhận bằng heuristic (file không lưu độ đục): 0 = trong hẳn, 1 = đặc */
   opacity: 0.1,
-  /** độ đục của vật liệu kính trong file ứng với `opacity` ở trên (kính Revit 828d89 = 0.35); vật liệu khác
-   *  được co giãn theo tỉ lệ, nên chỉnh `opacity` vẫn là nút chỉnh chung */
-  fileOpacityRef: 0.35,
+  /** hệ số nhân độ đục lưu trong file (1 = đúng giá trị file; 1 hơi xanh đậm so với viewer gốc ở mp.vsfx) */
+  fileOpacityScale: 0.7,
   /** cường độ tự phát sáng cùng màu (giữ tông xanh khi nằm trong bóng) */
   emissive: 0,
 };
+
+/** Độ đục MỖI MẶT để nhìn xuyên tấm kính (hộp mỏng: 2 mặt lớn chồng nhau, DoubleSide + không ghi depth) ra đúng độ đục `a`
+ *  lưu trong file: 1 − (1 − x)² = a. Trước đây co về 0.1 × a / 0.35 nên kính xanh 007fbf (a = 0.35) của mp.vsfx nhạt gần như trắng,
+ *  lệch hẳn so với viewer gốc. */
+const layerOpacity = (a: number) => Math.min(1, Math.max(0, 1 - Math.sqrt(1 - Math.min(1, a))));
 
 /** Đoạn của một entity trong một batch (đơn vị: đỉnh). */
 export interface PartRange {
@@ -157,7 +161,7 @@ export class SceneModel {
           const tint = new THREE.Color(color).lerp(new THREE.Color(0xffffff), GLASS.whiteMix);
           m = new THREE.MeshStandardMaterial({
             color: tint, emissive: tint.clone().multiplyScalar(GLASS.emissive), side: THREE.DoubleSide,
-            transparent: true, opacity: opacity >= 0 ? Math.min(1, GLASS.opacity * opacity / GLASS.fileOpacityRef) : GLASS.opacity, roughness: .3, metalness: 0, depthWrite: false,
+            transparent: true, opacity: opacity >= 0 ? layerOpacity(opacity * GLASS.fileOpacityScale) : GLASS.opacity, roughness: .3, metalness: 0, depthWrite: false,
           });
         } else if (data.sheet || data.plan)   // bản vẽ: không chiếu sáng — tô phẳng đúng màu như nét in
           m = new THREE.MeshBasicMaterial({
