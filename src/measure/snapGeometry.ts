@@ -227,12 +227,15 @@ export function computeSnapPoint(params: {
     [0, radiusPx],
     [0, -radiusPx],
   ];
+  // Trần nới bán kính: camera trực giao đặt gốc tia rất xa (near âm hàng km) nên `bestHit.distance * 1.5` gần như không chặn;
+  // probe trúng vật khác ở xa (khung nhìn dày đặc) làm cầu dò phình ra hàng chục mét -> gom hàng triệu tam giác (vài giây, ~1 GB rác mỗi lần rê chuột).
+  const maxSearchRadius = worldSearchRadius * 2;
   for (const [dx, dy] of probeOffsets) {
     const pHit = raycastAt(screenX + dx, screenY + dy);
     if (!pHit) continue;
     const dist3D = pHit.point.distanceTo(bestHit.point);
-    if (dist3D < bestHit.distance * 1.5) {
-      worldSearchRadius = Math.max(worldSearchRadius, dist3D * 1.2);
+    if (dist3D < bestHit.distance * 1.5 && dist3D <= maxSearchRadius * 2) {
+      worldSearchRadius = Math.min(maxSearchRadius, Math.max(worldSearchRadius, dist3D * 1.2));
       const pDepth =
         (pHit.point.x - rayOrigin[0]) * rayDir[0] +
         (pHit.point.y - rayOrigin[1]) * rayDir[1] +

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { tickViewAnimations } from './viewAnimations';
+import { SceneModel } from '../vsfx/buildScene';
 import type { ViewerCallbacks, ViewerContext } from './types';
 
 /**
@@ -44,7 +45,12 @@ export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbac
     for (const l of c.layers.values()) {
       if (l.holder.visible && !l.data.sheet && !l.data.plan) l.model.setEdgeOpacity(edgeAlpha);
     }
+    // Paging GPU: chia ngân sách cho các lớp đang hiện; còn chunk chờ tải lên thì vẽ thêm khung hình kế tiếp
+    let morePaging = false;
+    const shown = [...c.layers.values()].filter(l => l.holder.visible).length || 1;
+    for (const l of c.layers.values()) if (l.model.updateResidency(c.camera, l.holder.visible, SceneModel.GPU_BUDGET / shown)) morePaging = true;
     renderer.render(scene, c.camera);
+    if (morePaging) state.dirty = true;
     measure.updateAll();
     if (state.fpActive) c.firstPerson.drawMinimap();
     c.section.render();

@@ -2,12 +2,54 @@
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree, MeshBVH } from 'three-mesh-bvh';
 import { RANGE_STRIDE } from './types';
+import { isLowMemoryDevice } from './device';
 import type { ChunkKind, ImageItem, MeshChunk, MeshData, TextItem } from './types';
 
 // Raycast tăng tốc bằng BVH (mesh chưa có cây thì three tự rơi về duyệt từng tam giác).
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
+
+// Raycast mẫu lặp: InstancedMesh.raycast của three gọi BVH cho MỌI instance khi tia cắt cầu bao cả nhóm (ô 32 m: hàng nghìn instance)
+// -> lọc trước bằng cầu bao từng instance (tâm/bán kính geometry mẫu × ma trận instance, không cấp phát), instance ẩn (ma trận 0) bỏ qua;
+// firstHitOnly chỉ giữ giao điểm gần nhất.
+const _irProbe = new THREE.Mesh();
+const _irM = new THREE.Matrix4(), _irW = new THREE.Matrix4(), _irS = new THREE.Sphere(), _irC = new THREE.Vector3();
+const _irHits: THREE.Intersection[] = [];
+function instRaycast(this: THREE.InstancedMesh, raycaster: THREE.Raycaster, intersects: THREE.Intersection[]) {
+  const geo = this.geometry, mw = this.matrixWorld;
+  if (this.boundingSphere === null) this.computeBoundingSphere();
+  _irS.copy(this.boundingSphere!).applyMatrix4(mw);
+  if (!raycaster.ray.intersectsSphere(_irS)) return;
+  if (!geo.boundingSphere) geo.computeBoundingSphere();
+  const bs = geo.boundingSphere!, a = this.instanceMatrix.array as Float32Array;
+  const first = (raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly;
+  _irProbe.geometry = geo; _irProbe.material = this.material;
+  let best: THREE.Intersection | null = null;
+  for (let i = 0; i < this.count; i++) {
+    const o = i * 16;
+    const sx = a[o] * a[o] + a[o + 1] * a[o + 1] + a[o + 2] * a[o + 2];
+    const sy = a[o + 4] * a[o + 4] + a[o + 5] * a[o + 5] + a[o + 6] * a[o + 6];
+    const sz = a[o + 8] * a[o + 8] + a[o + 9] * a[o + 9] + a[o + 10] * a[o + 10];
+    const s2 = Math.max(sx, sy, sz);
+    if (s2 === 0) continue;   // instance đang ẩn
+    _irM.fromArray(a, o);
+    _irC.copy(bs.center).applyMatrix4(_irM);
+    _irS.center.copy(_irC); _irS.radius = bs.radius * Math.sqrt(s2);
+    _irS.applyMatrix4(mw);
+    if (!raycaster.ray.intersectsSphere(_irS)) continue;
+    _irW.multiplyMatrices(mw, _irM);
+    _irProbe.matrixWorld = _irW;
+    _irProbe.raycast(raycaster, _irHits);
+    for (const h of _irHits) {
+      h.instanceId = i; h.object = this;
+      if (!first) intersects.push(h);
+      else if (!best || h.distance < best.distance) best = h;
+    }
+    _irHits.length = 0;
+  }
+  if (best) intersects.push(best);
+}
 
 const EDGE_COLOR = 0x2a2d33;
 /** màu tô sáng cả model khi chọn tên file (overlay) */
@@ -76,6 +118,10 @@ export interface Batch {
   detail?: boolean;
   /** part của mẫu lặp: hộp bao local [x0,y0,z0,x1,y1,z1] (tính lazy) */
   localBox?: number[];
+  /** paging GPU: buffer WebGL của batch đang (được phép) nằm trên GPU; false = đã giải phóng, chờ tải lại khi vào khung nhìn */
+  resident?: boolean;
+  /** lần cuối batch nằm trong khung nhìn (performance.now) */
+  lastSeen?: number;
 }
 
 function decodeInto(q: Int16Array, box: number[], start: number, count: number, out: Float32Array, outOff: number) {
@@ -390,6 +436,7 @@ export class SceneModel {
           for (const pb of parts) {
             const im = new THREE.InstancedMesh(pb.mesh.geometry, getMat(pb.kind, pb.mesh.userData.color, pb.opacity, true), n);
             im.instanceMatrix = attr;
+            im.raycast = instRaycast;
             im.computeBoundingSphere(); im.computeBoundingBox();
             if (pb.kind === 'glass') im.renderOrder = 1;
             box.union(im.boundingBox!);
@@ -554,6 +601,83 @@ export class SceneModel {
    *  với ~21 triệu tam giác + ~1 triệu cạnh không phải chi tiết -> 8 triệu giữ dư địa; dưới ngân sách thì không ẩn gì. */
   static DETAIL_BUDGET = 8_000_000;
 
+  // ---- Paging GPU theo khung nhìn: buffer WebGL của chunk nướng ra khỏi khung nhìn lâu được giải phóng khi tổng vượt ngân sách
+  // (iPad: RAM chung CPU–GPU, Safari giết tab ~1–1.5 GB), vào lại khung nhìn thì tải lên dần (chunk gần trước, giới hạn MB mỗi khung hình
+  // để không khựng). Dữ liệu CPU giữ nguyên nên chọn / đo / mặt cắt / BVH không đổi; three tự tải lại geometry đã dispose khi vẽ lần sau.
+  /** ngân sách bộ nhớ GPU (byte) cho chunk nướng của TẤT CẢ model đang hiện (viewer chia đều cho các lớp) */
+  static GPU_BUDGET = (isLowMemoryDevice() ? 256 : 1536) * 1024 * 1024;
+  /** tối đa số byte tải lên GPU mỗi khung hình khi chunk quay lại khung nhìn */
+  static UPLOAD_PER_FRAME = (isLowMemoryDevice() ? 24 : 96) * 1024 * 1024;
+  /** chunk phải ra khỏi khung nhìn ít nhất bấy nhiêu ms mới bị giải phóng (tránh tải đi tải lại khi xoay qua lại) */
+  static EVICT_AFTER_MS = 1500;
+  private residentBytesCache = 0;
+
+  private static gpuBytes(b: Batch): number {
+    let n = 0;
+    for (const g of [b.mesh.geometry, b.lines.geometry]) {
+      for (const k in g.attributes) n += (g.attributes[k] as THREE.BufferAttribute).array.byteLength;
+      const idx = g.getIndex();
+      if (idx) n += idx.array.byteLength;
+    }
+    return n;
+  }
+
+  /** Byte GPU (ước tính) của các chunk nướng đang được phép nằm trên GPU — gỡ lỗi / đo. */
+  get residentBytes(): number { return this.residentBytesCache; }
+
+  /** Gọi mỗi khung hình (trước khi vẽ): đánh dấu chunk trong khung nhìn, tải lên dần chunk vừa quay lại, giải phóng chunk ngoài khung nhìn khi vượt `budget`.
+   *  Trả true nếu còn chunk trong khung nhìn chưa tải (viewer cần vẽ thêm khung hình). `visible` = lớp đang hiện. */
+  updateResidency(camera: THREE.Camera, visible: boolean, budget = SceneModel.GPU_BUDGET): boolean {
+    const now = performance.now();
+    const all = visible && this.explodeApplied !== 0;   // đang bung: cầu bao không còn đúng -> coi mọi chunk là cần
+    if (visible && !all) {
+      camera.updateMatrixWorld();
+      this.group.updateMatrixWorld();
+      this._pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      this._frustum.setFromProjectionMatrix(this._pv);
+    }
+    const eye = visible ? camera.getWorldPosition(new THREE.Vector3()) : null;
+    const want: { b: Batch; d: number }[] = [];
+    let resident = 0, changed = false;
+    for (const b of this.batches) {
+      if (b.resident === undefined) b.resident = true;   // mới dựng: three chỉ tải khi vẽ, chunk ngoài khung nhìn thực ra chưa lên GPU
+      const obj = b.kind === 'wire' ? b.lines : b.mesh, bs = obj.geometry.boundingSphere;
+      let inView = all;
+      if (visible && !all && bs) {
+        this._sphere.copy(bs).applyMatrix4(obj.matrixWorld);
+        inView = this._frustum.intersectsSphere(this._sphere);
+      }
+      if (inView) {
+        b.lastSeen = now;
+        if (!b.resident) want.push({ b, d: bs && eye ? this._sphere.copy(bs).applyMatrix4(obj.matrixWorld).distanceToPoint(eye) : 0 });
+      }
+      if (b.resident) resident += SceneModel.gpuBytes(b);
+    }
+    // tải lên dần: gần camera trước
+    want.sort((p, q) => p.d - q.d);
+    let spent = 0, pending = 0;
+    for (const { b } of want) {
+      const n = SceneModel.gpuBytes(b);
+      if (spent > 0 && spent + n > SceneModel.UPLOAD_PER_FRAME) { pending++; continue; }
+      b.resident = true; spent += n; resident += n; changed = true;
+    }
+    // vượt ngân sách: giải phóng chunk ngoài khung nhìn, lâu không thấy nhất trước
+    if (resident > budget) {
+      const cand = this.batches.filter(b => b.resident && now - (b.lastSeen ?? 0) >= SceneModel.EVICT_AFTER_MS)
+        .sort((p, q) => (p.lastSeen ?? 0) - (q.lastSeen ?? 0));
+      for (const b of cand) {
+        if (resident <= budget * 0.9) break;
+        resident -= SceneModel.gpuBytes(b);
+        b.mesh.geometry.dispose();   // xoá buffer WebGL (attribute + index); BufferGeometry + mảng CPU còn nguyên để tải lại
+        b.lines.geometry.dispose();
+        b.resident = false; changed = true;
+      }
+    }
+    this.residentBytesCache = resident;
+    if (changed) this.applyVisibility();
+    return pending > 0;
+  }
+
   setEdgesVisible(visible: boolean) {
     this.edgesOn = visible;
     this.applyVisibility();
@@ -629,7 +753,7 @@ export class SceneModel {
   private applyVisibility() {
     const drop = this.interacting ? this.droppedDetail : null;
     for (const b of this.batches) {
-      const off = !!drop?.has(b);
+      const off = !!drop?.has(b) || b.resident === false;   // chưa tải lại lên GPU (paging) thì chưa vẽ
       if (b.kind === 'wire') { b.lines.visible = !off && !b.linesEmpty; continue; }   // đường dữ liệu (kiểu 05) không phải cạnh
       b.mesh.visible = !off && !b.meshEmpty;
       b.lines.visible = this.edgesOn && !off && !b.linesEmpty;   // cạnh giữ nguyên khi điều hướng, chỉ ẩn theo chunk chi tiết đang ẩn

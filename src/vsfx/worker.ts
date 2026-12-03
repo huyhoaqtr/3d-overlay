@@ -191,7 +191,9 @@ async function buildParallel(m: VsfxModel, rawOptions: BuildOptions, allCosts: n
       outstanding--;
       if (e.data.data) { results[k] = e.data.data; dispatch(h); } else { failed = new Error(e.data.error ?? 'worker phụ lỗi'); maybeFinish(); }
     };
-    h.onerror = ev => { outstanding--; failed = new Error(ev.message || 'worker phụ lỗi'); maybeFinish(); };
+    // Worker phụ không khởi động được / lỗi: các lát còn trong hàng đợi của nó (DEPTH lát mỗi worker) sẽ không bao giờ trả lời -> dừng ngay để nơi gọi
+    // dựng tuần tự. Trước đây chỉ trừ outstanding 1 lần nên không bao giờ về 0: kẹt mãi ở "Đang dựng hình 3D".
+    h.onerror = ev => { ev.preventDefault(); failed = new Error(ev.message || 'worker phụ không chạy được'); finish(); };
   }
   for (let d = 0; d < DEPTH; d++) for (const h of helpers) dispatch(h);
 
