@@ -218,7 +218,7 @@ interface Poly {
 
 /* Triangulate face list (n, i0..in-1; n âm = lỗ) bằng chiếu lên mặt phẳng Newell + ShapeUtils.
  * Lưu cache vào shell (sh.tri, sh.triFace = chỉ số face của từng tam giác để tô màu theo mặt). */
-export function triangulateShell(sh: Shell): number[] {
+export function triangulateShell(sh: Shell): Int32Array | Uint16Array {
   if (sh.tri) return sh.tri;
   const { verts, faces } = sh, tri: number[] = [], polys: Poly[] = [], triFace: number[] = [];
   let p = 0;
@@ -228,7 +228,6 @@ export function triangulateShell(sh: Shell): number[] {
     else polys[polys.length - 1].holes.push(idx);
     p += 1 + n;
   }
-  sh.triFace = triFace;
   const V = (i: number) => new THREE.Vector3(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]);
   for (let fi = 0; fi < polys.length; fi++) {
     const { outer, holes } = polys[fi], before = tri.length;
@@ -256,7 +255,10 @@ export function triangulateShell(sh: Shell): number[] {
       tri.push(all[a], all[b], all[c]);
     mark();
   }
-  return (sh.tri = tri);
+  // Cache dạng mảng có kiểu (không phải number[]): model lớn (MP14-CTD: ~37 triệu tam giác) giữ cache này cho mọi shell — number[] tốn 8 byte/phần tử
+  // trên Safari (≈ 1 GB) so với 2–4 byte; iPad tràn RAM ở bước dựng lưới.
+  sh.triFace = polys.length <= 65535 ? Uint16Array.from(triFace) : Int32Array.from(triFace);
+  return (sh.tri = verts.length / 3 <= 65535 ? Uint16Array.from(tri) : Int32Array.from(tri));
 }
 
 /* Kính: file không lưu transparency, nên nhận diện theo heuristic:

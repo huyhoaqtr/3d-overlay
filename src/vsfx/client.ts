@@ -64,10 +64,11 @@ export class VsfxWorkerClient {
     });
   }
 
-  load(buffer: ArrayBuffer, onProgress?: (stage: LoadStage) => void): Promise<ModelSummary> {
+  /** `buffer` có thể là File/Blob (file mở từ máy): worker đọc dần từng đoạn thay vì nạp nguyên file vào RAM (file lớn trên iPad). */
+  load(buffer: ArrayBuffer | Blob, onProgress?: (stage: LoadStage) => void): Promise<ModelSummary> {
     if (this.loadInFlight) this.terminate();   // hủy lần parse đang chạy, bắt đầu ngay
     this.loadInFlight = true;
-    return this.request<ModelSummary>({ type: 'load', buffer }, [buffer], onProgress);
+    return this.request<ModelSummary>({ type: 'load', buffer }, buffer instanceof ArrayBuffer ? [buffer] : [], onProgress);
   }
 
   build(options: BuildOptions, onProgress?: (stage: LoadStage) => void): Promise<MeshData> {

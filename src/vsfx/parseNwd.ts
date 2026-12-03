@@ -36,7 +36,7 @@ export function looksLikeNwd(raw: Uint8Array): boolean {
   return false;
 }
 
-interface NwdNode {
+export interface NwdNode {
   o: number;
   end: number;
   par: number | null;
@@ -68,8 +68,14 @@ export function scanNwdNodes(raw: Uint8Array): NwdNode[] {
   const L = raw.length, { u32, f64 } = views(raw);
   const starts: number[] = [];
   for (let o = raw.indexOf(0x7c, 10); o !== -1; o = raw.indexOf(0x7c, o + 1)) if (isNode(raw, o - 10)) starts.push(o - 10);
-  const nodes: NwdNode[] = starts.map((o, i) => {
-    const end = i + 1 < starts.length ? starts[i + 1] : L;
+  const nodes: NwdNode[] = starts.map((o, i) => readNode(raw, u32, f64, o, i + 1 < starts.length ? starts[i + 1] : L, true));
+  for (let i = 0; i + 1 < nodes.length; i++) if (nodes[i].nKids) nodes[i].h = nodes[i + 1].par;
+  return nodes;
+}
+
+/** Đọc bản ghi node bắt đầu ở `o`, kết thúc ở `end` (vị trí node kế; `endKnown` = false khi node kế nằm ngoài cửa sổ đang đọc —
+ *  khi đó `end` = cuối cửa sổ, chỉ dùng làm giới hạn đọc và CHƯA đọc ma trận cuối bản ghi; streamNwd.ts đọc bù khi gặp node kế). */
+function readNode(raw: Uint8Array, u32: (o: number) => number, f64: (o: number) => number, o: number, end: number, endKnown: boolean): NwdNode {
     let par: number | null = null;
     for (let q = o + 11; q < Math.min(o + 200, end - 9); q++)
       if (raw[q] === 0x0f && raw[q + 1] === 2 && !raw[q + 2] && !raw[q + 3] && !raw[q + 4]) { par = u32(q + 5); break; }
@@ -89,17 +95,59 @@ export function scanNwdNodes(raw: Uint8Array): NwdNode[] {
       }
       break;
     }
-    const M = (kend >= 0 ? readMatrix(raw, f64, kend + 2) : null) ?? (end - 98 > o ? readMatrix(raw, f64, end - 98) : null);
+    const M = (kend >= 0 ? readMatrix(raw, f64, kend + 2) : null) ?? (endKnown && end - 98 > o ? readMatrix(raw, f64, end - 98) : null);
     return { o, end, par, h: null, nKids, name, src: raw[o + 18] === 8 ? u32(o + 22) : 0, M };
-  });
-  for (let i = 0; i + 1 < nodes.length; i++) if (nodes[i].nKids) nodes[i].h = nodes[i + 1].par;
-  return nodes;
+}
+
+/** Quét node Navisworks theo từng cửa sổ của luồng (không giữ cả luồng 2.7 GB). Gọi `scan` cho mỗi cửa sổ theo thứ tự, rồi `finish`. */
+export class NwdNodeStream {
+  readonly nodes: NwdNode[] = [];
+  /** node cuối chưa biết điểm kết thúc (node kế nằm ở cửa sổ sau) */
+  private open: NwdNode | null = null;
+
+  /** `raw` = cửa sổ, `base` = vị trí tuyệt đối của raw[0]; nhận node bắt đầu trong [lo, hi); `eof` = cửa sổ chứa hết phần còn lại của luồng. */
+  scan(raw: Uint8Array, base: number, lo: number, hi: number, eof: boolean) {
+    const L = raw.length, { u32, f64 } = views(raw);
+    const starts: number[] = [];
+    for (let o = raw.indexOf(0x7c, Math.max(10, lo + 10)); o !== -1; o = raw.indexOf(0x7c, o + 1)) if (isNode(raw, o - 10)) starts.push(o - 10);
+    for (let k = 0; k < starts.length && starts[k] < hi; k++) {
+      const o = starts[k];
+      this.close(raw, f64, base, o);
+      const known = k + 1 < starts.length || eof;
+      const end = k + 1 < starts.length ? starts[k + 1] : L;
+      const n = readNode(raw, u32, f64, o, end, known);
+      n.o += base; n.end += base;
+      this.nodes.push(n);
+      if (!known) this.open = n;
+    }
+  }
+
+  /** Node đang mở kết thúc tại `o` (tương đối cửa sổ): ghi end và đọc bù ma trận ở 98 byte cuối bản ghi. */
+  private close(raw: Uint8Array, f64: (o: number) => number, base: number, o: number) {
+    const n = this.open;
+    if (!n) return;
+    this.open = null;
+    n.end = base + o;
+    if (!n.M && n.end - 98 > n.o && o - 98 >= 0) n.M = readMatrix(raw, f64, o - 98);
+  }
+
+  finish(): NwdNode[] {
+    const nodes = this.nodes;
+    for (let i = 0; i + 1 < nodes.length; i++) if (nodes[i].nKids) nodes[i].h = nodes[i + 1].par;
+    return nodes;
+  }
 }
 
 /** Đường thẳng của file Navisworks (xem đầu file): màu nằm ngay trong header. */
 export function scanNwdLines(raw: Uint8Array): Shell[] {
+  return scanNwdLinesRange(raw, 0, raw.length).lines;
+}
+
+/** Như scanNwdLines nhưng chỉ nhận bản ghi bắt đầu trong [lo, hi); `next` = vị trí quét tiếp (nhảy qua bản ghi vượt hi). */
+export function scanNwdLinesRange(raw: Uint8Array, lo: number, hi: number): { lines: Shell[]; next: number } {
   const L = raw.length, { u32, f64 } = views(raw), out: Shell[] = [];
-  for (let o = raw.indexOf(5); o !== -1 && o + 22 <= L; o = raw.indexOf(5, o + 1)) {
+  let next = hi;
+  for (let o = raw.indexOf(5, lo); o !== -1 && o < hi && o + 22 <= L; o = raw.indexOf(5, o + 1)) {
     if (raw[o + 1] || raw[o + 2] || raw[o + 3] !== 1 || raw[o + 4] !== 1 || raw[o + 5] || raw[o + 9] !== 0xc2 || raw[o + 10]) continue;
     const h = o + 11;
     if (raw[h] !== 0x0c || raw[h + 1] || raw[h + 3] > 1 || raw[h + 4]) continue;
@@ -115,13 +163,14 @@ export function scanNwdLines(raw: Uint8Array): Shell[] {
     if (!ok) continue;
     out.push({ off: s, end: s + cnt * 24, verts: v, faces: new Int32Array(0), faceColors: null, line: true, color: (raw[o + 8] << 16) | (raw[o + 7] << 8) | raw[o + 6] });
     o = s + cnt * 24 - 1;
+    next = Math.max(next, s + cnt * 24);
   }
-  return out;
+  return { lines: out, next };
 }
 
 /** Màu riêng của lưới: `0D 06 00 00 A1 00 00 [B G R] C2 | FF FF [u16 len] tên [u32 n]` đứng trước header (byte 0C ở h) — khoảng
  *  cách tuỳ độ dài tên nên dò tới 600 byte, bắt buộc có `Cx FF FF` sau màu; -1 = theo lớp / không có. */
-function shellColor(raw: Uint8Array, h: number): number {
+export function shellColor(raw: Uint8Array, h: number): number {
   for (let q = h - 18; q >= Math.max(0, h - 600); q--) {
     if (raw[q] !== 0x0d || raw[q + 1] !== 6 || raw[q + 2] || raw[q + 3] || raw[q + 6] || raw[q + 11] !== 0xff || raw[q + 12] !== 0xff) continue;
     if (raw[q + 4] === 0xa1 && raw[q + 10] === 0xc2) return (raw[q + 9] << 16) | (raw[q + 8] << 8) | raw[q + 7];
@@ -132,9 +181,10 @@ function shellColor(raw: Uint8Array, h: number): number {
 
 const FILE_NODE = /\.(rvt|nwc|nwd|nwf|dwg|dxf|ifc|dgn|fbx|skp|3ds|rcp|rcs)\b/i;
 
-export function parseNwd(raw: Uint8Array, meshShells: Shell[], pre?: { nodes?: NwdNode[]; lines?: Shell[]; unitMM?: number | null }): VsfxModel {
-  const nodes = pre?.nodes ?? scanNwdNodes(raw);
-  const shells = [...meshShells, ...(pre?.lines ?? scanNwdLines(raw))].sort((a, b) => a.off - b.off);
+/** `raw` = null khi đọc theo luồng (streamNwd.ts): khi đó `pre` phải có đủ nodes, lines, unitMM và colors (màu riêng của từng lưới, tính sẵn trong cửa sổ). */
+export function parseNwd(raw: Uint8Array | null, meshShells: Shell[], pre?: { nodes?: NwdNode[]; lines?: Shell[]; unitMM?: number | null; colors?: Map<Shell, number> }): VsfxModel {
+  const nodes = pre?.nodes ?? scanNwdNodes(raw!);
+  const shells = [...meshShells, ...(pre?.lines ?? scanNwdLines(raw!))].sort((a, b) => a.off - b.off);
   const byH = new Map<number, number>();
   nodes.forEach((n, i) => { if (n.h != null && !byH.has(n.h)) byH.set(n.h, i); });
   const parentIdx = (i: number) => { const p = nodes[i].par; const j = p == null ? undefined : byH.get(p); return j !== undefined && j !== i ? j : -1; };
@@ -177,7 +227,7 @@ export function parseNwd(raw: Uint8Array, meshShells: Shell[], pre?: { nodes?: N
     let col: number;
     if (sh.line) col = sh.color ?? 0x0a0a0a;
     else {
-      const c = shellColor(raw, sh.off - 9);
+      const c = pre?.colors ? (pre.colors.get(sh) ?? -1) : shellColor(raw!, sh.off - 9);
       if (c >= 0) curColor = c;
       col = c >= 0 ? c : curColor || 0xc8c8c8;
     }
@@ -195,7 +245,7 @@ export function parseNwd(raw: Uint8Array, meshShells: Shell[], pre?: { nodes?: N
       dbHandle: on?.h ?? undefined,
     });
   }
-  const unitMM = (pre?.unitMM !== undefined ? pre.unitMM : detectUnitMM(raw)) ?? 304.8;
+  const unitMM = (pre?.unitMM !== undefined ? pre.unitMM : detectUnitMM(raw!)) ?? 304.8;
   sortSpatially(instances, 16000 / unitMM);
   return {
     format: 'OdTv (Navisworks)', shells, instances, records: nodes.length, transforms: nodes.filter(n => n.M).length,

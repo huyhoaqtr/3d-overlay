@@ -4,20 +4,36 @@ const LABELS: Record<number, string> = { 1: 'mm', 10: 'cm', 1000: 'm', 304.8: 'f
 
 /** Số mm của 1 đơn vị file, hoặc null nếu file không có bản ghi đơn vị. */
 export function detectUnitMM(raw: Uint8Array): number | null {
-  for (const [name, mm] of Object.entries(UNITS)) {
-    const n = name.length;
-    const c0 = name.charCodeAt(0);
-    outer: for (let q = 3; q + n * 2 + 4 <= raw.length; ) {
-      q = raw.indexOf(c0, q + 1);   // tìm ký tự đầu bằng indexOf (nhanh hơn nhiều so với vòng JS trên 263 MB)
-      if (q < 0 || q + n * 2 + 4 > raw.length) break;
-      if (raw[q + 1]) continue;
-      for (let k = 1; k < n; k++) if (raw[q + k * 2] !== name.charCodeAt(k) || raw[q + k * 2 + 1]) continue outer;
-      const e = q + n * 2;
-      if (raw[q - 4] === n && !raw[q - 3] && !raw[q - 2] && !raw[q - 1] &&
-          raw[e] === 2 && !raw[e + 1] && !raw[e + 2] && !raw[e + 3]) return mm;
-    }
-  }
+  for (const [name, mm] of Object.entries(UNITS)) if (hasUnit(raw, name, 3, raw.length)) return mm;
   return null;
+}
+
+/** Có bản ghi đơn vị `name` bắt đầu (ký tự đầu) trong (lo, hi) không. */
+function hasUnit(raw: Uint8Array, name: string, lo: number, hi: number): boolean {
+  const n = name.length;
+  const c0 = name.charCodeAt(0);
+  outer: for (let q = lo; q + n * 2 + 4 <= raw.length; ) {
+    q = raw.indexOf(c0, q + 1);   // tìm ký tự đầu bằng indexOf (nhanh hơn nhiều so với vòng JS trên 263 MB)
+    if (q < 0 || q >= hi || q + n * 2 + 4 > raw.length) break;
+    if (raw[q + 1]) continue;
+    for (let k = 1; k < n; k++) if (raw[q + k * 2] !== name.charCodeAt(k) || raw[q + k * 2 + 1]) continue outer;
+    const e = q + n * 2;
+    if (raw[q - 4] === n && !raw[q - 3] && !raw[q - 2] && !raw[q - 1] &&
+        raw[e] === 2 && !raw[e + 1] && !raw[e + 2] && !raw[e + 3]) return true;
+  }
+  return false;
+}
+
+/** Dò đơn vị theo từng cửa sổ của luồng (streamNwd.ts): cùng kết quả với detectUnitMM trên cả luồng (ưu tiên theo thứ tự UNITS, không theo vị trí). */
+export class UnitStream {
+  private found = new Set<string>();
+  scan(raw: Uint8Array, lo: number, hi: number) {
+    for (const name of Object.keys(UNITS)) if (!this.found.has(name) && hasUnit(raw, name, Math.max(3, lo - 1), hi)) this.found.add(name);
+  }
+  result(): number | null {
+    for (const [name, mm] of Object.entries(UNITS)) if (this.found.has(name)) return mm;
+    return null;
+  }
 }
 
 export function unitLabel(mm: number): string {

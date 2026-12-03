@@ -206,7 +206,7 @@ export default function App() {
   }, [patch]);
 
   const addLayer = useCallback(async (
-    getBuffer: (onProgress: (ratio: number) => void) => Promise<ArrayBuffer>,
+    getBuffer: (onProgress: (ratio: number) => void) => Promise<ArrayBuffer | Blob>,
     name: string,
     replace: boolean,
     remote = false,
@@ -266,10 +266,10 @@ export default function App() {
 
   const openFile = useCallback((file: File) => {
     setSource(null);
-    addLayer(() => file.arrayBuffer(), file.name, true);
+    addLayer(async () => file, file.name, true);   // truyền File: worker đọc dần (không nạp nguyên file vào RAM)
   }, [addLayer]);
 
-  const addFile = useCallback((file: File) => addLayer(() => file.arrayBuffer(), file.name, false), [addLayer]);
+  const addFile = useCallback((file: File) => addLayer(async () => file, file.name, false), [addLayer]);
   const addSample = useCallback((name: string) => addLayer(fetchSample(name), name, false, true), [addLayer, fetchSample]);
 
   const toggleLayerVisible = useCallback((key: number) => {

@@ -3,7 +3,7 @@ import type { BuildOptions, LoadStage, MeshData, ModelSummary } from './types';
 
 export type WorkerRequest =
   /** giải nén + parse; model được giữ trong worker cho các lần build sau */
-  | { type: 'load'; id: number; buffer: ArrayBuffer }
+  | { type: 'load'; id: number; buffer: ArrayBuffer | Blob }
   /** dựng lưới từ model đang giữ */
   | { type: 'build'; id: number; options: BuildOptions };
 

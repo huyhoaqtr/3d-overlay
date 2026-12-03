@@ -30,9 +30,16 @@ export const views = (raw: Uint8Array): RawViews => {
  * cũ không có):  08 00 00 02 10 00 [u32 handle vật liệu] 00×4 01 00 [B G R] C2 00 | 0C 00 [cờ] [cờ2] 00 | u32 cnt …
  * Phần từ 0C trở đi giống hệt dạng thường. */
 export function scanShells(raw: Uint8Array): Shell[] {
+  return scanShellsRange(raw, 0, raw.length).shells;
+}
+
+/** Quét shell có điểm bắt đầu trong [lo, hi) (bản ghi được phép kéo dài quá hi, tới hết `raw`). `next` = vị trí quét tiếp theo
+ *  (≥ hi; nhảy qua bản ghi cuối nếu nó vượt hi) — dùng cho đọc luồng theo cửa sổ (streamNwd.ts). */
+export function scanShellsRange(raw: Uint8Array, lo: number, hi: number): { shells: Shell[]; next: number } {
   const L = raw.length, { f64, u32, i32 } = views(raw);
   const shells: Shell[] = [];
-  for (let o = 0; o + 22 <= L; o++) {
+  let o = lo;
+  for (; o < hi && o + 22 <= L; o++) {
     if (raw[o] !== 8 || raw[o + 1] || raw[o + 2]) continue;
     // h = vị trí byte 0C của header
     let h: number, color: number | undefined, mat: number | undefined;
@@ -103,7 +110,7 @@ export function scanShells(raw: Uint8Array): Shell[] {
     shells.push({ off: s, end, verts: v, faces, faceColors, color, mat });
     o = end - 1;
   }
-  return shells;
+  return { shells, next: o };
 }
 
 /* Đường gấp khúc (hình học kiểu 05 — file Revit: đường ống/ống luồn dây, đường mô hình…): cùng header với shell nhưng byte

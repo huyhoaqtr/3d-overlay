@@ -11,6 +11,7 @@ import { scanShells } from './scan';
 import { isLowMemoryDevice } from './device';
 import { computeModelOrigin, concatMeshData, entityIds, meshDataTransferables } from './meshData';
 import { buildMeshDataInstanced, buildProtos, findPrototypes, sharedBuildOptions } from './instancing';
+import { byteSource, streamNwd } from './streamNwd';
 import type { ScanJob, ScanResult, ScanTask, SliceJob, WorkerRequest, WorkerResponse } from './messages';
 import type { BuildOptions, MeshData, VsfxModel } from './types';
 import ScanWorker from './scanWorker.ts?worker&inline';
@@ -204,9 +205,21 @@ async function buildParallel(m: VsfxModel, rawOptions: BuildOptions, allCosts: n
   return { ...concatMeshData(results as MeshData[], names, handles, unselectable, options.origin), ...(protos.length ? { protos } : {}) };
 }
 
-let keptBuffer: ArrayBuffer | null = null;
+let keptBuffer: ArrayBuffer | Blob | null = null;
 
-async function loadModel(buffer: ArrayBuffer, id: number): Promise<VsfxModel> {
+/** File nén từ ngưỡng này thử đọc THEO LUỒNG (streamNwd.ts; chỉ nhận file Navisworks, file khác đọc như cũ): không giữ cả luồng giải nén
+ *  (MP14-CTD: 575 MB nén -> 2.7 GB luồng) và lưới gọn hơn (Float32/Int16). Máy ít RAM dùng ngưỡng thấp. */
+const STREAM_MIN = 192 * 1024 * 1024, STREAM_MIN_LOW = 48 * 1024 * 1024;
+
+async function loadModel(src: ArrayBuffer | Blob, id: number): Promise<VsfxModel> {
+  const size = src instanceof Blob ? src.size : src.byteLength;
+  if (size >= (lowMemory ? STREAM_MIN_LOW : STREAM_MIN)) {
+    try {
+      const m = await streamNwd(byteSource(src), head => !looksLikeIfc(head) && looksLikeNwd(head), () => post({ type: 'progress', id, stage: 'parse' }));
+      if (m) return m;
+    } catch (err) { console.warn('Đọc theo luồng lỗi, đọc cả file:', err); }
+  }
+  const buffer = src instanceof Blob ? await src.arrayBuffer() : src;
   let raw: Uint8Array | null = null;
   try { raw = await readStreamParallel(buffer); } catch (err) { console.warn('Giải nén song song lỗi, giải nén tuần tự:', err); dropScanHelpers(); }
   raw ??= await readStream(buffer);

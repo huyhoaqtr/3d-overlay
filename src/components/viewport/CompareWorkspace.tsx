@@ -162,7 +162,7 @@ export const CompareWorkspace: React.FC<CompareWorkspaceProps> = ({
   }, [paneA.layerKey, paneB.layerKey, compatible, paneA.data, paneB.data]);
 
   const loadIntoPane = useCallback(
-    async (side: 'A' | 'B', name: string, readBuf: () => Promise<ArrayBuffer>) => {
+    async (side: 'A' | 'B', name: string, readBuf: () => Promise<ArrayBuffer | Blob>) => {
       const clientRef = side === 'A' ? clientARef : clientBRef;
       const setPane = side === 'A' ? setPaneA : setPaneB;
       clientRef.current?.terminate();
@@ -320,7 +320,7 @@ export const CompareWorkspace: React.FC<CompareWorkspaceProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    loadIntoPane(side, file.name, () => file.arrayBuffer());
+    loadIntoPane(side, file.name, async () => file);
   };
 
   const renderPaneHeader = (side: 'A' | 'B', pane: PaneState, fileRef: React.RefObject<HTMLInputElement>) => (

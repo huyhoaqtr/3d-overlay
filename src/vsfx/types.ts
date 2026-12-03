@@ -9,9 +9,9 @@ export interface Shell {
   /** offset ngay sau face list */
   end: number;
   /** cnt × (x, y, z) */
-  verts: Float64Array;
+  verts: Float64Array | Float32Array;
   /** face list chuẩn hoá: (n, i0..in-1)...; n âm = lỗ của face trước */
-  faces: Int32Array;
+  faces: Int32Array | Int16Array;
   /** màu theo từng face (0xRRGGBB), nếu file có */
   faceColors: Int32Array | null;
   /** màu ghi ngay trong header shell (biến thể header có thuộc tính, vd school.vsfx) */
@@ -29,9 +29,9 @@ export interface Shell {
   /** ảnh bitmap nhúng trong file bản vẽ (logo khung tên): verts = 4 góc (dưới-trái, dưới-phải, trên-phải, trên-trái) trong hệ local của instance */
   image?: { w: number; h: number; /** false = file không lưu ma trận đặt ảnh: verts là hình vuông đơn vị tạm, parseTv sẽ đặt theo khung tên */ placed: boolean; /** byte mỗi hàng (căn 4) */ stride: number; /** điểm ảnh BGR, hàng ĐẦU TIÊN là hàng DƯỚI CÙNG */ bgr: Uint8Array };
   /** cache tam giác (chỉ số đỉnh), tạo khi dựng scene */
-  tri?: number[];
+  tri?: Int32Array | Uint16Array;
   /** chỉ số face của từng tam giác (song song với tri / 3) */
-  triFace?: number[];
+  triFace?: Int32Array | Uint16Array;
 }
 
 /** Một nhóm shell dùng chung một màu (0 = không có màu). */
