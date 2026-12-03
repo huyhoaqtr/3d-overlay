@@ -1,6 +1,6 @@
 /* Main thread: tạo Three.js object từ MeshData (worker đã triangulate, tính normal và cạnh). */
 import * as THREE from 'three';
-import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
+import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree, MeshBVH } from 'three-mesh-bvh';
 import { RANGE_STRIDE } from './types';
 import type { ChunkKind, ImageItem, MeshData, TextItem } from './types';
 
@@ -54,7 +54,16 @@ export interface Batch {
    *  (file_14: 92 + 48 MB RAM tiết kiệm lúc mở, quan trọng trên điện thoại) */
   vIndex: Uint32Array | Uint16Array | null;
   vIndexOrig?: Uint32Array | Uint16Array | null;
+  /** index buffer cạnh dùng để VẼ: chỉ các đoạn còn hiện, dồn về đầu (+ drawRange). null = không ẩn gì, vẽ không index */
   eIndex: Uint32Array | null;
+  /** index buffer mặt dùng để VẼ khi có đối tượng ẩn: các tam giác còn hiện dồn về đầu (+ drawRange) — GPU không phải duyệt hàng triệu tam giác suy biến
+   *  khi cô lập. `vIndex` (giữ bố cục gốc, ẩn = 0) chỉ còn cho BVH / chọn. */
+  drawIndex?: Uint32Array | Uint16Array | null;
+  /** hình học chỉ để dựng BVH / raycast: chung thuộc tính position với mesh, index = `vIndex` (bố cục gốc) nên faceIndex vẫn khớp bảng range */
+  pickGeo?: THREE.BufferGeometry;
+  /** không còn tam giác / đoạn cạnh nào hiện (ẩn hết) -> tắt hẳn draw call */
+  meshEmpty?: boolean;
+  linesEmpty?: boolean;
   ranges: PartRange[];
   bvh: boolean;
   /** chunk "chi tiết" (vật nhỏ / mảnh): có thể tạm ẩn khi đang điều hướng nếu khung nhìn vượt ngân sách (updateDetail) */
@@ -385,9 +394,13 @@ export class SceneModel {
   }
 
   private costOf(b: Batch): number {
-    const e = b.lines.geometry.getAttribute('position');
-    let n = this.edgesOn && e ? e.count / 2 : 0;
-    if (b.kind !== 'wire') { const g = b.mesh.geometry, idx = g.getIndex(); n += (idx ? idx.count : g.getAttribute('position').count) / 3; }
+    // theo số phần tử THẬT SỰ vẽ (drawRange sau khi ẩn/cô lập), không phải cả buffer
+    const drawn = (g: THREE.BufferGeometry) => {
+      const idx = g.getIndex(), p = g.getAttribute('position');
+      return Math.min(g.drawRange.count, idx ? idx.count : p ? p.count : 0);
+    };
+    let n = this.edgesOn && !b.linesEmpty ? drawn(b.lines.geometry) / 2 : 0;
+    if (b.kind !== 'wire' && !b.meshEmpty) n += drawn(b.mesh.geometry) / 3;
     return n;
   }
 
@@ -395,9 +408,9 @@ export class SceneModel {
     const drop = this.interacting ? this.droppedDetail : null;
     for (const b of this.batches) {
       const off = !!drop?.has(b);
-      if (b.kind === 'wire') { b.lines.visible = !off; continue; }   // đường dữ liệu (kiểu 05) không phải cạnh
-      b.mesh.visible = !off;
-      b.lines.visible = this.edgesOn && !off;   // cạnh giữ nguyên khi điều hướng, chỉ ẩn theo chunk chi tiết đang ẩn
+      if (b.kind === 'wire') { b.lines.visible = !off && !b.linesEmpty; continue; }   // đường dữ liệu (kiểu 05) không phải cạnh
+      b.mesh.visible = !off && !b.meshEmpty;
+      b.lines.visible = this.edgesOn && !off && !b.linesEmpty;   // cạnh giữ nguyên khi điều hướng, chỉ ẩn theo chunk chi tiết đang ẩn
     }
   }
 
@@ -455,22 +468,21 @@ export class SceneModel {
     return this.entityNames.length;
   }
 
-  /** Tạo index buffer (0, 1, 2, …) cho mặt và cạnh của batch khi cần lần đầu (ẩn/hiện, BVH). Dựng không index nhìn y hệt dựng với index đồng nhất. */
+  /** Tạo index mặt bố cục gốc (0, 1, 2, …) cho batch không index khi cần lần đầu (ẩn/hiện). Dựng không index nhìn y hệt dựng với index đồng nhất. */
   private ensureIndex(b: Batch) {
     if (!b.vIndex) {
       b.vIndex = iota((b.posQ ?? b.positions).length / 3);
-      b.mesh.geometry.setIndex(new THREE.BufferAttribute(b.vIndex, 1));
-    }
-    if (!b.eIndex) {
-      b.eIndex = iota((b.edgeQ ?? b.edgePositions).length / 3);
-      b.lines.geometry.setIndex(new THREE.BufferAttribute(b.eIndex, 1));
+      b.pickGeo?.setIndex(new THREE.BufferAttribute(b.vIndex, 1));   // BVH đã dựng trên hình học không index: cùng ánh xạ tam giác -> đỉnh
     }
   }
 
-  private mask(entity: number, visible: boolean) {
+  /** Ghi 0 (ẩn) / chỉ số gốc (hiện) vào `vIndex` — bố cục gốc, chỉ BVH / chọn đọc. Phần VẼ dựng lại trong `compactDraw`. */
+  private mask(entity: number, visible: boolean, dirty: Set<Batch>) {
     for (const { batch, range } of this.parts.get(entity) ?? []) {
+      dirty.add(batch);
+      if (batch.kind === 'wire') continue;   // đường kiểu 05 không có mặt
       this.ensureIndex(batch);
-      const vIndex = batch.vIndex!, eIndex = batch.eIndex!;
+      const vIndex = batch.vIndex!;
       if (range.iCount !== undefined) {
         if (!batch.vIndexOrig) batch.vIndexOrig = vIndex.slice();
         const orig = batch.vIndexOrig;
@@ -478,32 +490,99 @@ export class SceneModel {
       } else {
         for (let i = range.vStart, e = range.vStart + range.vCount; i < e; i++) vIndex[i] = visible ? i : 0;
       }
-      for (let i = range.eStart, e = range.eStart + range.eCount; i < e; i++) eIndex[i] = visible ? i : 0;
-      batch.mesh.geometry.index!.needsUpdate = true;
-      batch.lines.geometry.index!.needsUpdate = true;
     }
   }
 
-  setVisible(entity: number, visible: boolean) {
+  /** Dựng lại index VẼ của batch: chỉ tam giác / đoạn cạnh còn hiện, dồn về đầu buffer + drawRange. Trước đây ẩn = tam giác suy biến (0,0,0) nhưng vẫn
+   *  submit đủ index -> cô lập 1 đối tượng trên model hàng chục triệu tam giác GPU vẫn duyệt cả model, FPS gần như không tăng. */
+  private compactDraw(b: Batch) {
+    const setIdx = <T extends Uint16Array | Uint32Array>(g: THREE.BufferGeometry, arr: T, n: number) => {
+      let attr = g.getIndex();
+      if (!attr || attr.array !== arr) { attr = new THREE.BufferAttribute(arr, 1); g.setIndex(attr); }
+      else { attr.clearUpdateRanges(); attr.addUpdateRange(0, n); attr.needsUpdate = true; }   // chỉ tải phần đầu còn dùng
+      g.setDrawRange(0, n);
+    };
+
+    // --- mặt: lọc từ vIndex (ẩn = 0,0,0; tam giác thật không bao giờ là (0,0,0))
+    if (b.kind !== 'wire' && b.vIndex) {
+      const src = b.vIndex;
+      let hiddenAny = false;
+      for (const r of b.ranges) if (this.hidden.has(r.entity) && (r.iCount ?? r.vCount)) { hiddenAny = true; break; }
+      if (!hiddenAny) {
+        // không ẩn gì: vẽ thẳng bố cục gốc (chung mảng với BVH), bỏ buffer vẽ riêng để trả RAM
+        b.drawIndex = null;
+        setIdx(b.mesh.geometry, src, src.length);
+        b.meshEmpty = false;
+      } else {
+        let dst = b.drawIndex;
+        if (!dst || dst.length !== src.length) dst = b.drawIndex = new (src.constructor as Uint32ArrayConstructor)(src.length);
+        let n = 0;
+        for (let i = 0, l = src.length; i < l; i += 3) {
+          const a = src[i], c = src[i + 1], d = src[i + 2];
+          if (a | c | d) { dst[n] = a; dst[n + 1] = c; dst[n + 2] = d; n += 3; }
+        }
+        setIdx(b.mesh.geometry, dst, n);
+        b.meshEmpty = n === 0;
+      }
+    }
+
+    // --- cạnh: chép các đoạn [eStart, eStart + eCount) của entity còn hiện (và khoảng trống giữa các range) theo thứ tự
+    const total = (b.edgeQ ?? b.edgePositions).length / 3;
+    if (!total) return;
+    const spans: [number, number][] = [];
+    for (const r of b.ranges) if (r.eCount && this.hidden.has(r.entity)) spans.push([r.eStart, r.eStart + r.eCount]);
+    if (!spans.length) {
+      b.eIndex = null;
+      b.lines.geometry.setIndex(null);
+      b.lines.geometry.setDrawRange(0, Infinity);
+      b.linesEmpty = false;
+      return;
+    }
+    spans.sort((p, q) => p[0] - q[0]);
+    const dst = b.eIndex && b.eIndex.length === total ? b.eIndex : (b.eIndex = new Uint32Array(total));
+    let n = 0, cur = 0;
+    const copy = (from: number, to: number) => { for (let i = from; i < to; i++) dst[n++] = i; };
+    for (const [s, e] of spans) { if (s > cur) copy(cur, s); if (e > cur) cur = e; }
+    copy(cur, total);
+    setIdx(b.lines.geometry, dst, n);
+    b.linesEmpty = n === 0;
+  }
+
+  private flushDraw(dirty: Set<Batch>) {
+    if (!dirty.size) return;
+    for (const b of dirty) this.compactDraw(b);
+    this.applyVisibility();
+  }
+
+  /** `dirty`: gom batch cần dựng lại index vẽ (gọi hàng loạt); bỏ trống thì dựng lại ngay. */
+  setVisible(entity: number, visible: boolean, dirty?: Set<Batch>) {
     if (visible === !this.hidden.has(entity)) return;
-    this.mask(entity, visible);
+    const own = dirty ?? new Set<Batch>();
+    if (visible) this.hidden.delete(entity); else this.hidden.add(entity);
+    this.mask(entity, visible, own);
     const tm = this.textMeshes.get(entity);
     if (tm) for (const m of tm) m.visible = visible;
-    if (visible) this.hidden.delete(entity); else this.hidden.add(entity);
+    if (!dirty) this.flushDraw(own);
   }
 
   hide(entities: Iterable<number>) {
-    for (const e of entities) this.setVisible(e, false);
+    const dirty = new Set<Batch>();
+    for (const e of entities) this.setVisible(e, false, dirty);
+    this.flushDraw(dirty);
   }
 
   /** Chỉ giữ lại các entity này, ẩn mọi entity khác. */
   isolate(keep: ReadonlySet<number>) {
     const allIds = new Set<number>([...this.parts.keys(), ...this.textMeshes.keys()]);
-    for (const id of allIds) this.setVisible(id, keep.has(id));
+    const dirty = new Set<Batch>();
+    for (const id of allIds) this.setVisible(id, keep.has(id), dirty);
+    this.flushDraw(dirty);
   }
 
   showAll() {
-    for (const id of [...this.hidden]) this.setVisible(id, true);
+    const dirty = new Set<Batch>();
+    for (const id of [...this.hidden]) this.setVisible(id, true, dirty);
+    this.flushDraw(dirty);
   }
 
   getHiddenIds(): number[] {
@@ -512,8 +591,10 @@ export class SceneModel {
 
   setHiddenIds(ids: number[]) {
     const want = new Set(ids);
-    for (const id of [...this.hidden]) if (!want.has(id)) this.setVisible(id, true);
-    for (const id of want) if (!this.hidden.has(id)) this.setVisible(id, false);
+    const dirty = new Set<Batch>();
+    for (const id of [...this.hidden]) if (!want.has(id)) this.setVisible(id, true, dirty);
+    for (const id of want) if (!this.hidden.has(id)) this.setVisible(id, false, dirty);
+    this.flushDraw(dirty);
   }
 
   // ---- Bung (explode): dịch từng đối tượng ra xa tâm mô hình theo hệ số f (0 = nguyên vị trí).
@@ -725,7 +806,15 @@ export class SceneModel {
     if (b.bvh || b.kind === 'wire') return;
     // Không tạo index ở đây (92 MB với file_14): BVH không cần; nếu sau này ẩn/hiện mới tạo index đồng nhất — cùng ánh xạ tam giác -> đỉnh nên BVH vẫn đúng.
     // Lá lớn hơn (30 tam giác, mặc định ~10): cây nhỏ ~3×, chọn chậm hơn không đáng kể.
-    (b.mesh.geometry as THREE.BufferGeometry & { computeBoundsTree(o?: object): void }).computeBoundsTree({ indirect: true, targetLeafSize: 30, maxDepth: 60, verbose: false });
+    // BVH dựng trên hình học RIÊNG (chung position, index = vIndex bố cục gốc): index vẽ của mesh bị dồn khi ẩn/cô lập nên không dùng cho BVH được.
+    if (!b.pickGeo) {
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', b.mesh.geometry.getAttribute('position'));
+      if (b.vIndex) pg.setIndex(new THREE.BufferAttribute(b.vIndex, 1));
+      b.pickGeo = pg;
+    }
+    (b.mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree =
+      new MeshBVH(b.pickGeo, { indirect: true, targetLeafSize: 30, maxDepth: 60, verbose: false } as ConstructorParameters<typeof MeshBVH>[1]);
     b.bvh = true;
   }
 
@@ -768,6 +857,7 @@ export class SceneModel {
     if (this.warmTimer != null) clearTimeout(this.warmTimer);
     for (const b of this.batches) {
       (b.mesh.geometry as THREE.BufferGeometry & { disposeBoundsTree(): void }).disposeBoundsTree();
+      b.pickGeo?.dispose();
       b.mesh.geometry.dispose();
       b.lines.geometry.dispose();
     }

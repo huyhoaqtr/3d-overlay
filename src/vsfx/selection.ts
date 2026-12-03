@@ -125,7 +125,9 @@ export class SelectionController {
         const batch = wires.find(b => b.lines === h.object);
         if (!batch || h.index == null) continue;
         if (raycaster.ray.distanceToPoint(h.point) > WIRE_PICK_PX * perPx * h.distance) continue;
-        const id = this.model.entityAtEdge(batch, h.index);
+        // h.index là vị trí trong index buffer; index vẽ đã dồn các đoạn còn hiện (ẩn/cô lập) nên đổi về số đỉnh gốc trước khi tra range
+        const eIdx = batch.lines.geometry.getIndex();
+        const id = this.model.entityAtEdge(batch, eIdx ? eIdx.getX(h.index) : h.index);
         if (id == null || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
         best = { id, distance: h.distance, point: h.point.clone() };
         break;

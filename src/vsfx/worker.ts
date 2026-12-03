@@ -226,8 +226,9 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       let options: BuildOptions = !model.sheet && !model.plan
         ? { ...req.options, quantEdges: true, indexed: true }
         : req.options;
-      // Model RẤT lớn (MP14-CTD…_250619.vsfx: 37 triệu tam giác, 26 triệu đỉnh): chỉ dựng cạnh cho shell đơn giản (≤ 256 tam giác) — bước mesh 384 s -> ~30 s.
-      if (totalVerts >= HEAVY_VERTS && !options.noEdges) options = { ...options, edgeMaxTris: 256 };
+      // Model RẤT lớn (MP14-CTD…_250619.vsfx: 37 triệu tam giác, 26 triệu đỉnh): chỉ dựng cạnh cho shell ≤ edgeMaxTris tam giác — bước mesh 384 s -> ~30 s với 256.
+      // Nâng lên 4096 để tấm sàn / dải có góc lượn (vd 252319) vẫn có cạnh viền (shell lớn hơn vẫn lọc T-junction đầy đủ -> bước mesh lâu hơn).
+      if (totalVerts >= HEAVY_VERTS && !options.noEdges) options = { ...options, edgeMaxTris: 4096 };
       // Tách vật nhỏ/mảnh vào chunk "chi tiết" cho MỌI model có đơn vị; ẩn hay không do ngân sách khung nhìn khi điều hướng (SceneModel.updateDetail).
       // Không rõ đơn vị (unitMM rỗng/0) -> không tách: ngưỡng 2 m không quy đổi được, đoán sai (vd. mm thay vì feet) sẽ coi gần hết model là chi tiết.
       if (model.unitMM && !model.sheet && !model.plan) options = { ...options, detailSize: 2000 / model.unitMM };
