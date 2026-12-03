@@ -224,6 +224,24 @@ export interface MeshData {
   origin?: Vec3;
   /** danh sách id các entity chú thích / không chọn được khi click */
   unselectable?: number[];
+  /** hình học LẶP LẠI (instancing): mỗi mẫu dựng một lần trong hệ local, vẽ bằng InstancedMesh theo ma trận từng instance */
+  protos?: ProtoChunk[];
+}
+
+/** Một nhóm instance của mẫu lặp (cùng ô không gian 32 m + cờ chi tiết) = một InstancedMesh mỗi part. */
+export interface ProtoGroup {
+  cell: string;
+  detail?: boolean;
+  /** 16 số (Matrix4.elements, cột trước) mỗi instance: local mẫu -> toạ độ chunk (đã trừ origin RTC) */
+  matrices: Float32Array;
+  /** id đối tượng của từng instance */
+  entityIds: Uint32Array;
+}
+
+/** Mẫu hình học lặp lại (≥ INSTANCE_MIN instance giống hệt nhau trong hệ local). `parts`: các chunk hệ local của mẫu (không nén, ranges = một đoạn entity 0). */
+export interface ProtoChunk {
+  parts: MeshChunk[];
+  groups: ProtoGroup[];
 }
 
 /** noEdges: không dựng cạnh của mặt (chỉ worker đặt, khi thiết bị ít RAM mở model quá lớn — cạnh chiếm ~90 MB × 2 (CPU + GPU) với file_14) */
@@ -239,6 +257,12 @@ export type BuildOptions = Pick<ViewOptions, 'glass' | 'debugColors'> & {
   edgeMaxTris?: number;
   /** model rất lớn: instance có cạnh lớn nhất của bbox ≤ detailSize, hoặc tiết diện (cạnh lớn thứ hai) ≤ detailSize / 8 (đơn vị file) vào chunk `detail` */
   detailSize?: number;
+  /** ngưỡng lọc cạnh siêu nhỏ (bình phương, đơn vị file) tính trên CẢ model — các lát / mẫu lặp dùng chung để giống dựng tuần tự */
+  minEdgeLenSq?: number;
+  /** không chia ô không gian (dựng mẫu lặp trong hệ local) */
+  noCells?: boolean;
+  /** không tách hình học lặp lại thành mẫu instancing */
+  noInstancing?: boolean;
 };
 
 /** `download` do UI phát ra (tải file từ server); 3 stage còn lại do worker phát ra */

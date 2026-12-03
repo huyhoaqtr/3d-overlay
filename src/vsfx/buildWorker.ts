@@ -16,7 +16,7 @@ scope.onmessage = (e: MessageEvent<SliceJob>) => {
   try {
     // Matrix4 mất prototype khi qua postMessage: dựng lại từ mảng 16 số
     const instances = j.instances.map(i => ({ ...i, M: new THREE.Matrix4().fromArray(i.M) })) as unknown as Instance[];
-    const data = buildMeshData({ instances, unitMM: j.unitMM } as unknown as VsfxModel, j.options as BuildOptions, { base: j.base, idOf: j.idOf });
+    const data = buildMeshData({ instances, unitMM: j.unitMM } as unknown as VsfxModel, j.options as BuildOptions, { base: j.base, idOf: j.idOf, indices: j.indices });
     scope.postMessage({ id: j.id, data }, meshDataTransferables(data));
   } catch (err) {
     scope.postMessage({ id: j.id, error: err instanceof Error ? err.message : String(err) });

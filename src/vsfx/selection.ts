@@ -4,34 +4,8 @@ import * as THREE from 'three';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { copyEdgeRange, copyPosRange, edgeRange, posRange, type Batch, type PartRange, type SceneModel } from './buildScene';
+import { copyPartEdges, copyPartTris, expandPartBox, partEdges, partTris, partVerts, triVertCount, type SceneModel } from './buildScene';
 import type { Vec3 } from './types';
-
-function triVertCount(range: PartRange): number {
-  return range.iCount ?? range.vCount;
-}
-
-function copyTriPosRange(batch: Batch, range: PartRange, dst: Float32Array, offset: number) {
-  if (range.iCount === undefined || !batch.vIndex) {
-    copyPosRange(batch, range.vStart, range.vCount, dst, offset);
-    return;
-  }
-  const idx = batch.vIndexOrig ?? batch.vIndex;
-  const iStart = range.iStart!, iCount = range.iCount;
-  if (batch.posQ && batch.box) {
-    const q = batch.posQ, b = batch.box, sx = b[3] / 32767, sy = b[4] / 32767, sz = b[5] / 32767;
-    for (let k = 0; k < iCount; k++) {
-      const vi = idx[iStart + k] * 3, o = offset + k * 3;
-      dst[o] = q[vi] * sx + b[0]; dst[o + 1] = q[vi + 1] * sy + b[1]; dst[o + 2] = q[vi + 2] * sz + b[2];
-    }
-  } else {
-    const p = batch.positions;
-    for (let k = 0; k < iCount; k++) {
-      const vi = idx[iStart + k] * 3, o = offset + k * 3;
-      dst[o] = p[vi]; dst[o + 1] = p[vi + 1]; dst[o + 2] = p[vi + 2];
-    }
-  }
-}
 
 const COLOR = 0xff9800;
 /** độ dày viền bao quanh (pixel) cho hình khối — khớp với linewidth = 1 của LineMaterial */
@@ -99,12 +73,19 @@ export class SelectionController {
     if (buildBvh) this.model.ensureBvh(raycaster.ray);
     let best: { id: number; distance: number; point?: THREE.Vector3 } | null = null;
     const isClipped = (pt: THREE.Vector3) => clippingPlanes.some(p => p.distanceToPoint(pt) < 0);
-    const pickable = this.model.batches.filter(b => b.kind !== 'wire' && !(b.kind === 'glass' && b.opacity === 0) && b.bvh).map(b => b.mesh);
+    const pickable: THREE.Object3D[] = this.model.batches.filter(b => b.kind !== 'wire' && !(b.kind === 'glass' && b.opacity === 0) && b.bvh).map(b => b.mesh);
+    // mẫu lặp: InstancedMesh.raycast thử từng instance (BVH của hình học mẫu), trả instanceId
+    for (const g of this.model.instGroups) {
+      if (g.empty) continue;
+      g.meshes.forEach((m, k) => { if (!(g.parts[k].kind === 'glass' && g.parts[k].opacity === 0)) pickable.push(m); });
+    }
     for (const h of raycaster.intersectObjects(pickable, false)) {
       if (clippingPlanes.length && isClipped(h.point)) continue;
-      const batch = this.model.batches.find(b => b.mesh === h.object);
-      if (!batch || h.faceIndex == null) continue;
-      const id = this.model.entityAt(batch, h.faceIndex);
+      const ig = this.model.instMeshOf.get(h.object);
+      const batch = ig ? null : this.model.batches.find(b => b.mesh === h.object);
+      let id: number | null = null;
+      if (ig) { if (h.instanceId != null) id = ig.entityIds[h.instanceId]; }
+      else if (batch && h.faceIndex != null) id = this.model.entityAt(batch, h.faceIndex);
       if (id == null || this.model.isHidden(id) || this.model.isUnselectable(id)) continue;
       best = { id, distance: h.distance, point: h.point.clone() };
       break;
@@ -176,11 +157,12 @@ export class SelectionController {
       shiftedRay.origin.set(localRay.origin.x - ox, localRay.origin.y - oy, localRay.origin.z - oz);
       shiftedRay.direction.copy(localRay.direction);
 
-      for (const { batch, range } of this.model.parts.get(id) ?? []) {
+      for (const part of this.model.parts.get(id) ?? []) {
+        const { batch, range } = part;
         if (batch.kind === 'glass' && batch.opacity === 0) continue;
         if (batch.kind === 'wire') {
           if (!range.eCount || (!perspCam && !orthoCam)) continue;
-          const pts = edgeRange(batch, range.eStart, range.eCount);
+          const pts = partEdges(part);
           for (let i = 0; i + 5 < pts.length; i += 6) {
             a.set(pts[i], pts[i + 1], pts[i + 2]);
             b.set(pts[i + 3], pts[i + 4], pts[i + 5]);
@@ -196,28 +178,9 @@ export class SelectionController {
           }
           continue;
         }
-        const idx = range.iCount !== undefined ? (batch.vIndexOrig ?? batch.vIndex) : null;
-        const start = range.iStart ?? range.vStart;
-        const count = range.iCount ?? range.vCount;
-        const q = batch.posQ;
-        const pos = batch.positions;
-        const bx = batch.box;
-
-        const readV = (vi: number, out: THREE.Vector3) => {
-          const p = vi * 3;
-          if (q && bx) {
-            out.set((q[p] / 32767) * bx[3] + bx[0], (q[p + 1] / 32767) * bx[4] + bx[1], (q[p + 2] / 32767) * bx[5] + bx[2]);
-          } else {
-            out.set(pos[p], pos[p + 1], pos[p + 2]);
-          }
-        };
-
-        for (let k = start, end = start + count; k + 2 < end; k += 3) {
-          if (idx) {
-            readV(idx[k], a); readV(idx[k + 1], b); readV(idx[k + 2], c);
-          } else {
-            readV(k, a); readV(k + 1, b); readV(k + 2, c);
-          }
+        const t = partTris(part);
+        for (let k = 0; k + 8 < t.length; k += 9) {
+          a.set(t[k], t[k + 1], t[k + 2]); b.set(t[k + 3], t[k + 4], t[k + 5]); c.set(t[k + 6], t[k + 7], t[k + 8]);
           if (!shiftedRay.intersectTriangle(a, b, c, false, hit)) continue;
           hit.x += ox; hit.y += oy; hit.z += oz;
           hit.applyMatrix4(this.model.group.matrixWorld);
@@ -275,44 +238,14 @@ export class SelectionController {
     const n = this.model.entityCount;
     const boxes = new Float32Array(n * 6);
     const valid = new Uint8Array(n);
+    const mn = [0, 0, 0], mx = [0, 0, 0];
     for (const [id, parts] of this.model.parts) {
-      let mnx = Infinity, mny = Infinity, mnz = Infinity, mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
-      for (const { batch, range } of parts) {
-        const wire = batch.kind === 'wire';
-        const q = wire ? batch.edgeQ : batch.posQ;
-        const start = (wire ? range.eStart : range.vStart) * 3;
-        const count = (wire ? range.eCount : range.vCount) * 3;
-        if (q && batch.box) {
-          let qx0 = 32767, qy0 = 32767, qz0 = 32767, qx1 = -32768, qy1 = -32768, qz1 = -32768;
-          for (let i = start, end = start + count; i < end; i += 3) {
-            const x = q[i], y = q[i + 1], z = q[i + 2];
-            if (x < qx0) qx0 = x; if (x > qx1) qx1 = x;
-            if (y < qy0) qy0 = y; if (y > qy1) qy1 = y;
-            if (z < qz0) qz0 = z; if (z > qz1) qz1 = z;
-          }
-          if (qx0 <= qx1) {
-            const b = batch.box;
-            const x0 = (qx0 / 32767) * b[3] + b[0], x1 = (qx1 / 32767) * b[3] + b[0];
-            const y0 = (qy0 / 32767) * b[4] + b[1], y1 = (qy1 / 32767) * b[4] + b[1];
-            const z0 = (qz0 / 32767) * b[5] + b[2], z1 = (qz1 / 32767) * b[5] + b[2];
-            if (x0 < mnx) mnx = x0; if (x1 > mxx) mxx = x1;
-            if (y0 < mny) mny = y0; if (y1 > mxy) mxy = y1;
-            if (z0 < mnz) mnz = z0; if (z1 > mxz) mxz = z1;
-          }
-        } else {
-          const arr = wire ? batch.edgePositions : batch.positions;
-          for (let i = start, end = start + count; i < end; i += 3) {
-            const x = arr[i], y = arr[i + 1], z = arr[i + 2];
-            if (x < mnx) mnx = x; if (x > mxx) mxx = x;
-            if (y < mny) mny = y; if (y > mxy) mxy = y;
-            if (z < mnz) mnz = z; if (z > mxz) mxz = z;
-          }
-        }
-      }
-      if (mnx <= mxx) {
+      mn[0] = mn[1] = mn[2] = Infinity; mx[0] = mx[1] = mx[2] = -Infinity;
+      for (const p of parts) expandPartBox(p, mn, mx);
+      if (mn[0] <= mx[0]) {
         const o = id * 6;
-        boxes[o] = mnx; boxes[o + 1] = mny; boxes[o + 2] = mnz;
-        boxes[o + 3] = mxx; boxes[o + 4] = mxy; boxes[o + 5] = mxz;
+        boxes[o] = mn[0]; boxes[o + 1] = mn[1]; boxes[o + 2] = mn[2];
+        boxes[o + 3] = mx[0]; boxes[o + 4] = mx[1]; boxes[o + 5] = mx[2];
         valid[id] = 1;
       }
     }
@@ -377,38 +310,19 @@ export class SelectionController {
       // Kiểm tra chính xác xem có đỉnh nào (không bị cắt) lọt vào khung chọn không
       let hit = false;
       const parts = this.model.parts.get(id) ?? [];
-      outer: for (const { batch, range } of parts) {
+      outer: for (const part of parts) {
+        const { batch } = part;
         if (batch.kind === 'glass' && batch.opacity === 0) continue;
-        const wire = batch.kind === 'wire';
-        const q = wire ? batch.edgeQ : batch.posQ;
-        if (q && batch.box) {
-          const b = batch.box, sx = b[3] / 32767, sy = b[4] / 32767, sz = b[5] / 32767;
-          const start = (wire ? range.eStart : range.vStart) * 3;
-          const end = start + (wire ? range.eCount : range.vCount) * 3;
-          for (let i = start; i < end; i += 3) {
-            const vx = q[i] * sx + b[0] + ox, vy = q[i + 1] * sy + b[1] + oy, vz = q[i + 2] * sz + b[2] + oz;
-            if (hasClip && isVertClipped(vx, vy, vz)) continue;
-            const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
-            if (cw <= 1e-6) continue;
-            const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
-            const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / cw;
-            const nz = (e[2] * vx + e[6] * vy + e[10] * vz + e[14]) / cw;
-            if (nz >= -1 && nz <= 1 && nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1) { hit = true; break outer; }
-          }
-        } else {
-          const arr = wire ? batch.edgePositions : batch.positions;
-          const start = (wire ? range.eStart : range.vStart) * 3;
-          const end = start + (wire ? range.eCount : range.vCount) * 3;
-          for (let i = start; i < end; i += 3) {
-            const vx = arr[i] + ox, vy = arr[i + 1] + oy, vz = arr[i + 2] + oz;
-            if (hasClip && isVertClipped(vx, vy, vz)) continue;
-            const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
-            if (cw <= 1e-6) continue;
-            const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
-            const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / cw;
-            const nz = (e[2] * vx + e[6] * vy + e[10] * vz + e[14]) / cw;
-            if (nz >= -1 && nz <= 1 && nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1) { hit = true; break outer; }
-          }
+        const arr = batch.kind === 'wire' ? partEdges(part) : partVerts(part);
+        for (let i = 0; i < arr.length; i += 3) {
+          const vx = arr[i] + ox, vy = arr[i + 1] + oy, vz = arr[i + 2] + oz;
+          if (hasClip && isVertClipped(vx, vy, vz)) continue;
+          const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
+          if (cw <= 1e-6) continue;
+          const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
+          const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / cw;
+          const nz = (e[2] * vx + e[6] * vy + e[10] * vz + e[14]) / cw;
+          if (nz >= -1 && nz <= 1 && nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1) { hit = true; break outer; }
         }
       }
       if (hit) out.push(id);
@@ -503,10 +417,11 @@ export class SelectionController {
       for (const [id, hex] of this.colored) {
         if (this.model.isHidden(id)) continue;
         c.setHex(hex);
-        for (const { batch, range } of this.model.parts.get(id) ?? []) {
+        for (const part of this.model.parts.get(id) ?? []) {
+          const { batch, range } = part;
           if (batch.kind === 'wire' || (batch.kind === 'glass') !== isGlass) continue;
           const vc = triVertCount(range);
-          copyTriPosRange(batch, range, pos, vo);
+          copyPartTris(part, pos, vo);
           const off = this.model.explodeOffset(id);
           if (off) {
             for (let i = vo, end = vo + vc * 3; i < end; i += 3) {
@@ -594,19 +509,20 @@ export class SelectionController {
         if (boxes[o + 1] < mn[1]) mn[1] = boxes[o + 1]; if (boxes[o + 4] > mx[1]) mx[1] = boxes[o + 4];
         if (boxes[o + 2] < mn[2]) mn[2] = boxes[o + 2]; if (boxes[o + 5] > mx[2]) mx[2] = boxes[o + 5];
       }
-      for (const { batch, range } of this.model.parts.get(id) ?? []) {
+      for (const part of this.model.parts.get(id) ?? []) {
+        const { batch, range } = part;
         if (batch.kind === 'wire') {   // đường gấp khúc: bbox theo đoạn thẳng
           segs += range.eCount / 2;
           if (!hasBox) {
-            const e = batch.edgePositions, eEnd = (range.eStart + range.eCount) * 3;
-            for (let i = range.eStart * 3; i < eEnd; i += 3)
+            const e = partEdges(part);
+            for (let i = 0; i < e.length; i += 3)
               for (let d = 0; d < 3; d++) { const x = e[i + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
           }
           continue;
         }
         tris += triVertCount(range) / 3;
         if (!hasBox) {
-          const p = posRange(batch, range.vStart, range.vCount), end = p.length;
+          const p = partVerts(part), end = p.length;
           for (let i = 0; i < end; i += 3)
             for (let d = 0; d < 3; d++) { const x = p[i + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
         }
@@ -651,10 +567,11 @@ export class SelectionController {
     let vo = 0, eo = 0;
     for (const id of this.selected) {
       const off = this.model.explodeOffset(id);
-      for (const { batch, range } of this.model.parts.get(id) ?? []) {
+      for (const part of this.model.parts.get(id) ?? []) {
+        const { range } = part;
         const vc = triVertCount(range);
-        copyTriPosRange(batch, range, fill, vo);
-        copyEdgeRange(batch, range.eStart, range.eCount, edge, eo);
+        copyPartTris(part, fill, vo);
+        copyPartEdges(part, edge, eo);
         if (off) {
           for (let i = vo, end = vo + vc * 3; i < end; i += 3) {
             fill[i] += off[0]; fill[i + 1] += off[1]; fill[i + 2] += off[2];

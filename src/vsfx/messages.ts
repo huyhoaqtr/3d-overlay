@@ -21,6 +21,8 @@ export interface SliceJob {
   options: BuildOptions;
   base: number;
   idOf: number[];
+  /** chỉ số toàn cục của từng instance trong lát (khi lát không liên tiếp: đã bỏ instance của mẫu lặp) */
+  indices?: number[];
 }
 
 /** Lượt quét giao cho worker phụ khi phân tích song song (raw nằm trong SharedArrayBuffer dùng chung). */

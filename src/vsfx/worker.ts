@@ -9,7 +9,8 @@ import { parseTv } from './parseTv';
 import { looksLikeNwd, parseNwd } from './parseNwd';
 import { scanShells } from './scan';
 import { isLowMemoryDevice } from './device';
-import { buildMeshData, computeModelOrigin, concatMeshData, entityIds, meshDataTransferables } from './meshData';
+import { computeModelOrigin, concatMeshData, entityIds, meshDataTransferables } from './meshData';
+import { buildMeshDataInstanced, buildProtos, findPrototypes, sharedBuildOptions } from './instancing';
 import type { ScanJob, ScanResult, ScanTask, SliceJob, WorkerRequest, WorkerResponse } from './messages';
 import type { BuildOptions, MeshData, VsfxModel } from './types';
 import ScanWorker from './scanWorker.ts?worker&inline';
@@ -138,10 +139,18 @@ const modelCosts = (m: VsfxModel) => m.instances.map(i => i.parts.reduce((a, p) 
 
 function dropHelpers() { for (const h of helpers) h.terminate(); helpers.length = 0; }
 
-async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[]): Promise<MeshData | null> {
+async function buildParallel(m: VsfxModel, rawOptions: BuildOptions, allCosts: number[]): Promise<MeshData | null> {
   const cores = (self as unknown as { navigator?: { hardwareConcurrency?: number } }).navigator?.hardwareConcurrency ?? 4;
   const nHelpers = Math.max(0, Math.min(lowMemory ? 2 : 8, cores - 1));   // chừa 1 lõi cho main thread/UI; worker này chỉ điều phối (không dựng lát) nên luôn phản hồi ngay
   if (nHelpers < (lowMemory ? 1 : 2)) return null;
+  const options = sharedBuildOptions(m, rawOptions);   // origin + ngưỡng lọc cạnh của CẢ model cho mọi lát
+  const { idOf, names, handles, unselectable } = entityIds(m.instances);
+  // Mẫu lặp (instancing) dựng ở đây trước; các lát chỉ nướng phần còn lại (chỉ số toàn cục giữ nguyên qua `indices`)
+  const plan = findPrototypes(m, options);
+  const protos = plan ? buildProtos(m, plan, options, idOf) : [];
+  const order: number[] = [];
+  for (let i = 0; i < m.instances.length; i++) if (!plan || plan.protoOf[i] < 0) order.push(i);
+  const costs = order.map(i => allCosts[i]);
   // Nhiều lát nhỏ hơn số worker (×6) và lấy lát kế tiếp khi rảnh: chi phí thật mỗi instance (lọc cạnh) không tỉ lệ đúng với số đỉnh nên chia đều từ đầu bị lệch (lát chậm nhất 5.5 s so với 2 s)
   const nSlices = Math.min(costs.length, nHelpers * 6), total = costs.reduce((a, b) => a + b, 0);
   const bounds = [0];
@@ -152,7 +161,6 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
   }
   bounds.push(costs.length);
   const nS = bounds.length - 1;
-  const { idOf, names, handles, unselectable } = entityIds(m.instances);
 
   while (helpers.length < nHelpers) helpers.push(new BuildWorker());
   const results: (MeshData | undefined)[] = new Array(nS);
@@ -171,7 +179,8 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
     const lo = bounds[k], hi = bounds[k + 1], id = ++jobId;
     outstanding++;
     jobSlice.set(id, k);
-    const job: SliceJob = { id, instances: m.instances.slice(lo, hi).map(i => ({ ...i, M: Array.from(i.M.elements) })), unitMM: m.unitMM, options, base: lo, idOf };
+    const indices = order.slice(lo, hi);
+    const job: SliceJob = { id, instances: indices.map(i => ({ ...m.instances[i], M: Array.from(m.instances[i].M.elements) })), unitMM: m.unitMM, options, base: 0, idOf, indices };
     h.postMessage(job);
   };
   for (const h of helpers) {
@@ -190,7 +199,7 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
   await allDone;
   if (failed) throw failed;
   // Không nối chunk để tránh nhân đôi đỉnh bộ nhớ
-  return concatMeshData(results as MeshData[], names, handles, unselectable, options.origin);
+  return { ...concatMeshData(results as MeshData[], names, handles, unselectable, options.origin), ...(protos.length ? { protos } : {}) };
 }
 
 let keptBuffer: ArrayBuffer | null = null;
@@ -239,7 +248,7 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       if (costs && model.instances.length >= PARALLEL_MIN_INSTANCES && totalVerts >= PARALLEL_MIN_VERTS) {
         try { data = await buildParallel(model, options, costs); } catch (err) { console.warn('Dựng song song lỗi, dựng tuần tự:', err); dropHelpers(); data = null; }
       }
-      if (!data) data = buildMeshData(model, options);
+      if (!data) data = buildMeshDataInstanced(model, options);
       if (lowMemory) {
         dropHelpers();   // giải phóng bộ nhớ 2 worker phụ ngay trước khi main thread tạo buffer WebGL
         if (keptBuffer) model = null;

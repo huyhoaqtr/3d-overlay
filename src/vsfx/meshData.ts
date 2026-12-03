@@ -356,7 +356,7 @@ export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
 }
 
 /** bbox world [x0, y0, z0, x1, y1, z1] của instance (lấy mẫu ≤ ~60 đỉnh mỗi shell — đủ cho chọn ô / phân loại); null nếu không có đỉnh. */
-function instanceBox(ins: VsfxModel['instances'][number]): number[] | null {
+export function instanceBox(ins: VsfxModel['instances'][number]): number[] | null {
   const e = ins.M.elements;
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
   for (const p of ins.parts) for (const sh of p.shells) {
@@ -370,7 +370,7 @@ function instanceBox(ins: VsfxModel['instances'][number]): number[] | null {
 }
 
 /** Vật "chi tiết" (xem BuildOptions.detailSize): bbox world của instance nhỏ, hoặc mảnh dài (ống, thanh, lan can). */
-function isDetail(box: number[], size: number): boolean {
+export function isDetail(box: number[], size: number): boolean {
   const d = [box[3] - box[0], box[4] - box[1], box[5] - box[2]].sort((p, q) => q - p);
   return d[0] <= size || d[1] <= size / 8;
 }
@@ -511,20 +511,8 @@ export function computeModelOrigin(model: VsfxModel): Vec3 | undefined {
   ];
 }
 
-/** `slice`: dựng lưới cho MỘT LÁT liên tiếp của danh sách instance (dựng song song nhiều worker): `base` = chỉ số toàn cục của instance đầu lát, `idOf` = bảng id đối tượng TOÀN CỤC
- *  (tính một lần từ cả danh sách instance). Chỉ dùng cho model thường (không phải bản vẽ). */
-export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, noEdges, quantEdges, indexed, origin: optOrigin, edgeMaxTris, detailSize }: BuildOptions, slice?: { base: number; idOf: number[] }): MeshData {
-  const origin = optOrigin ?? (!slice ? computeModelOrigin(model) : undefined);
-  const [ox, oy, oz] = origin ?? [0, 0, 0];
-  const { instances, unitMM } = model;
-  const accs = new Map<string, Acc>();
-  const v = new THREE.Vector3(), c3 = new THREE.Color();
-  const { idOf, names: entities, handles, unselectable } = slice ? { idOf: slice.idOf, names: [] as string[], handles: [] as string[], unselectable: [] as number[] } : entityIds(instances);
-  const base = slice?.base ?? 0;
-  const texts: TextItem[] = [];
-  const images: ImageItem[] = [];
-
-  // Ước tính kích thước mô hình để scale độ lệch dz cho IfcSite và ngưỡng lọc cạnh siêu nhỏ theo tỉ lệ model
+/** Chiều cao mô hình + ngưỡng lọc cạnh siêu nhỏ (bình phương, đơn vị file) theo kích thước toàn model (lấy mẫu đỉnh). */
+export function modelScale(instances: VsfxModel['instances'], unitMM: number): { modelHeight: number; minEdgeLenSq: number } {
   let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity, zMin = Infinity, zMax = -Infinity;
   for (const ins of instances) {
     if (ins.paper) continue;
@@ -546,12 +534,29 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     }
   }
   const modelHeight = (zMax > zMin && isFinite(zMax) && isFinite(zMin)) ? (zMax - zMin) : 0;
-  const spanRaw = (isFinite(xMax) && isFinite(yMax) && isFinite(zMax))
-    ? Math.max(xMax - xMin, yMax - yMin, zMax - zMin)
-    : 0;
+  const spanRaw = (isFinite(xMax) && isFinite(yMax) && isFinite(zMax)) ? Math.max(xMax - xMin, yMax - yMin, zMax - zMin) : 0;
   const spanM = spanRaw * ((unitMM || 1) / 1000);
   const minEdgeM = spanM < 5 ? 0 : Math.min(0.02, spanM * 0.0003);
-  const minEdgeLenSq = minEdgeM > 0 ? ((minEdgeM * 1000) / (unitMM || 1)) ** 2 : 0;
+  return { modelHeight, minEdgeLenSq: minEdgeM > 0 ? ((minEdgeM * 1000) / (unitMM || 1)) ** 2 : 0 };
+}
+
+/** `slice`: dựng lưới cho MỘT LÁT liên tiếp của danh sách instance (dựng song song nhiều worker): `base` = chỉ số toàn cục của instance đầu lát, `idOf` = bảng id đối tượng TOÀN CỤC
+ *  (tính một lần từ cả danh sách instance). Chỉ dùng cho model thường (không phải bản vẽ). */
+export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, noEdges, quantEdges, indexed, origin: optOrigin, edgeMaxTris, detailSize, minEdgeLenSq: optMinEdge, noCells }: BuildOptions, slice?: { base: number; idOf: number[]; indices?: number[] }): MeshData {
+  const origin = optOrigin ?? (!slice ? computeModelOrigin(model) : undefined);
+  const [ox, oy, oz] = origin ?? [0, 0, 0];
+  const { instances, unitMM } = model;
+  const accs = new Map<string, Acc>();
+  const v = new THREE.Vector3(), c3 = new THREE.Color();
+  const { idOf, names: entities, handles, unselectable } = slice ? { idOf: slice.idOf, names: [] as string[], handles: [] as string[], unselectable: [] as number[] } : entityIds(instances);
+  const base = slice?.base ?? 0;
+  const texts: TextItem[] = [];
+  const images: ImageItem[] = [];
+
+  // Ước tính kích thước mô hình để scale độ lệch dz cho IfcSite và ngưỡng lọc cạnh siêu nhỏ theo tỉ lệ model
+  const scale = modelScale(instances, unitMM);
+  const modelHeight = scale.modelHeight;
+  const minEdgeLenSq = optMinEdge ?? scale.minEdgeLenSq;
 
   // vùng XY của mô hình (shell lưới, không tính chú thích) — dùng để nhận ra đường lưới mang ma trận bậy trong mặt bằng
   let planBounds: number[] | null = null;
@@ -627,7 +632,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   }
 
   instances.forEach((ins, li) => {
-    const ii = li + base;
+    const ii = slice?.indices ? slice.indices[li] : li + base;
     // file bản vẽ: trang giấy vẽ nguyên; nội dung viewport = bản sao mô hình của view chiếu lên giấy; còn lại bỏ
     let view: SheetView | undefined, M = ins.M;
     if (model.sheet && !ins.paper) {
@@ -677,7 +682,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     //  - Vật LỚN (cạnh dài nhất của bbox > nửa ô: tường / ống / dầm chạy dài, sàn, mái) vào chunk riêng 'L' của ô: hình cầu bao của chunk
     //    ô thường không bị chúng kéo phình ra cả chục mét (khiến ô gần như luôn bị coi là trong khung nhìn), chunk 'L' thì ôm sát các vật lớn đó.
     let cellKey = '';
-    if (!view && !model.sheet && !model.plan) {
+    if (!view && !model.sheet && !model.plan && !noCells) {
       const SPATIAL_CELL_SIZE = 16000 / (unitMM || 1); // 16m theo đơn vị file
       const box = instanceBox(ins);
       if (box) {
@@ -1164,8 +1169,12 @@ function quantizeChunk(c: MeshChunk) {
 /** Danh sách ArrayBuffer cần chuyển giao (transfer) khi gửi MeshData qua postMessage. */
 export function meshDataTransferables(data: MeshData): ArrayBuffer[] {
   const out = new Set<ArrayBuffer>();
-  for (const c of data.chunks)
-    for (const a of [c.positions, c.normals, c.colors, c.edges, c.edgesQ, c.positionsQ, c.ranges, c.indices, c.triRanges]) if (a) out.add(a.buffer as ArrayBuffer);
+  const add = (c: MeshChunk) => { for (const a of [c.positions, c.normals, c.colors, c.edges, c.edgesQ, c.positionsQ, c.ranges, c.indices, c.triRanges]) if (a) out.add(a.buffer as ArrayBuffer); };
+  for (const c of data.chunks) add(c);
+  for (const p of data.protos ?? []) {
+    for (const c of p.parts) add(c);
+    for (const g of p.groups) { out.add(g.matrices.buffer as ArrayBuffer); out.add(g.entityIds.buffer as ArrayBuffer); }
+  }
   return [...out];
 }
 

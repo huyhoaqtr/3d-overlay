@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree, MeshBVH } from 'three-mesh-bvh';
 import { RANGE_STRIDE } from './types';
-import type { ChunkKind, ImageItem, MeshData, TextItem } from './types';
+import type { ChunkKind, ImageItem, MeshChunk, MeshData, TextItem } from './types';
 
 // Raycast tăng tốc bằng BVH (mesh chưa có cây thì three tự rơi về duyệt từng tam giác).
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -69,9 +69,13 @@ export interface Batch {
   meshEmpty?: boolean;
   linesEmpty?: boolean;
   ranges: PartRange[];
+  /** part của mẫu lặp: đoạn duy nhất (cả part) */
+  range?: PartRange;
   bvh: boolean;
   /** chunk "chi tiết" (vật nhỏ / mảnh): có thể tạm ẩn khi đang điều hướng nếu khung nhìn vượt ngân sách (updateDetail) */
   detail?: boolean;
+  /** part của mẫu lặp: hộp bao local [x0,y0,z0,x1,y1,z1] (tính lazy) */
+  localBox?: number[];
 }
 
 function decodeInto(q: Int16Array, box: number[], start: number, count: number, out: Float32Array, outOff: number) {
@@ -106,9 +110,157 @@ export function copyPosRange(b: Batch, vStart: number, vCount: number, dst: Floa
   else dst.set(b.positions.subarray(vStart * 3, (vStart + vCount) * 3), dstOff);
 }
 
+/** Một nhóm instance của mẫu lặp (instancing): mỗi part của mẫu một InstancedMesh + một LineSegments instanced, tất cả dùng CHUNG buffer ma trận. */
+export interface InstGroup {
+  /** part của mẫu (toạ độ LOCAL của mẫu, không nén; dùng chung giữa các nhóm của cùng mẫu) — không nằm trong `batches` */
+  parts: Batch[];
+  meshes: THREE.InstancedMesh[];
+  lines: THREE.LineSegments[];
+  /** ma trận đang vẽ (ẩn = toàn 0, bung = gốc + offset) */
+  attr: THREE.InstancedBufferAttribute;
+  /** ma trận gốc (local mẫu -> toạ độ chunk) */
+  orig: Float32Array;
+  entityIds: Uint32Array;
+  detail?: boolean;
+  /** cầu bao (toạ độ chunk) của cả nhóm ở vị trí gốc */
+  sphere: THREE.Sphere;
+  /** mọi instance đều đang ẩn -> tắt hẳn draw call */
+  empty?: boolean;
+}
+
+/** Đoạn hình học của một entity: đoạn trong batch nướng, hoặc (có `inst`) cả part của mẫu đặt bằng ma trận instance `inst.index` của nhóm. */
 export interface EntityPart {
   batch: Batch;
   range: PartRange;
+  inst?: { group: InstGroup; index: number };
+}
+
+const _pm = new THREE.Matrix4();
+/** Ma trận GỐC (chưa ẩn / bung) của instance (dùng chung một Matrix4 tạm), hoặc null với đoạn nướng. */
+export function partMatrix(p: EntityPart, out: THREE.Matrix4 = _pm): THREE.Matrix4 | null {
+  return p.inst ? out.fromArray(p.inst.group.orig, p.inst.index * 16) : null;
+}
+function xformInPlace(a: Float32Array, from: number, to: number, m: THREE.Matrix4) {
+  const e = m.elements;
+  for (let i = from; i < to; i += 3) {
+    const x = a[i], y = a[i + 1], z = a[i + 2];
+    a[i] = e[0] * x + e[4] * y + e[8] * z + e[12];
+    a[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+    a[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+  }
+}
+/** Số đỉnh tam giác (không index) của đoạn. */
+export function triVertCount(range: PartRange): number {
+  return range.iCount ?? range.vCount;
+}
+/** Chép đỉnh các tam giác (không index, hệ `model.group`) của đoạn vào `dst` từ `offset` (số float). Đoạn instance đã nhân ma trận gốc. */
+export function copyPartTris(p: EntityPart, dst: Float32Array, offset: number) {
+  const { batch, range } = p;
+  if (range.iCount === undefined || !batch.vIndex) copyPosRange(batch, range.vStart, range.vCount, dst, offset);
+  else {
+    const idx = batch.vIndexOrig ?? batch.vIndex;
+    const iStart = range.iStart!, iCount = range.iCount;
+    if (batch.posQ && batch.box) {
+      const q = batch.posQ, b = batch.box, sx = b[3] / 32767, sy = b[4] / 32767, sz = b[5] / 32767;
+      for (let k = 0; k < iCount; k++) {
+        const vi = idx[iStart + k] * 3, o = offset + k * 3;
+        dst[o] = q[vi] * sx + b[0]; dst[o + 1] = q[vi + 1] * sy + b[1]; dst[o + 2] = q[vi + 2] * sz + b[2];
+      }
+    } else {
+      const ps = batch.positions;
+      for (let k = 0; k < iCount; k++) {
+        const vi = idx[iStart + k] * 3, o = offset + k * 3;
+        dst[o] = ps[vi]; dst[o + 1] = ps[vi + 1]; dst[o + 2] = ps[vi + 2];
+      }
+    }
+  }
+  const m = partMatrix(p);
+  if (m) xformInPlace(dst, offset, offset + triVertCount(range) * 3, m);
+}
+/** Tam giác (không index, hệ `model.group`) của đoạn, cộng thêm offset bung nếu có. */
+export function partTris(p: EntityPart, off?: [number, number, number] | null): Float32Array {
+  const out = new Float32Array(triVertCount(p.range) * 3);
+  copyPartTris(p, out, 0);
+  if (off) for (let i = 0; i < out.length; i += 3) { out[i] += off[0]; out[i + 1] += off[1]; out[i + 2] += off[2]; }
+  return out;
+}
+/** Chép toạ độ cạnh (hệ `model.group`) của đoạn vào `dst`. */
+export function copyPartEdges(p: EntityPart, dst: Float32Array, offset: number) {
+  copyEdgeRange(p.batch, p.range.eStart, p.range.eCount, dst, offset);
+  const m = partMatrix(p);
+  if (m) xformInPlace(dst, offset, offset + p.range.eCount * 3, m);
+}
+/** Đỉnh mặt (hệ `model.group`) của đoạn — với batch indexed là các đỉnh riêng của đoạn. Có thể là view vào buffer gốc: KHÔNG ghi vào. */
+export function partVerts(p: EntityPart): Float32Array {
+  const m = partMatrix(p);
+  const v = posRange(p.batch, p.range.vStart, p.range.vCount);
+  if (!m) return v;
+  const out = v.slice();
+  xformInPlace(out, 0, out.length, m);
+  return out;
+}
+/** Toạ độ cạnh (hệ `model.group`) của đoạn. Có thể là view vào buffer gốc: KHÔNG ghi vào. */
+export function partEdges(p: EntityPart): Float32Array {
+  const m = partMatrix(p);
+  const v = edgeRange(p.batch, p.range.eStart, p.range.eCount);
+  if (!m) return v;
+  const out = v.slice();
+  xformInPlace(out, 0, out.length, m);
+  return out;
+}
+
+/** Hộp bao (hệ chunk / local mẫu) của một đoạn nướng — đọc min/max thẳng trên Int16 khi nén. */
+function rangeBox(batch: Batch, range: PartRange, mn: number[], mx: number[]) {
+  const useV = batch.kind !== 'wire' && range.vCount > 0;
+  const q = useV ? batch.posQ : batch.edgeQ;
+  const from = (useV ? range.vStart : range.eStart) * 3;
+  const to = from + (useV ? range.vCount : range.eCount) * 3;
+  if (q && batch.box) {
+    let qx0 = 32767, qy0 = 32767, qz0 = 32767, qx1 = -32768, qy1 = -32768, qz1 = -32768;
+    for (let i = from; i < to; i += 3) {
+      const x = q[i], y = q[i + 1], z = q[i + 2];
+      if (x < qx0) qx0 = x; if (x > qx1) qx1 = x;
+      if (y < qy0) qy0 = y; if (y > qy1) qy1 = y;
+      if (z < qz0) qz0 = z; if (z > qz1) qz1 = z;
+    }
+    if (qx0 > qx1) return;
+    const b = batch.box;
+    const x0 = (qx0 / 32767) * b[3] + b[0], x1 = (qx1 / 32767) * b[3] + b[0];
+    const y0 = (qy0 / 32767) * b[4] + b[1], y1 = (qy1 / 32767) * b[4] + b[1];
+    const z0 = (qz0 / 32767) * b[5] + b[2], z1 = (qz1 / 32767) * b[5] + b[2];
+    if (x0 < mn[0]) mn[0] = x0; if (x1 > mx[0]) mx[0] = x1;
+    if (y0 < mn[1]) mn[1] = y0; if (y1 > mx[1]) mx[1] = y1;
+    if (z0 < mn[2]) mn[2] = z0; if (z1 > mx[2]) mx[2] = z1;
+  } else {
+    const arr = useV ? batch.positions : batch.edgePositions;
+    for (let i = from; i < to; i += 3) {
+      const x = arr[i], y = arr[i + 1], z = arr[i + 2];
+      if (x < mn[0]) mn[0] = x; if (x > mx[0]) mx[0] = x;
+      if (y < mn[1]) mn[1] = y; if (y > mx[1]) mx[1] = y;
+      if (z < mn[2]) mn[2] = z; if (z > mx[2]) mx[2] = z;
+    }
+  }
+}
+const _bmn = [0, 0, 0], _bmx = [0, 0, 0];
+/** Mở rộng hộp [mn, mx] (hệ `model.group`, vị trí gốc) bởi đoạn `p`. Đoạn instance: 8 góc hộp local của part mẫu qua ma trận instance. */
+export function expandPartBox(p: EntityPart, mn: number[], mx: number[]) {
+  const m = partMatrix(p);
+  if (!m) { rangeBox(p.batch, p.range, mn, mx); return; }
+  const b = p.batch;
+  if (!b.localBox) {
+    _bmn[0] = _bmn[1] = _bmn[2] = Infinity; _bmx[0] = _bmx[1] = _bmx[2] = -Infinity;
+    rangeBox(b, p.range, _bmn, _bmx);
+    b.localBox = [..._bmn, ..._bmx];
+  }
+  const lb = b.localBox, e = m.elements;
+  if (!(lb[0] <= lb[3])) return;
+  for (let c = 0; c < 8; c++) {
+    const x = c & 1 ? lb[3] : lb[0], y = c & 2 ? lb[4] : lb[1], z = c & 4 ? lb[5] : lb[2];
+    const wx = e[0] * x + e[4] * y + e[8] * z + e[12], wy = e[1] * x + e[5] * y + e[9] * z + e[13], wz = e[2] * x + e[6] * y + e[10] * z + e[14];
+    if (wx < mn[0]) mn[0] = wx; if (wx > mx[0]) mx[0] = wx;
+    if (wy < mn[1]) mn[1] = wy; if (wy > mx[1]) mx[1] = wy;
+    if (wz < mn[2]) mn[2] = wz; if (wz > mx[2]) mx[2] = wz;
+  }
 }
 
 /* Scene dựng từ MeshData: số draw call = số vật liệu. Giữ bảng entity -> các đoạn để chọn/ẩn/cô lập
@@ -149,8 +301,10 @@ export class SceneModel {
       return wireVertexMat;
     };
 
-    const getMat = (kind: string, color: number, opacity: number): THREE.Material => {
-      const key = kind === 'faceCol' ? kind : `${kind}:${color}:${opacity}`;
+    // inst = vật liệu riêng cho InstancedMesh: three dựng biến thể shader instancing theo đối tượng, dùng chung một vật liệu cho cả mesh thường lẫn instanced
+    // thì mỗi lần đổi loại đối tượng phải đổi program (chậm) — tách vật liệu cho mỗi loại.
+    const getMat = (kind: string, color: number, opacity: number, inst = false): THREE.Material => {
+      const key = (kind === 'faceCol' ? kind : `${kind}:${color}:${opacity}`) + (inst ? ':i' : '');
       let m = mats.get(key);
       if (!m) {
         if (kind === 'glass' && (data.sheet || data.plan)) {   // bản vẽ: kính tô phẳng xanh nhạt (màu meshData đã đặt), không chiếu sáng
@@ -220,6 +374,50 @@ export class SceneModel {
       this.batches.push(batch);
       this.group.add(mesh, lines);
     }
+    if (data.protos?.length) {
+      // Cạnh instanced: LineSegments + InstancedBufferGeometry, đọc thuộc tính instanceMatrix của đối tượng (WebGLBindingStates) khi bật USE_INSTANCING
+      const instEdge = edgeMat.clone(), instGlassEdge = glassEdge.clone();
+      instEdge.defines = { USE_INSTANCING: '' }; instGlassEdge.defines = { USE_INSTANCING: '' };
+      this.instEdgeMat = instEdge; this.instGlassEdgeMat = instGlassEdge;
+      this.mats.push(instEdge, instGlassEdge);
+      for (const pc of data.protos) {
+        const parts = pc.parts.map(c => protoBatch(c));
+        for (const pg of pc.groups) {
+          const n = pg.entityIds.length;
+          const attr = new THREE.InstancedBufferAttribute(pg.matrices.slice(), 16);
+          const g: InstGroup = { parts, meshes: [], lines: [], attr, orig: pg.matrices, entityIds: pg.entityIds, detail: pg.detail, sphere: new THREE.Sphere() };
+          const box = new THREE.Box3();
+          for (const pb of parts) {
+            const im = new THREE.InstancedMesh(pb.mesh.geometry, getMat(pb.kind, pb.mesh.userData.color, pb.opacity, true), n);
+            im.instanceMatrix = attr;
+            im.computeBoundingSphere(); im.computeBoundingBox();
+            if (pb.kind === 'glass') im.renderOrder = 1;
+            box.union(im.boundingBox!);
+            const lg = new THREE.InstancedBufferGeometry();
+            lg.setAttribute('position', pb.lines.geometry.getAttribute('position'));
+            lg.instanceCount = n;
+            lg.boundingSphere = im.boundingSphere!.clone();
+            lg.boundingBox = im.boundingBox!.clone();
+            const ln = new THREE.LineSegments(lg, pb.kind === 'glass' ? instGlassEdge : instEdge);
+            (ln as unknown as { instanceMatrix: THREE.InstancedBufferAttribute }).instanceMatrix = attr;
+            ln.name = 'edges';
+            ln.raycast = () => {};
+            if (!pb.range!.eCount) ln.visible = false;
+            g.meshes.push(im); g.lines.push(ln);
+            this.instMeshOf.set(im, g);
+            this.group.add(im, ln);
+          }
+          box.getBoundingSphere(g.sphere);
+          for (let i = 0; i < n; i++) {
+            const id = pg.entityIds[i];
+            let list = this.parts.get(id);
+            if (!list) this.parts.set(id, list = []);
+            for (const pb of parts) list.push({ batch: pb, range: pb.range!, inst: { group: g, index: i } });
+          }
+          this.instGroups.push(g);
+        }
+      }
+    }
     this.addTexts(data.texts);
     this.addImages(data.images ?? []);
     if (data.origin) {
@@ -232,6 +430,12 @@ export class SceneModel {
 
   private textures: THREE.Texture[] = [];
   private textMeshes = new Map<number, THREE.Mesh[]>();
+  /** các nhóm instance của mẫu lặp (instancing) */
+  readonly instGroups: InstGroup[] = [];
+  /** InstancedMesh -> nhóm của nó (tra khi raycast) */
+  readonly instMeshOf = new Map<THREE.Object3D, InstGroup>();
+  private instEdgeMat: THREE.LineBasicMaterial | null = null;
+  private instGlassEdgeMat: THREE.LineBasicMaterial | null = null;
 
   /** Ảnh bitmap của file bản vẽ (logo khung tên): mỗi ảnh một mặt phẳng dán DataTexture. Dữ liệu BGR 24-bit, hàng đầu tiên = hàng DƯỚI CÙNG
    *  (đúng quy ước hàng đầu của texture WebGL, không cần lật); đổi sang RGBA, bỏ phần căn 4 byte cuối mỗi hàng. */
@@ -338,13 +542,13 @@ export class SceneModel {
   private edgesOn = true;
   private interacting = false;
   /** chunk chi tiết đang tạm ẩn (chỉ trong lúc điều hướng) */
-  private droppedDetail = new Set<Batch>();
+  private droppedDetail = new Set<Batch | InstGroup>();
   private detailCheckedAt = 0;
   private readonly _frustum = new THREE.Frustum();
   private readonly _pv = new THREE.Matrix4();
   private readonly _sphere = new THREE.Sphere();
   /** model có chunk "chi tiết" -> có thể giảm tải khi điều hướng */
-  get hasDetail(): boolean { return this.batches.some(b => b.detail); }
+  get hasDetail(): boolean { return this.batches.some(b => b.detail) || this.instGroups.some(g => g.detail); }
 
   /** Ngân sách khi điều hướng: tổng tam giác + đoạn cạnh của các chunk TRONG khung nhìn. Đo trên laptop (MP14-CTD…_250619.vsfx): ~27 FPS khi xoay
    *  với ~21 triệu tam giác + ~1 triệu cạnh không phải chi tiết -> 8 triệu giữ dư địa; dưới ngân sách thì không ẩn gì. */
@@ -378,7 +582,7 @@ export class SceneModel {
     this._frustum.setFromProjectionMatrix(this._pv);
     const eye = camera.getWorldPosition(new THREE.Vector3());
     let load = 0;
-    const cand: { b: Batch; d: number; cost: number }[] = [];
+    const cand: { b: Batch | InstGroup; d: number; cost: number }[] = [];
     for (const b of this.batches) {
       const obj = b.kind === 'wire' ? b.lines : b.mesh, g = obj.geometry;
       if (!g.boundingSphere) continue;
@@ -387,14 +591,28 @@ export class SceneModel {
       const cost = this.costOf(b);
       if (b.detail) cand.push({ b, d: this._sphere.center.distanceTo(eye) - this._sphere.radius, cost }); else load += cost;
     }
+    for (const g of this.instGroups) {
+      if (g.empty) continue;
+      this._sphere.copy(g.sphere).applyMatrix4(this.group.matrixWorld);
+      if (!this._frustum.intersectsSphere(this._sphere)) continue;
+      const cost = this.instCost(g);
+      if (g.detail) cand.push({ b: g, d: this._sphere.center.distanceTo(eye) - this._sphere.radius, cost }); else load += cost;
+    }
     cand.sort((p, q) => p.d - q.d);
-    const drop = new Set<Batch>();
+    const drop = new Set<Batch | InstGroup>();
     for (const c of cand) { if (load + c.cost <= SceneModel.DETAIL_BUDGET) load += c.cost; else drop.add(c.b); }
     let same = drop.size === this.droppedDetail.size;
     if (same) for (const b of drop) if (!this.droppedDetail.has(b)) { same = false; break; }
     if (same) return;
     this.droppedDetail = drop;
     this.applyVisibility();
+  }
+
+  /** tải của nhóm instance = (tam giác + đoạn cạnh của mẫu) × số instance */
+  private instCost(g: InstGroup): number {
+    let n = 0;
+    for (const pb of g.parts) n += triVertCount(pb.range!) / 3 + (this.edgesOn ? pb.range!.eCount / 2 : 0);
+    return n * g.entityIds.length;
   }
 
   private costOf(b: Batch): number {
@@ -416,6 +634,11 @@ export class SceneModel {
       b.mesh.visible = !off && !b.meshEmpty;
       b.lines.visible = this.edgesOn && !off && !b.linesEmpty;   // cạnh giữ nguyên khi điều hướng, chỉ ẩn theo chunk chi tiết đang ẩn
     }
+    for (const g of this.instGroups) {
+      const on = !drop?.has(g) && !g.empty;
+      for (const m of g.meshes) m.visible = on;
+      g.lines.forEach((l, k) => { l.visible = on && this.edgesOn && g.parts[k].range!.eCount > 0; });
+    }
   }
 
   /** Điều chỉnh độ mờ cạnh theo khoảng cách zoom để tránh bệt đen khi nhìn xa hoặc cạnh dày đặc. */
@@ -423,6 +646,8 @@ export class SceneModel {
     if (Math.abs(this.edgeMat.opacity - opacity) > 0.01) {
       this.edgeMat.opacity = opacity;
       this.glassEdgeMat.opacity = opacity * 0.65;
+      if (this.instEdgeMat) this.instEdgeMat.opacity = opacity;
+      if (this.instGlassEdgeMat) this.instGlassEdgeMat.opacity = opacity * 0.65;
     }
   }
 
@@ -481,8 +706,9 @@ export class SceneModel {
   }
 
   /** Ghi 0 (ẩn) / chỉ số gốc (hiện) vào `vIndex` — bố cục gốc, chỉ BVH / chọn đọc. Phần VẼ dựng lại trong `compactDraw`. */
-  private mask(entity: number, visible: boolean, dirty: Set<Batch>) {
-    for (const { batch, range } of this.parts.get(entity) ?? []) {
+  private mask(entity: number, visible: boolean, dirty: Set<Batch | InstGroup>) {
+    for (const { batch, range, inst } of this.parts.get(entity) ?? []) {
+      if (inst) { dirty.add(inst.group); this.writeInstance(inst.group, inst.index); continue; }   // instance: ma trận 0 (ẩn) / gốc (hiện)
       dirty.add(batch);
       if (batch.kind === 'wire') continue;   // đường kiểu 05 không có mặt
       this.ensureIndex(batch);
@@ -552,16 +778,31 @@ export class SceneModel {
     b.linesEmpty = n === 0;
   }
 
-  private flushDraw(dirty: Set<Batch>) {
+  private flushDraw(dirty: Set<Batch | InstGroup>) {
     if (!dirty.size) return;
-    for (const b of dirty) this.compactDraw(b);
+    for (const b of dirty) {
+      if (!('attr' in b)) { this.compactDraw(b); continue; }
+      b.attr.needsUpdate = true;
+      let any = false;
+      for (const id of b.entityIds) if (!this.hidden.has(id)) { any = true; break; }
+      b.empty = !any;
+    }
     this.applyVisibility();
   }
 
+  /** Ghi ma trận đang vẽ của instance `i`: 0 nếu đối tượng ẩn, không thì ma trận gốc + offset bung hiện tại. */
+  private writeInstance(g: InstGroup, i: number) {
+    const a = g.attr.array as Float32Array, o = i * 16, id = g.entityIds[i];
+    if (this.hidden.has(id)) { a.fill(0, o, o + 16); return; }
+    for (let k = 0; k < 16; k++) a[o + k] = g.orig[o + k];
+    const f = this.explodeApplied, v = f ? this.explodeVec?.get(id) : undefined;
+    if (v) { a[o + 12] += v[0] * f; a[o + 13] += v[1] * f; a[o + 14] += v[2] * f; }
+  }
+
   /** `dirty`: gom batch cần dựng lại index vẽ (gọi hàng loạt); bỏ trống thì dựng lại ngay. */
-  setVisible(entity: number, visible: boolean, dirty?: Set<Batch>) {
+  setVisible(entity: number, visible: boolean, dirty?: Set<Batch | InstGroup>) {
     if (visible === !this.hidden.has(entity)) return;
-    const own = dirty ?? new Set<Batch>();
+    const own = dirty ?? new Set<Batch | InstGroup>();
     if (visible) this.hidden.delete(entity); else this.hidden.add(entity);
     this.mask(entity, visible, own);
     const tm = this.textMeshes.get(entity);
@@ -570,7 +811,7 @@ export class SceneModel {
   }
 
   hide(entities: Iterable<number>) {
-    const dirty = new Set<Batch>();
+    const dirty = new Set<Batch | InstGroup>();
     for (const e of entities) this.setVisible(e, false, dirty);
     this.flushDraw(dirty);
   }
@@ -578,13 +819,13 @@ export class SceneModel {
   /** Chỉ giữ lại các entity này, ẩn mọi entity khác. */
   isolate(keep: ReadonlySet<number>) {
     const allIds = new Set<number>([...this.parts.keys(), ...this.textMeshes.keys()]);
-    const dirty = new Set<Batch>();
+    const dirty = new Set<Batch | InstGroup>();
     for (const id of allIds) this.setVisible(id, keep.has(id), dirty);
     this.flushDraw(dirty);
   }
 
   showAll() {
-    const dirty = new Set<Batch>();
+    const dirty = new Set<Batch | InstGroup>();
     for (const id of [...this.hidden]) this.setVisible(id, true, dirty);
     this.flushDraw(dirty);
   }
@@ -595,7 +836,7 @@ export class SceneModel {
 
   setHiddenIds(ids: number[]) {
     const want = new Set(ids);
-    const dirty = new Set<Batch>();
+    const dirty = new Set<Batch | InstGroup>();
     for (const id of [...this.hidden]) if (!want.has(id)) this.setVisible(id, true, dirty);
     for (const id of want) if (!this.hidden.has(id)) this.setVisible(id, false, dirty);
     this.flushDraw(dirty);
@@ -630,39 +871,10 @@ export class SceneModel {
   private computeExplodeVectors(): Map<number, [number, number, number]> {
     const centers = new Map<number, [number, number, number]>();
     const gmn = [Infinity, Infinity, Infinity], gmx = [-Infinity, -Infinity, -Infinity];
+    const mn = [0, 0, 0], mx = [0, 0, 0];
     for (const [id, parts] of this.parts) {
-      const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-      for (const { batch, range } of parts) {
-        const useV = range.vCount > 0;
-        const q = useV ? batch.posQ : batch.edgeQ;
-        const from = (useV ? range.vStart : range.eStart) * 3;
-        const to = from + (useV ? range.vCount : range.eCount) * 3;
-        if (q && batch.box) {
-          let qx0 = 32767, qy0 = 32767, qz0 = 32767, qx1 = -32768, qy1 = -32768, qz1 = -32768;
-          for (let i = from; i < to; i += 3) {
-            const x = q[i], y = q[i + 1], z = q[i + 2];
-            if (x < qx0) qx0 = x; if (x > qx1) qx1 = x;
-            if (y < qy0) qy0 = y; if (y > qy1) qy1 = y;
-            if (z < qz0) qz0 = z; if (z > qz1) qz1 = z;
-          }
-          if (qx0 <= qx1) {
-            const b = batch.box;
-            const x0 = (qx0 / 32767) * b[3] + b[0], x1 = (qx1 / 32767) * b[3] + b[0];
-            const y0 = (qy0 / 32767) * b[4] + b[1], y1 = (qy1 / 32767) * b[4] + b[1];
-            const z0 = (qz0 / 32767) * b[5] + b[2], z1 = (qz1 / 32767) * b[5] + b[2];
-            if (x0 < mn[0]) mn[0] = x0; if (x1 > mx[0]) mx[0] = x1;
-            if (y0 < mn[1]) mn[1] = y0; if (y1 > mx[1]) mx[1] = y1;
-            if (z0 < mn[2]) mn[2] = z0; if (z1 > mx[2]) mx[2] = z1;
-          }
-        } else {
-          const arr = useV ? batch.positions : batch.edgePositions;
-          for (let i = from; i < to; i += 3) for (let d = 0; d < 3; d++) {
-            const x = arr[i + d];
-            if (x < mn[d]) mn[d] = x;
-            if (x > mx[d]) mx[d] = x;
-          }
-        }
-      }
+      mn[0] = mn[1] = mn[2] = Infinity; mx[0] = mx[1] = mx[2] = -Infinity;
+      for (const p of parts) expandPartBox(p, mn, mx);
       if (mn[0] > mx[0]) continue;
       centers.set(id, [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2]);
       for (let d = 0; d < 3; d++) { gmn[d] = Math.min(gmn[d], mn[d]); gmx[d] = Math.max(gmx[d], mx[d]); }
@@ -777,6 +989,12 @@ export class SceneModel {
         b.mesh.frustumCulled = f === 0;
         b.lines.frustumCulled = f === 0;
       }
+      // mẫu lặp: dời phần tịnh tiến của ma trận từng instance (CPU, 16 float mỗi instance)
+      for (const g of this.instGroups) {
+        for (let i = 0; i < g.entityIds.length; i++) this.writeInstance(g, i);
+        g.attr.needsUpdate = true;
+        for (const o of [...g.meshes, ...g.lines]) o.frustumCulled = f === 0;
+      }
       return true;
     }
 
@@ -824,8 +1042,24 @@ export class SceneModel {
 
   private static _sphere = new THREE.Sphere();
 
+  /** BVH cho hình học mẫu lặp (nhỏ: dựng hết một lần) — InstancedMesh.raycast gọi Mesh.raycast (acceleratedRaycast) trên geometry mẫu cho từng instance. */
+  private protoBvh = false;
+  ensureProtoBvh() {
+    if (this.protoBvh) return;
+    this.protoBvh = true;
+    const seen = new Set<Batch>();
+    for (const g of this.instGroups) for (const pb of g.parts) {
+      if (seen.has(pb) || pb.kind === 'wire') continue;
+      seen.add(pb);
+      (pb.mesh.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree =
+        new MeshBVH(pb.mesh.geometry, { indirect: true, maxDepth: 60, verbose: false } as ConstructorParameters<typeof MeshBVH>[1]);
+      pb.bvh = true;
+    }
+  }
+
   /** Bảo đảm các batch giao tia `ray` (hoặc toàn bộ nếu không truyền `ray`) đã có BVH trước khi raycast. */
   ensureBvh(ray?: THREE.Ray) {
+    this.ensureProtoBvh();
     for (const b of this.batches) {
       if (b.bvh || b.kind === 'wire') continue;
       if (ray && !this.explodeApplied) {
@@ -865,6 +1099,18 @@ export class SceneModel {
       b.mesh.geometry.dispose();
       b.lines.geometry.dispose();
     }
+    const seen = new Set<Batch>();
+    for (const g of this.instGroups) {
+      for (const l of g.lines) l.geometry.dispose();
+      for (const m of g.meshes) m.dispose();
+      for (const pb of g.parts) {
+        if (seen.has(pb)) continue;
+        seen.add(pb);
+        (pb.mesh.geometry as THREE.BufferGeometry & { disposeBoundsTree(): void }).disposeBoundsTree();
+        pb.mesh.geometry.dispose();
+        pb.lines.geometry.dispose();
+      }
+    }
     for (const list of this.textMeshes.values()) {
       for (const m of list) m.geometry.dispose();
     }
@@ -873,6 +1119,23 @@ export class SceneModel {
     this.textures.forEach(t => t.dispose());
     this.group.clear();
   }
+}
+
+/** Part của mẫu lặp: hình học LOCAL (không nén) dùng chung cho mọi InstancedMesh của mẫu; mesh/lines không thêm vào scene (chỉ giữ geometry + BVH). */
+function protoBatch(c: MeshChunk): Batch {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(c.positions, 3));
+  if (c.normals.length) g.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));
+  if (c.colors) g.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, !(c.colors instanceof Float32Array)));
+  if (c.indices) g.setIndex(new THREE.BufferAttribute(c.indices, 1));
+  g.computeBoundingSphere();
+  const eg = new THREE.BufferGeometry();
+  eg.setAttribute('position', new THREE.BufferAttribute(c.edges, 3));
+  const mesh = new THREE.Mesh(g);
+  mesh.userData.color = c.color;
+  const vN = c.positions.length / 3;
+  const range: PartRange = { entity: -1, vStart: 0, vCount: vN, eStart: 0, eCount: c.edges.length / 3, ...(c.indices ? { iStart: 0, iCount: c.indices.length } : {}) };
+  return { kind: c.kind, opacity: c.opacity, mesh, lines: new THREE.LineSegments(eg), positions: c.positions, edgePositions: c.edges, posQ: null, edgeQ: null, box: null, vIndex: c.indices ?? null, eIndex: null, ranges: [range], range, bvh: false };
 }
 
 function iota(n: number): Uint32Array {

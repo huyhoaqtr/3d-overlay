@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { edgeRange, posRange } from '../vsfx/buildScene';
+import { partEdges, partVerts } from '../vsfx/buildScene';
 import { applyCameraRange, flatFit } from './cameraUtils';
 import type { ViewerContext } from './types';
 
@@ -29,11 +29,9 @@ function selectionBox(c: ViewerContext): THREE.Box3 {
     for (const id of l.selection.selectedIds) {
       const off = l.model.explodeOffset(id);
       const ox = off ? off[0] : 0, oy = off ? off[1] : 0, oz = off ? off[2] : 0;
-      for (const { batch, range } of l.model.parts.get(id) ?? []) {
-        const wire = batch.kind === 'wire' || range.vCount === 0;
-        const arr = wire
-          ? edgeRange(batch, range.eStart, range.eCount)
-          : posRange(batch, range.vStart, range.vCount);
+      for (const part of l.model.parts.get(id) ?? []) {
+        const wire = part.batch.kind === 'wire' || part.range.vCount === 0;
+        const arr = wire ? partEdges(part) : partVerts(part);
         for (let i = 0; i < arr.length; i += 3) {
           local.expandByPoint(v.set(arr[i] + ox, arr[i + 1] + oy, arr[i + 2] + oz));
         }
