@@ -7,8 +7,7 @@
 //   POST /jobs {fileId, outputFormat, parameters} -> tạo job convert ("geometry" -> .vsfx, "properties")
 import type { Viewpoint } from '../types/viewpoint';
 
-// Cấu hình đọc từ public/oda.config.json. api_host + token KHÔNG nằm ở client:
-// request đi qua proxy (Vite dev: /oda-api, Vercel: /api/oda) và proxy gắn Authorization.
+// Cấu hình đọc từ public/oda.config.json (host + token lấy từ .env, xem bên dưới).
 
 export interface OdaConfig {
   /** Lọc theo đuôi file gốc (vd ["vsfx"]); rỗng = lấy mọi file đã có geometry */
@@ -41,8 +40,12 @@ interface OdaModel {
   geometry?: string[];
 }
 
-// Dev: proxy của Vite. Build/Vercel: Edge function api/oda.ts. Cả hai gắn token phía server.
-const API_BASE = import.meta.env.DEV ? '/oda-api' : '/api/oda';
+// Dev: đi qua proxy của Vite (tránh CORS + COEP require-corp). Build: gọi thẳng host ODA.
+// Host + token lấy từ .env (VITE_ODA_API_HOST / VITE_ODA_TOKEN) — nằm trong bundle nên dùng token quyền hạn chế.
+const API_BASE = import.meta.env.DEV
+  ? '/oda-api'
+  : String(import.meta.env.VITE_ODA_API_HOST ?? '').replace(/\/+$/, '');
+const API_TOKEN = String(import.meta.env.VITE_ODA_TOKEN ?? '');
 
 let configPromise: Promise<OdaConfig> | null = null;
 
@@ -60,7 +63,10 @@ export function loadOdaConfig(): Promise<OdaConfig> {
 }
 
 async function odaFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const r = await fetch(`${API_BASE}${path}`, init);
+  if (!API_BASE || !API_TOKEN) throw new Error('Thiếu VITE_ODA_API_HOST hoặc VITE_ODA_TOKEN trong .env');
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', API_TOKEN);
+  const r = await fetch(`${API_BASE}${path}`, { ...init, headers });
   if (!r.ok) {
     let detail = '';
     try { detail = (await r.text()).slice(0, 200); } catch { /* ignore */ }
@@ -226,7 +232,9 @@ export async function uploadOdaFile(
 ): Promise<string> {
   const id = await new Promise<string>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    if (!API_BASE || !API_TOKEN) { reject(new Error('Thiếu VITE_ODA_API_HOST hoặc VITE_ODA_TOKEN trong .env')); return; }
     xhr.open('POST', `${API_BASE}/files`, true);
+    xhr.setRequestHeader('Authorization', API_TOKEN);
     xhr.upload.onprogress = e => onProgress?.(e.lengthComputable ? e.loaded / e.total : 0);
     xhr.onerror = () => reject(new Error('Lỗi mạng khi tải lên'));
     xhr.onabort = () => reject(new DOMException('Đã huỷ', 'AbortError'));

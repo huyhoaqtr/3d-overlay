@@ -2,15 +2,14 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig(({ mode }) => {
-// api_host của Open Cloud Server (ODA) lấy từ .env (ODA_API_HOST) -> proxy /oda-api khi chạy dev
-const env = loadEnv(mode, ".", "ODA_");
-const odaHost = env.ODA_API_HOST ? env.ODA_API_HOST.replace(/\/+$/, "") : null;
+// api_host của Open Cloud Server (ODA) lấy từ .env (VITE_ODA_API_HOST) -> proxy /oda-api khi chạy dev
+const env = loadEnv(mode, ".", "VITE_");
+const odaHost = env.VITE_ODA_API_HOST ? env.VITE_ODA_API_HOST.replace(/\/+$/, "") : null;
 const odaProxy = odaHost
   ? {
       "/oda-api": {
         target: odaHost,
         changeOrigin: true,
-        headers: { Authorization: env.ODA_TOKEN ?? "" }, // token chỉ nằm ở server dev, không vào bundle
         rewrite: (p: string) => p.replace(/^\/oda-api/, ""),
       },
     }

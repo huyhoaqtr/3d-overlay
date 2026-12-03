@@ -1,3 +1,0 @@
-{
-  "rewrites": [{ "source": "/api/oda/:path*", "destination": "/api/oda" }]
-}
