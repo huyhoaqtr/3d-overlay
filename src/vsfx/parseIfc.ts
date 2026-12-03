@@ -161,6 +161,8 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
   };
   const defs = new Map<number, Part[]>(), instances: Instance[] = [], blocks: number[] = [];
   let xi = 0, skipped = 0, lastM: THREE.Matrix4 | null = null, lastGroup = -1;
+  /** header có tên nhưng không có hình học (IfcStairFlight, IfcSlab… của Snowdon Towers IFC4x3): hình học nằm trong thân block ngay sau -> lấy tên này */
+  let pendingName: TopEntity | null = null;
   for (const e of top) {
     const parts = e.parts.filter(pt => pt.shells.length);
     if (e.insert) {
@@ -173,9 +175,23 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
       }
       continue;
     }
-    if (!parts.length) continue;
+    if (!parts.length) { if (e.name && !isSub(e.name)) pendingName = e; continue; }
     const owner = e.ni >= 0 ? nodes[e.ni].owner : modelOwner;
     if (owner !== modelOwner && e.name === '') {
+      // Thân block có ma trận RIÊNG ở cuối phạm vi (Snowdon Towers IFC4x3: mọi cầu thang/sàn/tường… nằm trong block, mỗi thân mang ma trận đặt world):
+      // dùng ma trận đó. Trước đây luôn mượn ma trận của entity có hình học đứng trước (thường là một IfcMember) -> cả khối dời/xoay sai chỗ.
+      let own: THREE.Matrix4 | null = null;
+      for (let k = lastLE(xfs, e.p - 1, x => x.off) + 1; k < xfs.length && xfs[k].off < e.end; k++) own = xfs[k].M;
+      if (own) {
+        const named = pendingName;
+        pendingName = null;
+        const group = instances.length;
+        const name = named?.name ?? '(block)';
+        markWindowGlass(parts, name);
+        instances.push({ parts, M: own, name, group, handle: named ? nodeHandleAfter(named.p) : nodeHandleAfter(e.p) });
+        lastM = own; lastGroup = group;
+        continue;
+      }
       if (!lastM) { skipped += parts.reduce((a, pt) => a + pt.shells.length, 0); continue; }
       // thân block là một phần của entity model-space liền trước (bảng extents gộp chung bbox) -> cùng nhóm chọn
       markWindowGlass(parts, instances[lastGroup]?.name ?? '');
@@ -188,6 +204,7 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     for (let k = xi; k < xfs.length && xfs[k].off < e.end; k++) M = xfs[k].M;
     lastM = M ?? new THREE.Matrix4();
     lastGroup = instances.length;
+    pendingName = null;
     markWindowGlass(parts, e.name);
     instances.push({ parts, M: lastM, name: e.name, group: lastGroup, handle: nodeHandleAfter(e.p) });
   }

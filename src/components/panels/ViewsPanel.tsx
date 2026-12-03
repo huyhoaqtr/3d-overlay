@@ -225,7 +225,6 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
           <div className="view-item-row selected" title={`Mô hình mở từ máy: ${localName}`}>
             <Cube3DIcon size={16} className="item-icon" />
             <span className="item-title">{localName}</span>
-            <span className="active-badge">Từ máy</span>
           </div>
         </div>
       )}
@@ -270,7 +269,6 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                   >
                     <Cube3DIcon size={16} className="item-icon" />
                     <span className="item-title">{sample}</span>
-                    {isActive && <span className="active-badge">Active</span>}
                     {!ready && (
                       <div className="status-line">
                         <span className={`status-chip ${state}`}>

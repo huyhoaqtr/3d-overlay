@@ -984,7 +984,6 @@ body,
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
 }
 
 .drawer-empty-state {
