@@ -99,6 +99,30 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       const l = c.layers.get(key);
       if (l) selection.selectIn(l, id);
     },
+    selectEntities: (key, ids) => {
+      const c = getCtx();
+      if (!c) return;
+      const l = c.layers.get(key);
+      if (l) selection.selectManyIn(l, ids);
+    },
+    hideEntities: (key, ids) => {
+      const c = getCtx();
+      if (!c) return;
+      const l = c.layers.get(key);
+      if (!l) return;
+      l.model.hide(ids);
+      selection.reportHidden();
+      c.invalidate();
+    },
+    showEntities: (key, ids) => {
+      const c = getCtx();
+      if (!c) return;
+      const l = c.layers.get(key);
+      if (!l) return;
+      l.model.show(ids);
+      selection.reportHidden();
+      c.invalidate();
+    },
     applyViewpoint: (vp, unitMM) => {
       const c = getCtx();
       if (!c) return;

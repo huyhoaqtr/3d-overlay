@@ -45,6 +45,9 @@ export interface ViewerHandle {
   stepView?(dir: 'up' | 'down' | 'left' | 'right'): void;
   rollView?(dir: 'ccw' | 'cw'): void;
   selectEntity?(key: number, entityId: number): void;
+  selectEntities?(key: number, entityIds: number[]): void;
+  hideEntities?(key: number, entityIds: number[]): void;
+  showEntities?(key: number, entityIds: number[]): void;
   applyViewpoint?(vp: Viewpoint, unitMM?: number): void;
   captureViewpoint?(description?: string): Viewpoint | null;
   getCameraSnapshot?(): CameraSnapshot | null;

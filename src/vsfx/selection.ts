@@ -30,6 +30,8 @@ export interface SelectionInfo {
   file?: string;
   /** số lượng đối tượng đang chọn (> 1 khi chọn nhiều) */
   count?: number;
+  /** danh sách handle của tất cả đối tượng đang chọn */
+  handles?: string[];
 }
 
 export interface SelectionCallbacks {
@@ -581,6 +583,7 @@ export class SelectionController {
     const count = this.selected.size;
     const firstId = this.selected.values().next().value!;
     const raw = this.model.entityNames[firstId] ?? '';
+    const handles = [...this.selected].map(id => this.model.entityHandles[id] ?? `#${id}`);
     return {
       id: firstId,
       handle: count > 1 ? `${count} đối tượng` : (this.model.entityHandles[firstId] ?? `#${firstId}`),
@@ -588,6 +591,7 @@ export class SelectionController {
       triangles: tris,
       lines: segs,
       size: tris || segs ? [0, 1, 2].map(d => (mx[d] - mn[d]) * this.unitScale) as Vec3 : [0, 0, 0],
+      handles,
       ...(count > 1 ? { count } : {}),
     };
   }

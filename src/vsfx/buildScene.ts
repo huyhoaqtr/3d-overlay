@@ -942,6 +942,12 @@ export class SceneModel {
     this.flushDraw(dirty);
   }
 
+  show(entities: Iterable<number>) {
+    const dirty = new Set<Batch | InstGroup>();
+    for (const e of entities) this.setVisible(e, true, dirty);
+    this.flushDraw(dirty);
+  }
+
   /** Chỉ giữ lại các entity này, ẩn mọi entity khác. */
   isolate(keep: ReadonlySet<number>) {
     const allIds = new Set<number>([...this.parts.keys(), ...this.textMeshes.keys()]);
