@@ -355,19 +355,23 @@ export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
   return thin((hi - lo) * unitMM);
 }
 
-/** Vật "chi tiết" (xem BuildOptions.detailSize): bbox world của instance nhỏ, hoặc mảnh dài (ống, thanh, lan can). */
-function isDetail(ins: VsfxModel['instances'][number], size: number): boolean {
+/** bbox world [x0, y0, z0, x1, y1, z1] của instance (lấy mẫu ≤ ~60 đỉnh mỗi shell — đủ cho chọn ô / phân loại); null nếu không có đỉnh. */
+function instanceBox(ins: VsfxModel['instances'][number]): number[] | null {
   const e = ins.M.elements;
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
   for (const p of ins.parts) for (const sh of p.shells) {
     const v = sh.verts, step = Math.max(3, Math.floor(v.length / 60) * 3);
     for (let k = 0; k + 2 < v.length; k += step) {
-      const x = e[0] * v[k] + e[4] * v[k + 1] + e[8] * v[k + 2], y = e[1] * v[k] + e[5] * v[k + 1] + e[9] * v[k + 2], z = e[2] * v[k] + e[6] * v[k + 1] + e[10] * v[k + 2];
+      const x = e[0] * v[k] + e[4] * v[k + 1] + e[8] * v[k + 2] + e[12], y = e[1] * v[k] + e[5] * v[k + 1] + e[9] * v[k + 2] + e[13], z = e[2] * v[k] + e[6] * v[k + 1] + e[10] * v[k + 2] + e[14];
       if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
     }
   }
-  if (!(x1 >= x0)) return false;
-  const d = [x1 - x0, y1 - y0, z1 - z0].sort((p, q) => q - p);
+  return x1 >= x0 ? [x0, y0, z0, x1, y1, z1] : null;
+}
+
+/** Vật "chi tiết" (xem BuildOptions.detailSize): bbox world của instance nhỏ, hoặc mảnh dài (ống, thanh, lan can). */
+function isDetail(box: number[], size: number): boolean {
+  const d = [box[3] - box[0], box[4] - box[1], box[5] - box[2]].sort((p, q) => q - p);
   return d[0] <= size || d[1] <= size / 8;
 }
 
@@ -668,24 +672,22 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     const id = idOf[ii];
 
     // Phân cụm không gian (Spatial Grid Cell) cho mô hình 3D (không áp cho bản vẽ 2D):
-    // Chia không gian thành các ô ~16m để Three.js Frustum Culling loại bỏ mạnh các vùng ngoài tầm nhìn khi zoom/pan
+    // Chia không gian thành các ô ~16m để Three.js Frustum Culling loại bỏ mạnh các vùng ngoài tầm nhìn khi zoom/pan.
+    //  - Ô chọn theo TÂM bbox của instance (trước đây theo đỉnh đầu tiên: vật dài rơi vào ô ở một đầu của nó).
+    //  - Vật LỚN (cạnh dài nhất của bbox > nửa ô: tường / ống / dầm chạy dài, sàn, mái) vào chunk riêng 'L' của ô: hình cầu bao của chunk
+    //    ô thường không bị chúng kéo phình ra cả chục mét (khiến ô gần như luôn bị coi là trong khung nhìn), chunk 'L' thì ôm sát các vật lớn đó.
     let cellKey = '';
     if (!view && !model.sheet && !model.plan) {
       const SPATIAL_CELL_SIZE = 16000 / (unitMM || 1); // 16m theo đơn vị file
-      const me = ins.M.elements;
-      let lx = 0, ly = 0, lz = 0;
-      if (ins.parts.length && ins.parts[0].shells.length && ins.parts[0].shells[0].verts.length >= 3) {
-        const v0 = ins.parts[0].shells[0].verts;
-        lx = v0[0]; ly = v0[1]; lz = v0[2];
-      }
-      const wx = me[0] * lx + me[4] * ly + me[8] * lz + me[12] - ox;
-      const wy = me[1] * lx + me[5] * ly + me[9] * lz + me[13] - oy;
-      const wz = me[2] * lx + me[6] * ly + me[10] * lz + me[14] - oz;
-      const gx = Math.floor(wx / SPATIAL_CELL_SIZE);
-      const gy = Math.floor(wy / SPATIAL_CELL_SIZE);
-      const gz = Math.floor(wz / SPATIAL_CELL_SIZE);
-      cellKey = `${gx}_${gy}_${gz}`;
-      if (detailSize && isDetail(ins, detailSize)) cellKey += 'd';
+      const box = instanceBox(ins);
+      if (box) {
+        const gx = Math.floor(((box[0] + box[3]) / 2 - ox) / SPATIAL_CELL_SIZE);
+        const gy = Math.floor(((box[1] + box[4]) / 2 - oy) / SPATIAL_CELL_SIZE);
+        const gz = Math.floor(((box[2] + box[5]) / 2 - oz) / SPATIAL_CELL_SIZE);
+        cellKey = `${gx}_${gy}_${gz}`;
+        if (Math.max(box[3] - box[0], box[4] - box[1], box[5] - box[2]) > SPATIAL_CELL_SIZE / 2) cellKey += 'L';
+        if (detailSize && isDetail(box, detailSize)) cellKey += 'd';   // 'd' luôn ở cuối (xem `detail` bên dưới)
+      } else cellKey = '0_0_0';
     }
     const detail = cellKey.endsWith('d');
 
