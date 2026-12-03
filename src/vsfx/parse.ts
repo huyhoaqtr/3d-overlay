@@ -1,9 +1,11 @@
 /* Chọn nhánh parser theo biến thể file:
  *   - IFC (ODA sinh từ IFC2x3/IFC4): có marker node 40 10 11 … 72   -> parseIfc
+ *   - OdTv xuất từ Navisworks (.nwd/.nwc): node 40 00 11 … 7C          -> parseNwd
  *   - OdTv (ODA Visualize xuất từ Revit): không có marker trên         -> parseTv */
 import { scanCircles, scanImages, scanLines, scanShells, scanTexts } from './scan';
 import { parseIfc, scanIfcNodes } from './parseIfc';
 import { parseTv } from './parseTv';
+import { looksLikeNwd, parseNwd } from './parseNwd';
 import type { ModelSummary, VsfxModel } from './types';
 
 export function parseRaw(raw: Uint8Array): VsfxModel {
@@ -11,6 +13,7 @@ export function parseRaw(raw: Uint8Array): VsfxModel {
   const nodes = scanIfcNodes(raw);
   // Đường gấp khúc (kiểu 05) chỉ nhận cho nhánh OdTv/Revit; nhánh IFC giữ nguyên (không file IFC mẫu nào có).
   if (nodes.length) return parseIfc(raw, shells, nodes);
+  if (looksLikeNwd(raw)) return parseNwd(raw, shells);   // xuất từ Navisworks: cây node / ma trận / màu khác hẳn Revit
   const texts = scanTexts(raw);   // file bản vẽ (nhiều chữ): nhận cả đường không có bản ghi màu (đường lưới/kích thước)
   const sheetLike = texts.length >= 50;
   return parseTv(raw, [...shells, ...scanLines(raw, sheetLike), ...scanCircles(raw), ...texts, ...(sheetLike ? scanImages(raw) : [])].sort((a, b) => a.off - b.off));

@@ -97,7 +97,7 @@ export interface SheetView {
   crop: [number, number, number, number];
 }
 
-export type VsfxFormat = 'IFC' | 'OdTv (Revit)';
+export type VsfxFormat = 'IFC' | 'OdTv (Revit)' | 'OdTv (Navisworks)';
 
 export interface VsfxModel {
   format: VsfxFormat;
@@ -162,6 +162,8 @@ export interface MeshChunk {
   edges: Float32Array;
   /** ô không gian (spatial grid cell) để Three.js Frustum Culling hoạt động hiệu quả khi zoom/pan */
   cell?: string;
+  /** chunk "chi tiết" (vật nhỏ / mảnh: ống, phụ kiện, sprinkler…) của model rất lớn: tạm ẩn khi đang xoay/pan/zoom (xem BuildOptions.detailSize) */
+  detail?: boolean;
   /** Nén (chỉ khi BuildOptions.quantEdges, không áp cho 'wire'): toạ độ lưu Int16 chuẩn hoá [-1,1] quanh tâm/nửa-kích-thước `box` = [cx,cy,cz,hx,hy,hz] của bbox đỉnh chunk
    *  (cạnh và mặt dùng CHUNG lưới lượng tử nên khớp nhau). `edgesQ` thay `edges` (rỗng); `positionsQ` thay `positions` (rỗng) — trừ kính (pháp tuyến + trong suốt: giữ Float32). Nửa RAM (CPU + GPU) */
   box?: number[];
@@ -232,6 +234,11 @@ export type BuildOptions = Pick<ViewOptions, 'glass' | 'debugColors'> & {
   indexed?: boolean;
   /** toạ độ gốc dời RTC (Relative to Center) dùng chung cho mọi lát khi dựng song song */
   origin?: Vec3;
+  /** model rất lớn: chỉ dựng cạnh cho shell có ≤ số tam giác này (lưới cong chia dày — ống, cột có góc lượn — không vẽ cạnh: vừa là nét nhiễu vừa tốn
+   *  hàng phút CPU); cạnh tính riêng từng shell */
+  edgeMaxTris?: number;
+  /** model rất lớn: instance có cạnh lớn nhất của bbox ≤ detailSize, hoặc tiết diện (cạnh lớn thứ hai) ≤ detailSize / 8 (đơn vị file) vào chunk `detail` */
+  detailSize?: number;
 };
 
 /** `download` do UI phát ra (tải file từ server); 3 stage còn lại do worker phát ra */

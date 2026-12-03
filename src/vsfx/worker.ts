@@ -1,11 +1,12 @@
 /* Web Worker: giải nén + parse .vsfx và dựng lưới, để main thread (UI, render) không bị chặn.
  * Model đầy đủ (shell, ma trận…) ở lại trong worker; main thread chỉ nhận tóm tắt và MeshData
  * (các Float32Array được chuyển giao, không sao chép). */
-import { readStream } from './container';
+import { blockList, readStream } from './container';
 import * as THREE from 'three';
 import { parseRaw, summarize } from './parse';
 import { parseIfc } from './parseIfc';
 import { parseTv } from './parseTv';
+import { looksLikeNwd, parseNwd } from './parseNwd';
 import { scanShells } from './scan';
 import { isLowMemoryDevice } from './device';
 import { buildMeshData, computeModelOrigin, concatMeshData, entityIds, meshDataTransferables } from './meshData';
@@ -54,6 +55,8 @@ async function parseParallel(raw: Uint8Array): Promise<VsfxModel | null> {
   const shared = typeof SharedArrayBuffer !== 'undefined' && raw.buffer instanceof SharedArrayBuffer;
   if (raw.length < PARSE_PARALLEL_MIN || (!shared && (lowMemory || raw.length > COPY_MAX))) return null;
   const ifc = looksLikeIfc(raw);
+  // Navisworks: chỉ 3 lượt quét (lưới, node, đường) — các lượt quét Revit/IFC không dùng tới; chạy thẳng ở đây
+  if (!ifc && looksLikeNwd(raw)) return parseNwd(raw, scanShells(raw));
   // IFC: 3 nhóm quét. OdTv/Revit (file_1: 13 lượt quét độc lập, ~7.3 s tuần tự): 4 nhóm cân nhau ~1.2–2 s — chữ/đường/vòng tròn; ma trận + tên phần tử + đơn vị; bản ghi + phần tử + màu; vật liệu + dò marker IFC.
   const tasks: ScanTask[] = ifc ? ['nodesXfs', 'entUnit', 'srcExt'] : ['tvText', 'tvXfm', 'tvRecs', 'tvMats'];
   while (scanHelpers.length < tasks.length) scanHelpers.push(new ScanWorker());
@@ -81,6 +84,44 @@ async function parseParallel(raw: Uint8Array): Promise<VsfxModel | null> {
   });
 }
 
+/* Giải nén SONG SONG (MP14-CTD…_250619.vsfx: 43 804 block, luồng 2.87 GB — một luồng mất ~32 s vì inflate tốn CPU ~0.7 ms/block):
+ * chép file nén vào SharedArrayBuffer, chia dải block cho các worker phụ, mỗi worker ghi thẳng block i vào vị trí i × 64 KB của luồng dùng chung.
+ * Chỉ khi trang cô lập chéo nguồn, không phải máy ít RAM, file đủ lớn; block nào không đúng 64 KB (trừ block cuối) -> trả null để giải nén tuần tự như cũ. */
+const INFLATE_PARALLEL_MIN = 2000;   // số block (~128 MB giải nén)
+async function readStreamParallel(buffer: ArrayBuffer): Promise<Uint8Array | null> {
+  const canShare = typeof SharedArrayBuffer !== 'undefined' && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
+  if (!canShare || lowMemory) return null;
+  const blocks = blockList(buffer);
+  if (blocks.length < INFLATE_PARALLEL_MIN) return null;
+  const cores = (self as unknown as { navigator?: { hardwareConcurrency?: number } }).navigator?.hardwareConcurrency ?? 4;
+  const n = Math.max(2, Math.min(6, cores - 1));
+  const src = new Uint8Array(new SharedArrayBuffer(buffer.byteLength));
+  src.set(new Uint8Array(buffer));
+  const dst = new Uint8Array(new SharedArrayBuffer(blocks.length * 65536));
+  const bl = new Int32Array(new SharedArrayBuffer(blocks.length * 8));
+  blocks.forEach(([o, cl], i) => { bl[i * 2] = o; bl[i * 2 + 1] = cl; });
+  while (scanHelpers.length < n) scanHelpers.push(new ScanWorker());
+  const step = Math.ceil(blocks.length / n);
+  let res: ScanResult[];
+  try { res = await Promise.all(Array.from({ length: n }, (_, k) => runScan(scanHelpers[k], { task: 'inflate', raw: src, dst, blocks: bl, from: k * step, to: Math.min(blocks.length, (k + 1) * step) }))); }
+  finally { dropScanHelpers(); }   // trả ngay heap của các worker phụ + bản sao file nén (máy 16 GB chỉ còn ~2 GB trống khi luồng 2.87 GB đã giải nén — giữ lại làm bước parse nghẽn RAM)
+  let total = 0, i = 0;
+  for (const r of res) for (const len of r.lens ?? []) {
+    if (len > 65536 || (len !== 65536 && i !== blocks.length - 1)) return null;
+    total += len; i++;
+  }
+  return i === blocks.length ? dst.subarray(0, total) : null;
+}
+
+function runScan(h: Worker, job: Omit<ScanJob, 'id'>): Promise<ScanResult> {
+  return new Promise<ScanResult>((resolve, reject) => {
+    const id = ++scanJobId;
+    h.onmessage = (e: MessageEvent<ScanResult>) => { if (e.data.id !== id) return; if (e.data.error) reject(new Error(e.data.error)); else resolve(e.data); };
+    h.onerror = ev => reject(new Error(ev.message || 'worker quét lỗi'));
+    h.postMessage({ ...job, id });
+  });
+}
+
 function dropScanHelpers() { for (const h of scanHelpers) h.terminate(); scanHelpers.length = 0; }
 
 /* Dựng lưới SONG SONG cho model lớn (file_14: 79 000 instance, 7.7 triệu tam giác, ~22 s tuần tự): chia danh sách instance thành các lát liên tiếp có tổng số đỉnh gần bằng nhau,
@@ -90,6 +131,8 @@ interface SliceReply { id: number; data?: MeshData; error?: string }
 const helpers: Worker[] = [];
 let jobId = 0;
 const PARALLEL_MIN_VERTS = 400_000, PARALLEL_MIN_INSTANCES = 1000;
+/** ngưỡng "model rất lớn" (tổng số đỉnh shell) — xem chỗ đặt edgeMaxTris / detailSize */
+const HEAVY_VERTS = 12_000_000;
 
 const modelCosts = (m: VsfxModel) => m.instances.map(i => i.parts.reduce((a, p) => a + p.shells.reduce((b, s) => b + s.verts.length / 3, 0), 0));
 
@@ -153,7 +196,9 @@ async function buildParallel(m: VsfxModel, options: BuildOptions, costs: number[
 let keptBuffer: ArrayBuffer | null = null;
 
 async function loadModel(buffer: ArrayBuffer, id: number): Promise<VsfxModel> {
-  const raw = await readStream(buffer);
+  let raw: Uint8Array | null = null;
+  try { raw = await readStreamParallel(buffer); } catch (err) { console.warn('Giải nén song song lỗi, giải nén tuần tự:', err); dropScanHelpers(); }
+  raw ??= await readStream(buffer);
   post({ type: 'progress', id, stage: 'parse' });
   let parsed: VsfxModel | null = null;
   try { parsed = await parseParallel(raw); } catch (err) { console.warn('Phân tích song song lỗi, phân tích tuần tự:', err); dropScanHelpers(); }
@@ -181,6 +226,11 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       let options: BuildOptions = !model.sheet && !model.plan
         ? { ...req.options, quantEdges: true, indexed: true }
         : req.options;
+      // Model RẤT lớn (MP14-CTD…_250619.vsfx: 37 triệu tam giác, 26 triệu đỉnh): chỉ dựng cạnh cho shell đơn giản (≤ 256 tam giác) — bước mesh 384 s -> ~30 s.
+      if (totalVerts >= HEAVY_VERTS && !options.noEdges) options = { ...options, edgeMaxTris: 256 };
+      // Tách vật nhỏ/mảnh vào chunk "chi tiết" cho MỌI model có đơn vị; ẩn hay không do ngân sách khung nhìn khi điều hướng (SceneModel.updateDetail).
+      // Không rõ đơn vị (unitMM rỗng/0) -> không tách: ngưỡng 2 m không quy đổi được, đoán sai (vd. mm thay vì feet) sẽ coi gần hết model là chi tiết.
+      if (model.unitMM && !model.sheet && !model.plan) options = { ...options, detailSize: 2000 / model.unitMM };
       if (!options.origin && !model.sheet && !model.plan) {
         const origin = computeModelOrigin(model);
         if (origin) options = { ...options, origin };

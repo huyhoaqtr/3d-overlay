@@ -4,6 +4,7 @@ import { scanEntities, scanIfcNodes } from './parseIfc';
 import { scanCircles, scanExtents, scanImages, scanLines, scanSourceRecords, scanTexts, scanTransforms } from './scan';
 import { scanColors, scanElementNames, scanElements, scanMaterials, scanMaterialUse, scanRecords } from './parseTv';
 import { detectUnitMM } from './units';
+import { inflate } from './container';
 import type { ScanJob, ScanResult } from './messages';
 
 interface WorkerScope {
@@ -12,10 +13,20 @@ interface WorkerScope {
 }
 const scope = self as unknown as WorkerScope;
 
-scope.onmessage = (e: MessageEvent<ScanJob>) => {
+scope.onmessage = async (e: MessageEvent<ScanJob>) => {
   const { id, task, raw } = e.data;
   try {
     switch (task) {
+      case 'inflate': {   // giải nén song song (xem readStreamParallel trong worker.ts): ghi thẳng vào luồng dùng chung; slice() chép khối nén ra bộ đệm thường vì Blob/DecompressionStream không nhận SharedArrayBuffer
+        const { dst, blocks, from = 0, to = 0 } = e.data, lens = new Int32Array(to - from), W = 16;
+        for (let i = from; i < to; i += W) {
+          const end = Math.min(to, i + W);
+          const outs = await Promise.all(Array.from({ length: end - i }, (_, k) => inflate(raw.slice(blocks![(i + k) * 2], blocks![(i + k) * 2] + blocks![(i + k) * 2 + 1]))));
+          outs.forEach((o, k) => { lens[i + k - from] = o.length; if (o.length <= 65536) dst!.set(o, (i + k) * 65536); });
+        }
+        scope.postMessage({ id, task, lens });
+        break;
+      }
       case 'nodesXfs': {
         const nodes = scanIfcNodes(raw), xfs: number[] = [];   // mỗi ma trận: off + 16 số (Matrix4.elements)
         if (nodes.length) scanTransforms(raw, nodes[0].off - 2000, (off, M) => { xfs.push(off, ...M.elements); });

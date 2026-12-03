@@ -300,9 +300,12 @@ export function pruneCoplanarEdgesFast(pos: Float32Array, edges: Float32Array): 
 /** Thay `new THREE.EdgesGeometry(g, thresholdAngle)` cho mảng tam giác rời (3 đỉnh/tam giác, không index): cùng thuật toán và cùng thứ tự đầu ra
  *  (cạnh có anh em đồng hướng ngược theo thứ tự tam giác, rồi các cạnh lẻ theo thứ tự chèn), nhưng khoá đỉnh/cạnh là số nguyên trong bảng băm mở thay vì chuỗi
  *  `"${x},${y},${z}_…"` (EdgesGeometry của three chiếm ~85% thời gian dựng lưới file_14: 7.7 triệu tam giác -> 57 s). Đỉnh được gộp theo toạ độ làm tròn 1e-4 như bản gốc. */
-export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25): { all: Float32Array; split: number } {
+/** `sepHard`: đưa cạnh gấp THẬT (hai pháp tuyến đều khác 0 và |cos| < cos ngưỡng − 1e-3) lên đầu, trả số float của chúng ở `hard`; các cạnh gấp còn lại
+ *  (hai mặt gần như ngược chiều — mặt hai lớp — hoặc kề tam giác suy biến) xếp sau, trước cạnh lẻ. Bước lọc T-junction luôn giữ nguyên cạnh gấp thật nên
+ *  edgesPruned bỏ chúng khỏi bước lọc. Không đặt cờ: thứ tự như cũ, hard = 0. */
+export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25, sepHard = false): { all: Float32Array; split: number; hard: number } {
   const nV = pos.length / 3, nT = (nV / 3) | 0;
-  if (!nT) return { all: new Float32Array(0), split: 0 };
+  if (!nT) return { all: new Float32Array(0), split: 0, hard: 0 };
   const thr = Math.cos(thresholdAngle * Math.PI / 180);
   const pow2 = (n: number) => { let c = 16; while (c < n) c <<= 1; return c; };
 
@@ -328,6 +331,8 @@ export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25): { al
   const nrm = new Float64Array(nT * 3);
   const out = new Float32Array(nT * 18);
   let no = 0;
+  const hardThr = thr - 1e-3;
+  let soft = new Float32Array(sepHard ? 96 : 0), ns = 0;
   const find = (a: number, b: number): number => {   // vị trí khoá (a, b) hoặc −1 − (ô trống đầu tiên)
     let h = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663)) & emask;
     for (;;) {
@@ -352,10 +357,17 @@ export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25): { al
       const rev = find(b, a);
       if (rev >= 0 && est[rev] === 1) {
         const m = etri[rev] * 3;
-        if (nx * nrm[m] + ny * nrm[m + 1] + nz * nrm[m + 2] <= thr) {
+        const dot = nx * nrm[m] + ny * nrm[m + 1] + nz * nrm[m + 2];
+        if (dot <= thr) {
           const p = o + j * 3, q = o + jn * 3;
-          out[no++] = pos[p]; out[no++] = pos[p + 1]; out[no++] = pos[p + 2];
-          out[no++] = pos[q]; out[no++] = pos[q + 1]; out[no++] = pos[q + 2];
+          if (sepHard && !(dot > -hardThr && dot < hardThr && l2 > 0 && (nrm[m] || nrm[m + 1] || nrm[m + 2]))) {
+            if (ns + 6 > soft.length) { const g = new Float32Array(soft.length * 2 + 6); g.set(soft); soft = g; }
+            soft[ns++] = pos[p]; soft[ns++] = pos[p + 1]; soft[ns++] = pos[p + 2];
+            soft[ns++] = pos[q]; soft[ns++] = pos[q + 1]; soft[ns++] = pos[q + 2];
+          } else {
+            out[no++] = pos[p]; out[no++] = pos[p + 1]; out[no++] = pos[p + 2];
+            out[no++] = pos[q]; out[no++] = pos[q + 1]; out[no++] = pos[q + 2];
+          }
         }
         est[rev] = 2;
       } else {
@@ -364,10 +376,22 @@ export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25): { al
           const h = -1 - f;
           ea[h] = a; eb[h] = b; est[h] = 1; ei0[h] = i0 + j; ei1[h] = i0 + jn; etri[h] = t;
           order[nOrder++] = h;
+        } else if (sepHard && est[f] === 1) {
+          // Cạnh chung CÙNG chiều = hai tam giác kề quấn ngược nhau (lưới xuất từ Navisworks: dải tam giác quấn xen kẽ — cột thép 1 420 tam giác cho 1 424
+          // "cạnh biên" giả). So pháp tuyến theo |cos| (một mặt bị lật) như cặp ngược chiều: mặt liền thì bỏ, gấp thật thì giữ như cạnh gấp.
+          const m = etri[f] * 3, dot = Math.abs(nx * nrm[m] + ny * nrm[m + 1] + nz * nrm[m + 2]);
+          if (dot <= thr && l2 > 0 && (nrm[m] || nrm[m + 1] || nrm[m + 2])) {
+            const p = o + j * 3, q = o + jn * 3;
+            out[no++] = pos[p]; out[no++] = pos[p + 1]; out[no++] = pos[p + 2];
+            out[no++] = pos[q]; out[no++] = pos[q + 1]; out[no++] = pos[q + 2];
+          }
+          est[f] = 2;
         }
       }
     }
   }
+  const hard = sepHard ? no : 0;
+  if (ns) { out.set(soft.subarray(0, ns), no); no += ns; }
   const split = no;   // [0, split): cạnh gấp (có anh em); [split, no): cạnh lẻ (biên) — chỉ cạnh lẻ mới có thể là cạnh thừa do T-junction
   // cạnh lẻ còn lại theo thứ tự chèn
   for (let k = 0; k < nOrder; k++) {
@@ -377,5 +401,5 @@ export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25): { al
     out[no++] = pos[p]; out[no++] = pos[p + 1]; out[no++] = pos[p + 2];
     out[no++] = pos[q]; out[no++] = pos[q + 1]; out[no++] = pos[q + 2];
   }
-  return { all: out.slice(0, no), split };
+  return { all: out.slice(0, no), split, hard };
 }

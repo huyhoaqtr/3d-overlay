@@ -263,7 +263,17 @@ export function triangulateShell(sh: Shell): number[] {
  * màu xanh (B > R + 40) VÀ tấm mỏng (chiều nhỏ nhất ≤ 30 mm, chiều thứ hai ≥ 200 mm). */
 /** Cạnh của lưới tam giác rời = EdgesGeometry (góc 25°) rồi lọc cạnh thừa do T-junction; kết quả giống từng số với bản dùng THREE.EdgesGeometry + pruneCoplanarEdges (đã so trên hàng nghìn shell). */
 export function edgesPruned(pos: Float32Array): Float32Array {
-  return pruneCoplanarEdgesFast(pos, edgesFromTriangles(pos, 25).all);
+  // Cạnh gấp THẬT (hai mặt lệch > 25°, không ngược chiều) chạm suốt chiều dài đoạn nên bước lọc T-junction luôn giữ nguyên -> không đưa vào bước lọc.
+  // Kết quả như cũ nhưng nhanh hơn nhiều với lưới cong chia dày (cột thép có góc lượn, ống — MP14-CTD-…_250619.vsfx 37 triệu tam giác: lọc mọi cạnh
+  // mất ~6 phút CPU vì tam giác dài mảnh phủ hàng chục ô lưới không gian).
+  const { all, hard } = edgesFromTriangles(pos, 25, true);
+  if (hard >= all.length) return all;
+  const rest = pruneCoplanarEdgesFast(pos, all.subarray(hard));
+  if (!hard) return rest;
+  const out = new Float32Array(hard + rest.length);
+  out.set(all.subarray(0, hard));
+  out.set(rest, hard);
+  return out;
 }
 
 /** Kính trắng nằm trong khung (cửa sổ IFC dạng INSERT như factory.vsfx: `OdIfcRepresentationMap`, mọi shell cùng màu ffffff/dcdcdc nên
@@ -345,8 +355,25 @@ export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
   return thin((hi - lo) * unitMM);
 }
 
+/** Vật "chi tiết" (xem BuildOptions.detailSize): bbox world của instance nhỏ, hoặc mảnh dài (ống, thanh, lan can). */
+function isDetail(ins: VsfxModel['instances'][number], size: number): boolean {
+  const e = ins.M.elements;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const p of ins.parts) for (const sh of p.shells) {
+    const v = sh.verts, step = Math.max(3, Math.floor(v.length / 60) * 3);
+    for (let k = 0; k + 2 < v.length; k += step) {
+      const x = e[0] * v[k] + e[4] * v[k + 1] + e[8] * v[k + 2], y = e[1] * v[k] + e[5] * v[k + 1] + e[9] * v[k + 2], z = e[2] * v[k] + e[6] * v[k + 1] + e[10] * v[k + 2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+  }
+  if (!(x1 >= x0)) return false;
+  const d = [x1 - x0, y1 - y0, z1 - z0].sort((p, q) => q - p);
+  return d[0] <= size || d[1] <= size / 8;
+}
+
 interface Acc {
   cell?: string;
+  detail?: boolean;
   kind: ChunkKind;
   color: number;
   opacity: number;
@@ -483,7 +510,7 @@ export function computeModelOrigin(model: VsfxModel): Vec3 | undefined {
 
 /** `slice`: dựng lưới cho MỘT LÁT liên tiếp của danh sách instance (dựng song song nhiều worker): `base` = chỉ số toàn cục của instance đầu lát, `idOf` = bảng id đối tượng TOÀN CỤC
  *  (tính một lần từ cả danh sách instance). Chỉ dùng cho model thường (không phải bản vẽ). */
-export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, noEdges, quantEdges, indexed, origin: optOrigin }: BuildOptions, slice?: { base: number; idOf: number[] }): MeshData {
+export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, noEdges, quantEdges, indexed, origin: optOrigin, edgeMaxTris, detailSize }: BuildOptions, slice?: { base: number; idOf: number[] }): MeshData {
   const origin = optOrigin ?? (!slice ? computeModelOrigin(model) : undefined);
   const [ox, oy, oz] = origin ?? [0, 0, 0];
   const { instances, unitMM } = model;
@@ -659,7 +686,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       const gy = Math.floor(wy / SPATIAL_CELL_SIZE);
       const gz = Math.floor(wz / SPATIAL_CELL_SIZE);
       cellKey = `${gx}_${gy}_${gz}`;
+      if (detailSize && isDetail(ins, detailSize)) cellKey += 'd';
     }
+    const detail = cellKey.endsWith('d');
 
     ins.parts.forEach(part => {
       // viewport: mô hình xuất ở kiểu "hidden line" — mặt, chữ, đường đều TRẮNG (nét đen do cạnh); trên giấy trắng chữ/đường trắng sẽ vô hình,
@@ -923,7 +952,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             ? (cellKey ? `${cellKey}:wireV` : 'wireV')
             : (cellKey ? `${cellKey}:wire:${wc}` : `wire:${wc}`);
           let acc = accs.get(key);
-          if (!acc) accs.set(key, acc = { cell: cellKey || undefined, kind, color: useVertexCol ? 0xffffff : wc, opacity: -1, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0, iCount: 0 });
+          if (!acc) accs.set(key, acc = { cell: cellKey || undefined, detail, kind, color: useVertexCol ? 0xffffff : wc, opacity: -1, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0, iCount: 0 });
           acc.ranges.push(id, acc.vCount, 0, acc.eCount, seg.length / 3);
           acc.edg.push(seg);
           if (useVertexCol) acc.col.push(fillColorU16(seg.length, wc, c3));
@@ -945,6 +974,25 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         const sp = spans[kind];
         if (noEdges) {
           edges = new Float32Array(0);
+        } else if (edgeMaxTris) {
+          // model rất lớn: cạnh từng shell, chỉ shell ít tam giác (xem BuildOptions.edgeMaxTris)
+          let edgeSrc = positions;
+          if (kind === 'opaque' && idxOpaque.length) {
+            edgeSrc = new Float32Array(idxOpaque.length * 3);
+            for (let i = 0; i < idxOpaque.length; i++) {
+              const vi = idxOpaque[i] * 3, d = i * 3;
+              edgeSrc[d] = positions[vi]; edgeSrc[d + 1] = positions[vi + 1]; edgeSrc[d + 2] = positions[vi + 2];
+            }
+          }
+          const pieces: Float32Array[] = [];
+          let a = 0, tot = 0;
+          for (const b of sp) {
+            if (b > a && (b - a) / 9 <= edgeMaxTris) { const pe = edgesPruned(edgeSrc.subarray(a, b)); pieces.push(pe); tot += pe.length; }
+            a = b;
+          }
+          edges = new Float32Array(tot);
+          let o2 = 0;
+          for (const pe of pieces) { edges.set(pe, o2); o2 += pe.length; }
         } else {
           let edgeSrc = positions;
           if (kind === 'opaque' && idxOpaque.length) {
@@ -996,7 +1044,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         const matKey = targetKind === 'faceCol' ? (isIdxOpaque ? 'faceColIdx' : targetKind) : `${targetKind}:${color}:${op}`;
         const key = cellKey ? `${cellKey}:${matKey}` : matKey;
         let acc = accs.get(key);
-        if (!acc) accs.set(key, acc = { cell: cellKey || undefined, kind: targetKind, color: targetKind === 'faceCol' ? 0 : color, opacity: op, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0, iCount: 0 });
+        if (!acc) accs.set(key, acc = { cell: cellKey || undefined, detail, kind: targetKind, color: targetKind === 'faceCol' ? 0 : color, opacity: op, pos: [], nor: [], col: [], edg: [], ranges: [], vCount: 0, eCount: 0, iCount: 0 });
         const vN = positions.length / 3, eN = edges.length / 3;
         acc.ranges.push(id, acc.vCount, vN, acc.eCount, eN);
         if (isIdxOpaque) {
@@ -1073,6 +1121,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     }
     return {
       cell: a.cell,
+      ...(a.detail ? { detail: true } : {}),
       kind: a.kind,
       color: a.color,
       opacity: a.opacity,

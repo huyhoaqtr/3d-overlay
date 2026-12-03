@@ -1,7 +1,7 @@
 /* Container .vsfx: 'VSFX' + header tới 0x75, sau đó các block [u32 len][zlib] (mỗi block 64 KB
  * khi giải nén). Nối lại thành một luồng nhị phân duy nhất. */
 
-async function inflate(u8: Uint8Array): Promise<Uint8Array> {
+export async function inflate(u8: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream('deflate');
   const s = new Blob([u8 as any]).stream().pipeThrough(ds);
   return new Uint8Array(await new Response(s).arrayBuffer());
@@ -9,6 +9,19 @@ async function inflate(u8: Uint8Array): Promise<Uint8Array> {
 
 /** Từ ngưỡng này luồng mới đáng đặt vào bộ nhớ chia sẻ (file nhỏ phân tích tuần tự đã nhanh). */
 const SHARED_MIN = 64 * 1024 * 1024;
+
+/** Vị trí [offset, độ dài nén] của từng block zlib. */
+export function blockList(buf: ArrayBuffer | SharedArrayBuffer): [number, number][] {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  if (String.fromCharCode(...u8.subarray(0, 4)) !== 'VSFX') throw new Error('Không phải file VSFX');
+  const blocks: [number, number][] = [];
+  for (let pos = 0x75; pos + 4 <= u8.length;) {
+    const cl = dv.getUint32(pos, true);
+    blocks.push([pos + 4, cl]);
+    pos += 4 + cl;
+  }
+  return blocks;
+}
 
 export async function readStream(buf: ArrayBuffer): Promise<Uint8Array> {
   const u8 = new Uint8Array(buf), dv = new DataView(buf);

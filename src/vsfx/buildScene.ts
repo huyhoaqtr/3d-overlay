@@ -57,6 +57,8 @@ export interface Batch {
   eIndex: Uint32Array | null;
   ranges: PartRange[];
   bvh: boolean;
+  /** chunk "chi tiết" (vật nhỏ / mảnh): có thể tạm ẩn khi đang điều hướng nếu khung nhìn vượt ngân sách (updateDetail) */
+  detail?: boolean;
 }
 
 function decodeInto(q: Int16Array, box: number[], start: number, count: number, out: Float32Array, outOff: number) {
@@ -197,7 +199,7 @@ export class SceneModel {
           ...(c.triRanges ? { iStart: c.triRanges[rIdx * 2], iCount: c.triRanges[rIdx * 2 + 1] } : {}),
         });
 
-      const batch: Batch = { kind: c.kind, opacity: c.opacity, mesh, lines, positions: c.positions, edgePositions: c.edges, posQ: c.positionsQ ?? null, edgeQ: c.edgesQ ?? null, box: c.box ?? null, vIndex: c.indices ?? null, eIndex: null, ranges, bvh: false };
+      const batch: Batch = { detail: c.detail, kind: c.kind, opacity: c.opacity, mesh, lines, positions: c.positions, edgePositions: c.edges, posQ: c.positionsQ ?? null, edgeQ: c.edgesQ ?? null, box: c.box ?? null, vIndex: c.indices ?? null, eIndex: null, ranges, bvh: false };
       for (const range of ranges) {
         const list = this.parts.get(range.entity);
         if (list) list.push({ batch, range }); else this.parts.set(range.entity, [{ batch, range }]);
@@ -320,8 +322,83 @@ export class SceneModel {
     if (!on) this.saved.clear();
   }
 
+  private edgesOn = true;
+  private interacting = false;
+  /** chunk chi tiết đang tạm ẩn (chỉ trong lúc điều hướng) */
+  private droppedDetail = new Set<Batch>();
+  private detailCheckedAt = 0;
+  private readonly _frustum = new THREE.Frustum();
+  private readonly _pv = new THREE.Matrix4();
+  private readonly _sphere = new THREE.Sphere();
+  /** model có chunk "chi tiết" -> có thể giảm tải khi điều hướng */
+  get hasDetail(): boolean { return this.batches.some(b => b.detail); }
+
+  /** Ngân sách khi điều hướng: tổng tam giác + đoạn cạnh của các chunk TRONG khung nhìn. Đo trên laptop (MP14-CTD…_250619.vsfx): ~27 FPS khi xoay
+   *  với ~21 triệu tam giác + ~1 triệu cạnh không phải chi tiết -> 8 triệu giữ dư địa; dưới ngân sách thì không ẩn gì. */
+  static DETAIL_BUDGET = 8_000_000;
+
   setEdgesVisible(visible: boolean) {
-    for (const b of this.batches) if (b.kind !== 'wire') b.lines.visible = visible;   // đường dữ liệu (kiểu 05) không phải cạnh
+    this.edgesOn = visible;
+    this.applyVisibility();
+  }
+
+  /** Đang xoay / pan / zoom (model rất lớn, kiểu "drop-out" của Navisworks): ẩn tạm chunk chi tiết (ống, phụ kiện, vật nhỏ) và cạnh để giữ FPS;
+   *  dừng tay thì hiện lại đầy đủ. Model không có chunk chi tiết thì không làm gì. */
+  setInteracting(on: boolean, camera?: THREE.Camera) {
+    if (on === this.interacting || !this.hasDetail) return;
+    this.interacting = on;
+    if (on && camera) { this.detailCheckedAt = 0; this.updateDetail(camera); return; }
+    this.droppedDetail.clear();
+    this.applyVisibility();
+  }
+
+  /** Gọi liên tục trong lúc điều hướng (tự giới hạn ~8 lần/giây): đếm tải (tam giác + đoạn cạnh) của các chunk nằm trong frustum;
+   *  vượt DETAIL_BUDGET thì ẩn chunk chi tiết XA camera nhất trước tới khi về dưới ngân sách. Zoom sát một khu -> thường không ẩn gì. */
+  updateDetail(camera: THREE.Camera) {
+    if (!this.interacting) return;
+    const now = performance.now();
+    if (now - this.detailCheckedAt < 120) return;
+    this.detailCheckedAt = now;
+    camera.updateMatrixWorld();
+    this.group.updateMatrixWorld();
+    this._pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._pv);
+    const eye = camera.getWorldPosition(new THREE.Vector3());
+    let load = 0;
+    const cand: { b: Batch; d: number; cost: number }[] = [];
+    for (const b of this.batches) {
+      const obj = b.kind === 'wire' ? b.lines : b.mesh, g = obj.geometry;
+      if (!g.boundingSphere) continue;
+      this._sphere.copy(g.boundingSphere).applyMatrix4(obj.matrixWorld);
+      if (!this._frustum.intersectsSphere(this._sphere)) continue;
+      const cost = this.costOf(b);
+      if (b.detail) cand.push({ b, d: this._sphere.center.distanceTo(eye) - this._sphere.radius, cost }); else load += cost;
+    }
+    cand.sort((p, q) => p.d - q.d);
+    const drop = new Set<Batch>();
+    for (const c of cand) { if (load + c.cost <= SceneModel.DETAIL_BUDGET) load += c.cost; else drop.add(c.b); }
+    let same = drop.size === this.droppedDetail.size;
+    if (same) for (const b of drop) if (!this.droppedDetail.has(b)) { same = false; break; }
+    if (same) return;
+    this.droppedDetail = drop;
+    this.applyVisibility();
+  }
+
+  private costOf(b: Batch): number {
+    const e = b.lines.geometry.getAttribute('position');
+    let n = this.edgesOn && e ? e.count / 2 : 0;
+    if (b.kind !== 'wire') { const g = b.mesh.geometry, idx = g.getIndex(); n += (idx ? idx.count : g.getAttribute('position').count) / 3; }
+    return n;
+  }
+
+  private applyVisibility() {
+    const drop = this.interacting ? this.droppedDetail : null;
+    for (const b of this.batches) {
+      const off = !!drop?.has(b);
+      if (b.kind === 'wire') { b.lines.visible = !off; continue; }   // đường dữ liệu (kiểu 05) không phải cạnh
+      b.mesh.visible = !off;
+      b.lines.visible = this.edgesOn && !off;   // cạnh giữ nguyên khi điều hướng, chỉ ẩn theo chunk chi tiết đang ẩn
+    }
   }
 
   /** Điều chỉnh độ mờ cạnh theo khoảng cách zoom để tránh bệt đen khi nhìn xa hoặc cạnh dày đặc. */

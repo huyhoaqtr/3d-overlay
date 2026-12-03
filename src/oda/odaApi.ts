@@ -87,8 +87,8 @@ export async function listOdaFiles(signal?: AbortSignal): Promise<OdaFile[]> {
   const cfg = await loadOdaConfig();
   const q = new URLSearchParams();
   q.set('limit', String(cfg.limit ?? 500));
-  q.set('sortField', 'name');
-  q.set('sortBy', 'asc');
+  q.set('sortField', 'updatedAt');
+  q.set('sortBy', 'desc');
   const ext = (cfg.fileExt ?? []).map(e => e.replace(/^\./, '').toLowerCase()).filter(Boolean);
   if (ext.length) q.set('ext', ext.join('|'));
   const json = await (await odaFetch(`/files?${q}`, { signal })).json();

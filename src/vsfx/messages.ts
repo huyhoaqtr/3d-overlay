@@ -24,8 +24,9 @@ export interface SliceJob {
 }
 
 /** Lượt quét giao cho worker phụ khi phân tích song song (raw nằm trong SharedArrayBuffer dùng chung). */
-export type ScanTask = 'nodesXfs' | 'entUnit' | 'srcExt' | 'tvText' | 'tvXfm' | 'tvRecs' | 'tvMats';
-export interface ScanJob { id: number; task: ScanTask; raw: Uint8Array }
+export type ScanTask = 'nodesXfs' | 'entUnit' | 'srcExt' | 'tvText' | 'tvXfm' | 'tvRecs' | 'tvMats' | 'inflate';
+/** `inflate`: giải nén các block [from, to) của `raw` (file nén, SharedArrayBuffer) vào `dst` (SharedArrayBuffer) tại block i × 64 KB; `blocks` = cặp (offset, độ dài nén) */
+export interface ScanJob { id: number; task: ScanTask; raw: Uint8Array; dst?: Uint8Array; blocks?: Int32Array; from?: number; to?: number }
 export interface ScanResult {
   id: number;
   task: ScanTask;
@@ -45,4 +46,6 @@ export interface ScanResult {
   materials?: Map<number, number>;
   opacity?: Map<number, number>;
   matUse?: { o: number; c: number; a: number }[];
+  /** `inflate`: độ dài giải nén của từng block trong [from, to) */
+  lens?: Int32Array;
 }
