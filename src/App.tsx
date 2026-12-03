@@ -4,6 +4,7 @@ import { AbortedError, VsfxWorkerClient } from './vsfx';
 import type { MeshData, ModelSummary, SelectionInfo, Vec3, ViewOptions } from './vsfx';
 
 import { useIsMobile } from './hooks/useIsMobile';
+import { useResetScrollOnKeyboardClose } from './hooks/useResetScrollOnKeyboardClose';
 import { Header } from './components/layout/Header';
 import { BottomToolbar } from './components/layout/BottomToolbar';
 import { MarkupToolbar } from './components/layout/MarkupToolbar';
@@ -63,6 +64,8 @@ function toSampleNames(files: OdaFile[]): { names: string[]; ids: Map<string, st
 }
 
 export default function App() {
+  // iPad: bàn phím đóng / thanh công cụ thu lại để cửa sổ bị kéo lệch (dải trống ở đáy) -> đưa viewport về chỗ
+  useResetScrollOnKeyboardClose();
   // Màn lớn: Models & Views cố định bên trái, các panel khác dock bên phải; màn nhỏ: drawer nổi
   const isDesktop = !useIsMobile(1024);
   const [source, setSource] = useState<string | null>(null);

@@ -45,13 +45,30 @@ body,
   user-select: none;
 }
 
+/*
+ * Cửa sổ KHÔNG BAO GIỜ cuộn: khung app là `position: fixed; inset: 0` và tự cuộn bên trong (panel).
+ * Trên iPad (Safari/Chrome) `dvh` và `innerHeight` bị "kẹt" sau khi thanh công cụ thu lại hoặc bàn phím đóng,
+ * và iOS để cửa sổ bị kéo lệch -> một dải trống ở đáy có thể cuộn lên. Hộp fixed bám đúng viewport thật,
+ * nên không còn tài liệu nào để kéo. (Cùng cách đã sửa ở smart_building_fe.)
+ */
+html {
+  overscroll-behavior: none;
+  /* vuốt mà không khung cuộn nào trong app nhận thì không được kéo cả trang */
+  touch-action: pinch-zoom;
+}
+
+/* Khoá kiểu iOS: body ghim vào viewport, không cuộn được */
+body {
+  position: fixed;
+  inset: 0;
+}
+
 .app-container {
   display: flex;
   flex-direction: column;
-  width: 100%;
-  height: 100vh;
-  height: 100dvh;
-  position: relative;
+  /* bằng đúng cửa sổ (fixed, không dùng dvh — xem chú thích ở html) */
+  position: fixed;
+  inset: 0;
   overflow: hidden;
   background: var(--bg-app);
   color: var(--text-main);
@@ -325,11 +342,10 @@ body,
 /* ==================== WORKSPACE & CANVAS ==================== */
 .viewer-workspace {
   position: relative;
+  /* chiếm phần còn lại dưới header trong cột flex của .app-container (không trừ chiều cao header bằng dvh) */
   flex: 1;
   min-height: 0;
   width: 100%;
-  height: calc(100vh - 44px);
-  height: calc(100dvh - 44px);
   overflow: hidden;
 }
 
@@ -1912,11 +1928,6 @@ body,
     padding: 0 10px;
   }
 
-  .viewer-workspace {
-    height: calc(100vh - 42px);
-    height: calc(100dvh - 42px);
-  }
-
   .brand-sub {
     display: none;
   }
@@ -2051,11 +2062,6 @@ body,
     height: 40px;
     min-height: 40px;
     padding: 0 8px;
-  }
-
-  .viewer-workspace {
-    height: calc(100vh - 40px);
-    height: calc(100dvh - 40px);
   }
 
   .brand-logo {
