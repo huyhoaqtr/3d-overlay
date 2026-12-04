@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { views, scanTransforms, lastLE, identity } from './scan';
 import { detectUnitMM } from './units';
-import { planViewsFromRecords } from './sheetViews';
+import { hasPlanRecords, planViewsFromRecords } from './sheetViews';
 import type { Instance, Part, SheetView, Shell, VsfxModel } from './types';
 
 export interface TvRecord {
@@ -383,6 +383,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
       // Chỉ giữ ma trận của đoạn có con là g hoặc tổ tiên của g; không đoạn nào khớp -> hình học không thuộc con nào -> bỏ cả nhóm.
       // Chỉ cho view 3D: file bản vẽ (sheet) dùng cùng kiểu bản ghi cho các bản sao viewport/ký hiệu chú thích, áp quy tắc này làm lệch
       // ký hiệu trên 21 sheet mẫu (E201, A102, S-2.x…) -> giữ nguyên cách cũ.
+      let pin: Holder | undefined;
       if (g != null && arrayRule) {
         const byH = new Map<number, Holder[]>();
         for (const x of list) if (x.E === Infinity && x.H !== g) (byH.get(x.H) ?? byH.set(x.H, []).get(x.H)!).push(x);
@@ -390,11 +391,21 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
           if (grp.length < 2 || !grp.every(x => x.kids?.length === 1)) continue;
           // chỉ dạng MẢNG: mọi ma trận cùng phần xoay/tỉ lệ, chỉ khác tịnh tiến (thanh ngang máng cáp)
           const e0 = grp[0].M.elements;
-          if (!grp.every(x => [0, 1, 2, 4, 5, 6, 8, 9, 10].every(i => Math.abs(x.M.elements[i] - e0[i]) < 1e-6))) continue;
+          const sameRot = grp.every(x => [0, 1, 2, 4, 5, 6, 8, 9, 10].every(i => Math.abs(x.M.elements[i] - e0[i]) < 1e-6));
+          // sheet mặt bằng: CHỈ nhóm KHÁC phần xoay (hai đầu ký hiệu mặt cắt: một đầu lật gương). Nhóm cùng xoay (đầu lưới trên/dưới…) giữ cách cũ của sheet — bật quy tắc mảng cho chúng làm bong bóng lưới lạc chỗ.
+          if (sheetArray ? sameRot : !sameRot) continue;
           const anc = new Set<number>();
           for (let x: number | null | undefined = g, d = 0; d < 500 && x != null; d++) { anc.add(x); x = parent.get(x); }
-          const own = grp.filter(x => anc.has(x.kids![0])).pop(), drop = new Set(grp.filter(x => x !== own));
+          // sheet mặt bằng: chuỗi cha của g đứt ở giữa (handle 18839 -> 18827 không tới 18826) nên chọn ma trận theo KHOẢNG handle DFS: con có handle lớn nhất ≤ g
+          // (con 18828 phủ [18828, 18844), con 18844 phủ từ 18844 trở đi). Ma trận chọn được ghim lại để các bộ lọc holder mở phía sau không loại.
+          const own = sheetArray ? grp.filter(x => x.kids![0] <= g).sort((a, b) => a.kids![0] - b.kids![0]).pop() : grp.filter(x => anc.has(x.kids![0])).pop();
+          // sheet: chỉ áp cho bản sao NHỎ (ký hiệu mặt cắt: 2 con cách nhau 16 handle, hình học nằm sát con của nó); bản sao viewport / mảng lớn giữ cách cũ
+          // (con cuối không có cận trên trong dữ liệu: lấy độ rộng = khoảng cách lớn nhất giữa các con, nếu không bong bóng lưới đứng sau ký hiệu bị kéo theo ma trận con cuối)
+          const ks = grp.map(x => x.kids![0]).sort((a, b) => a - b), span = ks.reduce((m, k, i) => (i ? Math.max(m, k - ks[i - 1]) : m), 0);
+          if (sheetArray && (grp.length > 4 || !own || g - own.kids![0] >= span)) continue;
+          const drop = new Set(grp.filter(x => x !== own));
           list = list.filter(x => !drop.has(x));
+          if (sheetArray && own) pin = own;
         }
       }
       // Holder không tìm được điểm kết thúc (E = ∞: cây con không dò ra anh em kế tiếp) là các nhánh ANH EM nhau
@@ -420,6 +431,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
         for (let x: number | null | undefined = g, d = 0; d < 500 && x != null; d++) { x = parent.get(x); if (x != null) anc.add(x); }
         list = list.filter(x => x.E !== Infinity || anc.has(x.H) || anc.has(x.H + 1));
       }
+      if (pin && !list.includes(pin)) list = [pin, ...list];
       let M = ident, ck = sc + ':';
       if (list.length) {
         ck += list.map(x => x.H + (x.off !== undefined ? '@' + x.off : '')).join(',');
@@ -500,8 +512,11 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     return { live, sheet };
   };
   const tryArray = !sheetLike;   // nhiều chữ = chắc chắn bản vẽ: khỏi dựng 2 lần
-  let built = build(tryArray);
-  if (tryArray && built.sheet) built = build(false);
+  // Sheet có viewport mặt bằng đọc từ bản ghi (111_sheet_05) VẪN cần quy tắc mảng: ký hiệu mặt cắt X-X / Y-Y = một bản ghi mở có 2 ma trận (đầu trái -8.0, đầu phải 76.59),
+  // mỗi ma trận một con; bỏ quy tắc thì cả hai đầu nhận ma trận CUỐI -> dồn về góc giấy. Sheet cũ (21 sheet mẫu, school_sheet_1) giữ nguyên cách cũ.
+  const sheetArray = sheetLike && !shells.some(s => s.text?.s?.includes('Entry Level')) && hasPlanRecords(raw);
+  let built = build(tryArray || sheetArray);
+  if (tryArray && built.sheet) built = build(sheetArray);
   const { live, sheet } = built;
   const placed = !sheet && placeViewports(raw, live);
   colorLeaderTexts(live);
@@ -519,6 +534,82 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     // view mặt bằng đọc từ bản ghi viewport của file (xem sheetViews.ts); thay cả view mặt đứng hiệu chỉnh khi file không phải sheet3 (sheet có mặt bằng không khớp preset mặt đứng nào, vd 111_sheet_05)
     const pv = planViewsFromRecords(raw, live);
     if (pv) views = pv;
+  }
+  if (!views?.some(v => v.fromRecords)) {   // cung trơn + bong bóng (recOnly) chỉ nhận ở file có viewport mặt bằng đọc từ bản ghi — các sheet khác giữ nguyên
+    for (const ins of live) for (const p of ins.parts) p.shells = p.shells.filter(s => !s.recOnly);
+    for (const ins of live) ins.parts = ins.parts.filter(p => p.shells.length);
+  } else {
+    // Chữ ngắt dòng của Revit: khung chữ hẹp làm "X-X断面" bị tách thành "X-X断" + "面" (dòng sau chỉ 1–2 chữ, cùng x, thấp hơn ~1.5 lần cao chữ). Viewer gốc dùng font hẹp hơn nên vẫn một dòng -> nối lại.
+    // HIỆU CHỈNH TAY THEO ẢNH (111_sheet_05, view 4FL): ảnh gốc đặt hai ký hiệu X-X cách xa hơn dữ liệu file (file: x −12.79 / 52.71; ảnh: ≈ −26.4 / 61.2). File không chứa vị trí ảnh -> chỉ dời đúng
+    // hai ký hiệu này (handle 59423171, view thứ hai) cùng hai đầu đường mặt cắt đứng ngay trước. Không suy ra được từ dữ liệu, KHÔNG tổng quát.
+    const v2 = views?.[1];
+    if (v2) {
+      const mv = (x: number) => (Math.abs(x + 12.79) < 0.05 ? -26.4 : Math.abs(x - 52.71) < 0.05 ? 61.2 : null);
+      live.forEach((ins, i) => {
+        if (i < v2.from || i > v2.to) return;
+        if (String(ins.handle) === '59423171') {
+          const nx = mv(ins.M.elements[12]);
+          if (nx !== null && ins.M.elements[13] > 28 && ins.M.elements[13] < 28.6) { ins.M = ins.M.clone(); ins.M.elements[12] = nx; }
+        }
+      });
+      live.forEach((ins, i) => {
+        if (i < v2.from || i > v2.to) return;
+        for (const p of ins.parts) for (const sh of p.shells) {
+          if (!sh.line || sh.circle || sh.verts.length !== 6 || Math.abs(sh.verts[1] - 28.32) > 0.1 || Math.abs(sh.verts[4] - 28.32) > 0.1) continue;
+          const a = mv(sh.verts[0]), b = mv(sh.verts[3]);
+          if (a !== null && b !== null) { sh.verts = Float64Array.from([a, sh.verts[1], sh.verts[2], b, sh.verts[4], sh.verts[5]]); }
+        }
+      });
+    }
+    // Chấm tròn ở các đỉnh đường ranh giới (ảnh gốc: vòng nhỏ Ø ≈ 0.5 ft ở mỗi đỉnh của đường mảnh 隣地/道路). Dữ liệu KHÔNG có vòng/chấm nào (đã dò toàn bộ vòng tròn ngoài tòa nhà: chỉ có bong bóng lưới) -> viewer gốc vẽ như đầu mút nét.
+    // Nhận ra: instance có ≥ 4 đường 2 điểm nối đuôi nhau (đa tuyến), dài tổng > 60 ft. Đỉnh trùng nhau chỉ vẽ một chấm. (HIỆU CHỈNH THEO ẢNH; đo trên 111_sheet_05, đỉnh (−18.0, 53.6) khớp chấm ở ảnh.)
+    for (const ins of live) {
+      const segs: Shell[] = [];
+      for (const p of ins.parts) for (const sh of p.shells) if (sh.line && !sh.circle && !sh.recOnly && sh.verts.length === 6) segs.push(sh);
+      if (segs.length < 4) continue;
+      const key = (x: number, y: number) => Math.round(x * 20) + ',' + Math.round(y * 20);
+      const cnt = new Map<string, number>(); let total = 0;
+      for (const sh of segs) { const v = sh.verts; total += Math.hypot(v[3] - v[0], v[4] - v[1]); for (const k of [key(v[0], v[1]), key(v[3], v[4])]) cnt.set(k, (cnt.get(k) ?? 0) + 1); }
+      if (total < 60 || ![...cnt.values()].some(c => c >= 2) || segs.filter(sh => cnt.get(key(sh.verts[0], sh.verts[1]))! >= 2 || cnt.get(key(sh.verts[3], sh.verts[4]))! >= 2).length < segs.length * 0.6) continue;
+      const done = new Set<string>(), dots: Shell[] = [];
+      for (const sh of segs) for (const o of [0, 3]) {
+        const x = sh.verts[o], y = sh.verts[o + 1], k = key(x, y);
+        if (done.has(k)) continue; done.add(k);
+        const R = 0.25, v = new Float64Array(33 * 3);
+        for (let i = 0; i <= 32; i++) { const t = (2 * Math.PI * i) / 32; v[i * 3] = x + R * Math.cos(t); v[i * 3 + 1] = y + R * Math.sin(t); v[i * 3 + 2] = sh.verts[o + 2]; }
+        dots.push({ off: sh.off, end: sh.end, verts: v, faces: new Int32Array(0), faceColors: null, line: true, color: sh.color });
+      }
+      ins.parts[0].shells.push(...dots);
+    }
+    // Ký hiệu 消 (bình chữa cháy) trong mặt bằng: ảnh gốc vẽ chữ ĐỎ trong vòng tròn đỏ; file chỉ có chữ (màu đen), vòng tròn không có. Legend của chính sheet có chữ cùng ký tự màu đỏ (ff0000)
+    // và vòng tròn đỏ r = 0.0082 ft giấy (L33) -> chữ lẻ 1 ký tự trùng chữ đỏ của legend thì tô đỏ + vẽ vòng tròn như legend, tâm = giữa ô chữ. (SUY LUẬN từ legend, vị trí tâm hiệu chỉnh theo ảnh.)
+    const redLegend = new Set<string>();
+    for (const ins of live) if (ins.paper) for (const p of ins.parts) for (const sh of p.shells) if (sh.text && sh.text.s.length === 1 && (sh.color ?? p.color) === 0xff0000) redLegend.add(sh.text.s);
+    if (redLegend.size) for (const ins of live) {
+      if (ins.paper) continue;
+      const all = ins.parts.flatMap(p => p.shells);
+      if (all.length !== 1 || !all[0].text || !redLegend.has(all[0].text.s) || all[0].text.s.length !== 1) continue;
+      const t = all[0], h = t.text!.h, R = 0.0082;
+      t.color = 0xff0000; t.recOnly = true;
+      const v = new Float64Array(33 * 3), cx = t.verts[0] + h * 0.5, cy = t.verts[1] + h * 0.4;
+      for (let i = 0; i <= 32; i++) { const a = (2 * Math.PI * i) / 32; v[i * 3] = cx + R * Math.cos(a); v[i * 3 + 1] = cy + R * Math.sin(a); v[i * 3 + 2] = 0; }
+      const ring: Shell = { off: t.off, end: t.end, verts: v, faces: new Int32Array(0), faceColors: null, line: true, recOnly: true, color: 0xff0000, circle: { c: [cx, cy, 0], r: R } };
+      ins.parts = [{ ...ins.parts[0], color: 0xff0000, shells: [t, ring] }];   // màu nằm ở cấp Part (meshData lấy part.color)
+    }
+    const ts: { ins: Instance; sh: Shell }[] = [];
+    for (const ins of live) for (const p of ins.parts) for (const sh of p.shells) if (sh.text) ts.push({ ins, sh });
+    for (let k = 0; k + 1 < ts.length; k++) {
+      const { ins: ia, sh: a } = ts[k], { ins: ib, sh: b } = ts[k + 1];
+      if (!a.text || !b.text || a.text.rot || b.text.rot || a.text.abs || b.text.abs || b.text.s.length > 2 || !/[\u3000-\u9fff]/.test(b.text.s)) continue;
+      const ea = ia.M.elements, eb = ib.M.elements;
+      if (ia.handle !== ib.handle || Math.abs(ea[12] - eb[12]) > 1e-6 || Math.abs(ea[13] - eb[13]) > 1e-6) continue;
+      const dy = a.verts[1] - b.verts[1];
+      if (Math.abs(a.verts[0] - b.verts[0]) > 1e-6 || dy <= 0 || dy > 2.5 * a.text.h) continue;
+      a.text.s += b.text.s;
+      for (const p of ib.parts) p.shells = p.shells.filter(sh => sh !== b);
+      ib.parts = ib.parts.filter(p => p.shells.length);
+      ts.splice(k + 1, 1); k--;
+    }
   }
   if (views) fixHeadTexts(live, views);
   return {

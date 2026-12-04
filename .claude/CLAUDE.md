@@ -49,6 +49,16 @@ python3 -I .claude/tools/vsfx_probe.py stats|extents|strings|decompress <file.vs
 Mọi file tạm do agent tạo (script thử, ảnh render, raw.bin giải nén, log, output esbuild, bản nháp) đặt trong **`.claude/tmp/`** (đã `.gitignore`; tạo thư mục nếu chưa có, ví dụ `.claude/tmp/sheet/`). Không để rác ở gốc repo, `public/`, `src/` hay `.claude/tools/`.
 `.claude/tools/` chỉ chứa công cụ dùng lại lâu dài (không phải script chạy một lần); `.claude/memory/` chỉ chứa ghi chú đã chốt. Xong việc thì dọn `.claude/tmp/` và file tạm trong `public/` (`_*.vsfx`).
 
+## Ghi chú lại sau mỗi lần làm (BẮT BUỘC)
+Mỗi khi có thao tác / cách làm mới, fix bug mới hoặc xử lý một file mới, phải ghi lại trước khi kết thúc — để lần sau (agent khác, session khác) không dò lại từ đầu:
+- **Định dạng / quy luật mới giải mã được** → `.claude/memory/vsfx-format.md` (nói rõ ĐO ĐƯỢC / SUY LUẬN / HIỆU CHỈNH THEO ẢNH, file nào, bằng chứng, hồi quy đã kiểm).
+- **Quy trình, công cụ, bẫy, việc còn mở của file bản vẽ (sheet)** → `.claude/memory/sheet-workflow.md` (kể cả mốc md5 mới nếu đổi cố ý, và cập nhật mục "CÒN CHƯA LÀM").
+- **Số liệu chuẩn / hiệu năng / kết quả hồi quy** → `.claude/memory/verification.md`.
+- **Quyết định thiết kế, hướng đã thử và SAI** → `.claude/memory/history.md` hoặc mục "Đã thử và SAI" trong `vsfx-format.md`.
+- **Trạng thái dự án, cách làm với người dùng, việc còn mở chung** → `.claude/memory/handoff.md`.
+- Công cụ dùng lại lâu dài → `.claude/tools/` (kèm dòng hướng dẫn trong memo); script chạy một lần → `.claude/tmp/` rồi xoá.
+Ghi ngắn, cụ thể (offset/byte/f64 nếu có, tên hàm, tên file mẫu, kết quả trước/sau). Sửa cả ghi chú cũ nếu nó thành sai (đừng để hai chỗ mâu thuẫn). Báo người dùng đã ghi vào file nào.
+
 ## Ghi chú chi tiết (từ session trước)
 @memory/handoff.md
 @memory/sheet-workflow.md

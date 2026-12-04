@@ -682,13 +682,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
 
   // Mặt bằng đọc từ file: cao độ sàn của view = mặt phẳng nằm ngang (dưới mặt cắt) có tổng diện tích lớn nhất trong bản sao mô hình của view (111_sheet_05: 21.65 / 32.48 ft).
   // Vật nằm giữa sàn và mặt cắt (bàn ghế…) hiện trong mặt bằng bằng nét viền chiếu từ trên xuống; vật ở sàn khác / trên mặt cắt (đèn trần) thì không.
-  const handleCount = new Map<SheetView, Map<string, number>>();
-    for (const v of model.views ?? []) if (v.fromRecords) {
-      const m = new Map<string, number>();
-      for (let k = v.from; k <= v.to && k < model.instances.length; k++) { const h = model.instances[k].handle; if (h) m.set(h, (m.get(h) ?? 0) + 1); }
-      handleCount.set(v, m);
-    }
-    const planFloor = new Map<SheetView, number>();
+  const planFloor = new Map<SheetView, number>();
   if (model.sheet) for (const vw of model.views ?? []) {
     if (!vw.plan || !vw.fromRecords) continue;
     const area = new Map<number, number>();
@@ -791,8 +785,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       // viewport: mô hình xuất ở kiểu "hidden line" — mặt, chữ, đường đều TRẮNG (nét đen do cạnh); trên giấy trắng chữ/đường trắng sẽ vô hình,
       // nên chữ và đường của viewport luôn vẽ đen như ảnh gốc (mặt vẫn giữ màu file: trắng, kính xanh).
       // nhãn view trên giấy: ảnh gốc vẽ xanh lá (màu này không có trong bản ghi màu của file — hiệu chỉnh theo ảnh): chữ dài (không phải "1 : 100"/số) và đường
-      const labelInk = ins.viewLabel ? 0x008000 : 0;
+      const labelInk = ins.viewLabel && !model.views?.some(v => v.fromRecords) ? 0x008000 : 0;   // view đọc từ bản ghi: nhãn đen như ảnh gốc (111_sheet_05)
       const lineInk = view ? 0x0a0a0a : 0;
+      const redKeep = (sh: Shell, c: number) => (sh.recOnly && c === 0xff0000 ? c : 0);   // ký hiệu 消 (parseTv) giữ màu đỏ như legend
       const color = debugColors ? new THREE.Color().setHSL((ii * 0.618) % 1, .55, .6).getHex() : view && part.opacity !== undefined && part.opacity < 1 ? 0xd2e9f6 : tone3D(part.color || 0xb0b0b0);   // kính trong viewport: xanh nhạt như ảnh gốc (file lưu trắng)
       const buckets: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };
       const spans: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };   // vị trí (số float) cuối mỗi shell trong bucket, để lọc cạnh theo từng shell
@@ -808,7 +803,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           // nhãn level thứ cấp: x = X, y = Z (toạ độ mô hình), cao chữ theo đơn vị mô hình -> chiếu có nhân tỉ lệ s, trục chữ = trục giấy
           const px = view.a + view.s * sh.verts[0], py = view.b + view.s * sh.verts[1];
           if (px < view.crop[0] || px > view.crop[2] || py < view.crop[1] || py > view.crop[3]) continue;
-          texts.push({ entity: id, color: lineInk || color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, 0], ax: [Math.cos(sh.text.rot), Math.sin(sh.text.rot), 0], ay: [-Math.sin(sh.text.rot), Math.cos(sh.text.rot), 0] });
+          texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, 0], ax: [Math.cos(sh.text.rot), Math.sin(sh.text.rot), 0], ay: [-Math.sin(sh.text.rot), Math.cos(sh.text.rot), 0] });
           continue;
         }
         if (sh.image) {   // ảnh bitmap (logo khung tên): danh sách riêng, dựng bằng texture ở main thread; góc ảnh qua ma trận instance (như chữ)
@@ -836,17 +831,17 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           const dupY = view?.plan ? topShift(view, e[0] * x + e[4] * y + e[12], e[1] * x + e[5] * y + e[13], 2.5, 1.5) : null;
           if (dupY !== null && view) {
             const oy = e[1] * x + e[5] * y + e[13] + view.s * dupY;
-            if (oy <= view.crop[3]) texts.push({ entity: id, color: lineInk || color, text: sh.text.s, height: sh.text.h * sy, origin: [e[0] * x + e[4] * y + e[12], oy, 0], ax: ax.clone().normalize().toArray() as [number, number, number], ay: ay.clone().normalize().toArray() as [number, number, number] });
+            if (oy <= view.crop[3]) texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * sy, origin: [e[0] * x + e[4] * y + e[12], oy, 0], ax: ax.clone().normalize().toArray() as [number, number, number], ay: ay.clone().normalize().toArray() as [number, number, number] });
           }
           texts.push({
-            entity: id, color: lineInk || (labelInk && sh.text.s.length > 3 && !sh.text.s.includes(':') ? labelInk : color), text: sh.text.s, height: sh.text.h * sy,
+            entity: id, color: redKeep(sh, color) || lineInk || (labelInk && sh.text.s.length > 3 && !sh.text.s.includes(':') ? labelInk : color), text: sh.text.s, height: sh.text.h * sy,
             origin: [e[0] * x + e[4] * y + e[12] - (view ? 0 : ox), e[1] * x + e[5] * y + e[13] - (view ? 0 : oy), e[2] * x + e[6] * y + e[14] - (view ? 0 : oz)],
             ax: ax.normalize().toArray() as [number, number, number], ay: ay.normalize().toArray() as [number, number, number],
           });
           continue;
         }
         if (sh.line) {   // đường gấp khúc: các đoạn nối tiếp giữa điểm k và k+1, áp ma trận instance
-          const w = buckets.wire, vv = sh.verts;
+          const w = buckets.wire; let vv = sh.verts;
           let Ml = view && isPaperSized(sh) ? Mann : M;
           if (ann3D && !view && ins.name === 'Grid' && sh.circle && sh.circle.r < 0.05) Ml = scaleAnn3D(Ml);
           let gridLine = false, leader = false;
@@ -871,12 +866,12 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             if (inside(new THREE.Matrix4()) && (!inside(ins.M) || len > 20 || absolute)) {
               Ml = viewMatrix(view, new THREE.Matrix4());
               gridLine = len > 20 && ins.M.elements.some((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) > 1e-9);
-              // view đọc từ bản ghi: đường lưới là nhiều instance CÙNG handle (111_sheet_05: 59813958), dây kích thước mỗi cái một handle -> liền nét
-              if (gridLine && view.fromRecords && (!ins.handle || (handleCount.get(view)?.get(ins.handle) ?? 0) < 4)) gridLine = false;
+              // view đọc từ bản ghi (111_sheet_05): đường lưới vẽ LIỀN nét như ảnh gốc (gạch-chấm chỉ là hiệu chỉnh của school_sheet_1)
+              if (view.fromRecords) gridLine = false;
               leader = !gridLine && absolute && vv.length === 9;   // đường lưới mang ma trận bậy; dây kích thước (ma trận đơn vị) thì liền nét
             }
           }
-          if (view?.plan && view.fromRecords && Ml === M && !sh.circle) {   // nét mô hình nằm trên mặt cắt (đèn trần, thiết bị treo trần) không hiện trong mặt bằng
+          if (view?.plan && view.fromRecords && Ml === M && !sh.circle && !sh.recOnly && !ins.parts.some(pp => pp.shells.some(q => q.recOnly && !q.circle))) {   // instance có cung mở cửa: cánh cửa (đường thẳng z ≈ 7 ft) cũng hiện   // nét mô hình nằm trên mặt cắt (đèn trần, thiết bị treo trần) không hiện trong mặt bằng
             const e = ins.M.elements;
             let lo = Infinity;
             for (let k = 0; k + 2 < vv.length; k += 3) lo = Math.min(lo, e[2] * vv[k] + e[6] * vv[k + 1] + e[10] * vv[k + 2] + e[14]);
@@ -915,6 +910,17 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             }
             dashed = Math.abs(lo - view.y0) < 0.01 && Math.abs(hi - view.y0) < 0.01 && len > 5;
           }
+          // Đường mặt cắt X-X / Y-Y (111_sheet_05): toạ độ tuyệt đối, hai đầu trùng ma trận của instance ký hiệu NGAY SAU nó. Ảnh gốc chỉ vẽ đoạn đứt ngắn (≈ 5.5 ft) sát đầu ký hiệu
+          // bên phải của X-X, không vẽ đường xuyên bản vẽ và không thấy ở Y-Y (HIỆU CHỈNH THEO ẢNH, một ví dụ).
+          let secDash = false;
+          const nx = view?.plan && view.fromRecords && vv.length === 6 ? instances[li + 1]?.M.elements : undefined;
+          if (nx && Math.hypot(nx[12] - vv[0], nx[13] - vv[1]) < 0.2 || nx && Math.hypot(nx[12] - vv[3], nx[13] - vv[4]) < 0.2) {
+            const [qa, qb] = vv[0] > vv[3] ? [[vv[0], vv[1]], [vv[3], vv[4]]] : [[vv[3], vv[4]], [vv[0], vv[1]]];
+            if (Math.abs(qa[1] - qb[1]) > 1e-3 || Math.hypot(qa[0] - qb[0], 0) < 10) continue;
+            const L5 = 5.5, t = L5 / Math.hypot(qa[0] - qb[0], qa[1] - qb[1]);
+            vv = Float64Array.from([qa[0] + (qb[0] - qa[0]) * t, qa[1] + (qb[1] - qa[1]) * t, vv[2], qa[0], qa[1], vv[2]]);
+            secDash = true;
+          }
           for (let k = 0; k + 5 < vv.length; k += 3) {
             v.set(vv[k], vv[k + 1], vv[k + 2]).applyMatrix4(Ml);
             const p0 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz)];
@@ -922,7 +928,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             const p1 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz)];
             const seg = view ? clipSeg(p0, p1, view.crop) : [p0, p1];
             // Đường mô hình xanh lá trong view 3D (0x80ff80; 0x00ff00 = "Model Lines" của rmeadvancedsampleproject {3D}, viewer gốc vẽ nét đứt): file không lưu kiểu nét -> theo màu
-            if (seg) { if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && (color === 0x80ff80 || color === 0x00ff00)) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else w.push(...seg[0], ...seg[1]); }
+            if (seg) { if (secDash) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && (color === 0x80ff80 || color === 0x00ff00)) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else w.push(...seg[0], ...seg[1]); }
           }
           if (leader) {   // tay dẫn ghi chú: đầu mũi tên mở (file không lưu mũi tên — hiệu chỉnh theo ảnh: dài 1.8 ft mô hình, mở ±10° so với đường dẫn)
             const dx = vv[6] - vv[3], dy = vv[7] - vv[4], d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, A = 1.8, th = (10 * Math.PI) / 180;
@@ -1069,7 +1075,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         const arr = buckets[kind];
         if (!arr.length) continue;
         if (kind === 'wire') {   // chỉ có đoạn thẳng, không có mặt: vCount = 0
-          const wc = lineInk || labelInk || color, seg = new Float32Array(arr);
+          // file bản vẽ đọc từ bản ghi: nét nhạt (c3dcf0 của logo/khung tên: sáng, gần xám) trên giấy trắng ra xanh nhợt — ảnh gốc vẽ đen
+          const lightInk = !view && model.views?.some(v => v.fromRecords) && ((color >> 16) & 255) >= 0xa0 && ((color >> 8) & 255) >= 0xa0 && (color & 255) >= 0xa0 && Math.max(color >> 16 & 255, color >> 8 & 255, color & 255) - Math.min(color >> 16 & 255, color >> 8 & 255, color & 255) < 0x40 && color !== 0xb0b0b0;
+          const wc = (view?.fromRecords && color === 0xff0000 ? color : 0) || lineInk || labelInk || (lightInk ? 0x0a0a0a : color), seg = new Float32Array(arr);
           const useVertexCol = !view && !model.sheet && !model.plan;
           const key = useVertexCol
             ? (cellKey ? `${cellKey}:wireV` : 'wireV')

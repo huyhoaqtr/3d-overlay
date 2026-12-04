@@ -26,6 +26,8 @@ export interface Shell {
   textM?: Matrix4;
   /** nét gạch của vùng tô (hatch) do addHatches sinh ra: độ cao Z (local) của mặt tô mà nó thuộc về */
   hatchZ?: number;
+  /** hình học chỉ nhận ở file có viewport mặt bằng đọc từ bản ghi (cung trơn u32 đầu = 1, bong bóng lưới kiểu attr2); parseTv lọc bỏ ở file khác để không đổi sheet cũ */
+  recOnly?: boolean;
   /** true = đường gấp khúc (hình học kiểu 05: ống/đường Revit), không có face; verts là các điểm nối tiếp */
   line?: boolean;
   /** ảnh bitmap nhúng trong file bản vẽ (logo khung tên): verts = 4 góc (dưới-trái, dưới-phải, trên-phải, trên-trái) trong hệ local của instance */

@@ -140,3 +140,8 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[]): SheetVi
     };
   });
 }
+
+/** File có view mặt bằng đọc được từ bản ghi viewport (quét từng byte — chỉ gọi cho file bản vẽ). */
+export function hasPlanRecords(raw: Uint8Array): boolean {
+  return scanViewRecords(raw).some(r => Math.abs(r.d[2]) > 0.999 && r.s <= 0.1);
+}

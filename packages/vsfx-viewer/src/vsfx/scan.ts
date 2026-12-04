@@ -200,16 +200,19 @@ export function scanCircles(raw: Uint8Array): Shell[] {
     // Biến thể có khối thuộc tính (school_sheet_1: bong bóng lưới): `01 08 00 14 | 00×8 | 0C 00 00 00 00 | tâm | bán kính`
     const attr = raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && raw[o - 12] === 1 && raw[o - 11] === 8 && !raw[o - 10] && raw[o - 9] === 0x14 &&
       [1, 2, 3, 4, 5, 6, 7, 8].every(k => !raw[o - k]);
-    if (!attr && (raw[o - 4] !== 1 || raw[o - 3] || raw[o - 2] || raw[o - 1] || raw[o] || raw[o + 1] || raw[o + 2] || raw[o + 3] || raw[o + 4] ||
+    // Biến thể có khối màu (111_sheet_05: bong bóng lưới, r = 0.0131 ft nằm trong instance chữ số/chữ cái): `08 00 14 | 00×7 | 01 00 00 00 00 C2 00 | 0C 00 00 00 00 | tâm | bán kính`
+    const attr2 = !attr && o >= 18 && raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && !raw[o - 1] && raw[o - 2] === 0xc2 && !raw[o - 3] && !raw[o - 4] && !raw[o - 5] && !raw[o - 6] &&
+      raw[o - 7] === 1 && raw[o - 15] === 0x14 && raw[o - 17] === 8 && [8, 9, 10, 11, 12, 13, 14].every(k => !raw[o - k]);
+    if (!attr && !attr2 && (raw[o - 4] !== 1 || raw[o - 3] || raw[o - 2] || raw[o - 1] || raw[o] || raw[o + 1] || raw[o + 2] || raw[o + 3] || raw[o + 4] ||
       raw[o + 5] !== 0x0c || raw[o + 6] || raw[o + 7] || raw[o + 8] || raw[o + 9])) continue;
-    const c = attr ? o + 5 : o + 10, cx = f64(c), cy = f64(c + 8), cz = f64(c + 16), r = f64(c + 24);
+    const c = attr || attr2 ? o + 5 : o + 10, cx = f64(c), cy = f64(c + 8), cz = f64(c + 16), r = f64(c + 24);
     if (![cx, cy, cz, r].every(Number.isFinite) || !(r > 1e-4 && r < 1e3) || Math.abs(cx) > 1e5 || Math.abs(cy) > 1e5 || Math.abs(cz) > 1e5) continue;
     const v = new Float64Array((SEG + 1) * 3);
     for (let i = 0; i <= SEG; i++) {
       const t = (i / SEG) * 2 * Math.PI;
       v[i * 3] = cx + r * Math.cos(t); v[i * 3 + 1] = cy + r * Math.sin(t); v[i * 3 + 2] = cz;
     }
-    out.push({ off: c, end: c + 32, verts: v, faces: new Int32Array(0), faceColors: null, line: true, circle: { c: [cx, cy, cz], r } });
+    out.push({ off: c, end: c + 32, verts: v, faces: new Int32Array(0), faceColors: null, line: true, circle: { c: [cx, cy, cz], r }, recOnly: attr2 || undefined });
     o = c + 31;
   }
   return out;
@@ -222,7 +225,9 @@ export function scanArcs(raw: Uint8Array): Shell[] {
   const L = raw.length, { f64 } = views(raw), out: Shell[] = [];
   const SIG = [3, 0, 0, 0, 1, 0, 0, 0, 0, 0x0c, 0, 0, 0, 0, 1];
   outer: for (let o = 0; o + 15 + 72 <= L; o++) {
-    for (let k = 0; k < SIG.length; k++) if (raw[o + k] !== SIG[k]) continue outer;
+    // 03 = cung có vòng tròn đánh dấu (111_sheet_01); 01 = cung trơn (111_sheet_05: cung mở cửa r ≈ 2 ft, cung 延焼 r = 9.8 / 24.3 ft)
+    if (raw[o] !== 3 && raw[o] !== 1) continue;
+    for (let k = 1; k < SIG.length; k++) if (raw[o + k] !== SIG[k]) continue outer;
     const b = o + 15, P = Array.from({ length: 9 }, (_, i) => f64(b + i * 8));
     if (!P.every(x => Number.isFinite(x) && Math.abs(x) < 1e5) || P[2] !== P[5] || P[2] !== P[8]) continue;
     // tâm đường tròn ngoại tiếp 3 điểm (mặt phẳng XY)
@@ -244,7 +249,7 @@ export function scanArcs(raw: Uint8Array): Shell[] {
       const t = t0 + (sweep * i) / SEG;
       v[i * 3] = ux + r * Math.cos(t); v[i * 3 + 1] = uy + r * Math.sin(t); v[i * 3 + 2] = P[2];
     }
-    out.push({ off: b, end: b + 72, verts: v, faces: new Int32Array(0), faceColors: null, line: true });
+    out.push({ off: b, end: b + 72, verts: v, faces: new Int32Array(0), faceColors: null, line: true, recOnly: raw[o] === 1 || undefined });
     // vòng tròn nhỏ ở điểm đầu
     const q = b + 72 + 5;
     if (q + 32 <= L && raw[q] === 0x0c && !raw[q + 1] && !raw[q + 2] && !raw[q + 3] && !raw[q + 4]) {
