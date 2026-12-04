@@ -63,6 +63,24 @@ const vp = viewer.captureViewpoint();
 viewer.dispose();                  // giải phóng WebGL + gỡ DOM
 ```
 
+### Màu highlight đối tượng đang chọn
+
+Tuỳ chọn khi tạo / prop React `selectionStyle`, đổi lúc chạy bằng `setSelectionStyle(style)`; áp cho mọi file đang mở và file nạp sau:
+
+```ts
+interface SelectionStyle {
+  fillColor?: THREE.ColorRepresentation;   // màu phủ mặt, mặc định '#ff9800'
+  fillOpacity?: number;                    // 0..1, mặc định 0.35; 0 = chỉ còn viền
+  edgeColor?: THREE.ColorRepresentation;   // màu viền bao + cạnh, mặc định '#ff9800'
+}
+
+viewer.setSelectionStyle({ fillColor: '#00b0f0', fillOpacity: 0.25, edgeColor: '#0062e3' });
+viewer.setSelectionStyle(undefined);       // về mặc định
+```
+
+Màu nhận mọi dạng của three.js: `'#00b0f0'`, `'skyblue'`, `0x00b0f0`. Màu tô bằng `fillSelected(color)` là việc khác (tô cố định
+cho đối tượng), không đổi theo `selectionStyle`.
+
 ### Vị trí lớp phủ (ViewCube, FPS, hệ trục XYZ)
 
 Ba lớp phủ vẽ bằng WebGL và bám vào một góc khung nhìn. Vị trí là `OverlayPosition`:

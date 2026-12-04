@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { SceneModel, SelectionController } from '../vsfx';
+import type { SceneModel, SelectionController, SelectionStyle } from '../vsfx';
 import type { MeshData, SelectionInfo, Vec3 } from '../vsfx';
 import type { CubeNavigator } from '../viewport/cubeNavigator';
 import type { AxisGizmo } from '../viewport/axisGizmo';
@@ -94,6 +94,8 @@ export interface ViewerProps {
   fpsPosition?: OverlayPosition;
   /** vị trí hệ trục XYZ, ô 156×156 px (mặc định `{ corner: 'bottom-left', x: 16, y: 10 }`) */
   axesPosition?: OverlayPosition;
+  /** màu highlight đối tượng đang chọn: `{ fillColor, fillOpacity, edgeColor }` (mặc định cam '#ff9800', phủ 0.35) */
+  selectionStyle?: SelectionStyle;
   measureUnit?: MeasureUnit;
   measurePrecision?: MeasurePrecision;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
@@ -218,6 +220,8 @@ export interface ViewerContext {
   capGroup: THREE.Group;
   /** môi trường studio cho vật liệu PBR (kính) của các layer */
   envMap: THREE.Texture;
+  /** màu highlight đối tượng đang chọn (áp cho mọi layer, kể cả layer nạp sau) */
+  selectionStyle: SelectionStyle;
   /** dựng lại nắp mặt cắt; `interactive` = đang kéo mặt cắt (nắp quá lớn trên máy ít RAM thì tạm ẩn, dựng khi thả) */
   updateSectionCaps: (opts?: { interactive?: boolean }) => void;
   /** mặt phẳng cắt có tay nắm (kéo / xoay) — X, Y, Z theo trục file */

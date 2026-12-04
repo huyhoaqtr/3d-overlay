@@ -51,6 +51,7 @@ export function syncLayers(
       invalidate: c.invalidate,
     }, s);
     st.selection.setResolution(...c.size);
+    st.selection.setStyle(c.selectionStyle);
     model.setEdgesVisible(edges);
     c.layers.set(l.key, st);
     changed = true;

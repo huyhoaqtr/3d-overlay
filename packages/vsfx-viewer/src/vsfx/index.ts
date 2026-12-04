@@ -9,6 +9,7 @@ export { VsfxWorkerClient, AbortedError } from './client';
 export { SceneModel } from './buildScene';
 export type { Batch, PartRange } from './buildScene';
 export { SelectionController } from './selection';
-export type { SelectionInfo } from './selection';
+export { DEFAULT_SELECTION_STYLE, resolveSelectionStyle } from './selection';
+export type { SelectionInfo, SelectionStyle } from './selection';
 export { unitLabel } from './units';
 export type * from './types';

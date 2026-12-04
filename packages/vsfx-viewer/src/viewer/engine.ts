@@ -71,6 +71,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     fpsMeter: createFpsMeter(),
     capGroup: rig.capGroup,
     envMap: rig.envMap,
+    selectionStyle: {},
   } as unknown as ViewerContext;   // các trường còn lại (invalidate, measure, snapView…) gán ngay bên dưới
 
   c.invalidate = () => { c.state.dirty = true; };

@@ -33,6 +33,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     cubePosition,
     fpsPosition,
     axesPosition,
+    selectionStyle,
     measureUnit = 'm',
     measurePrecision = 'Auto',
     onLayerSize,
@@ -116,6 +117,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     [viewer, fpsPosition?.corner, fpsPosition?.x, fpsPosition?.y]);
   useEffect(() => { viewer?.setAxesPosition(axesPosition); },
     [viewer, axesPosition?.corner, axesPosition?.x, axesPosition?.y]);
+  useEffect(() => { viewer?.setSelectionStyle(selectionStyle); },
+    [viewer, selectionStyle?.fillColor, selectionStyle?.fillOpacity, selectionStyle?.edgeColor]);
   useEffect(() => { viewer?.setExplode(explode); }, [viewer, explode]);
   useEffect(() => { viewer?.setSectionType(sectionType); }, [viewer, sectionType]);
 

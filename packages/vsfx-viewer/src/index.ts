@@ -20,6 +20,7 @@ export type {
   MeshData,
   ModelSummary,
   SelectionInfo,
+  SelectionStyle,
   SheetView,
   Vec3,
   ViewOptions,

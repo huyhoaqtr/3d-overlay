@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { VsfxWorkerClient } from '../vsfx';
-import type { LoadStage, ModelSummary } from '../vsfx';
+import type { LoadStage, ModelSummary, SelectionStyle } from '../vsfx';
 import type { MeasurePrecision, MeasureUnit } from '../measure/measureManager';
 import type { NavCommand, SectionType } from '../types/nav';
 import { CUBE_CONTROLS_THEMES } from '../viewport/viewCubeControls';
@@ -46,6 +46,8 @@ export interface ViewerOptions extends ViewerCallbacks {
   fpsPosition?: OverlayPosition;
   /** vị trí hệ trục XYZ, ô 156×156 px (mặc định `{ corner: 'bottom-left', x: 16, y: 10 }`) */
   axesPosition?: OverlayPosition;
+  /** màu highlight đối tượng đang chọn: `{ fillColor, fillOpacity, edgeColor }` (mặc định cam '#ff9800', phủ 0.35) */
+  selectionStyle?: SelectionStyle;
 }
 
 /** Tuỳ chọn của `VsfxViewer.open`. */
@@ -101,6 +103,8 @@ export interface VsfxViewer extends Required<ViewerHandle> {
   setFpsPosition(pos?: OverlayPosition | null): void;
   /** đổi vị trí hệ trục XYZ; trường bỏ trống / `undefined` -> mặc định */
   setAxesPosition(pos?: OverlayPosition | null): void;
+  /** đổi màu highlight đối tượng đang chọn; trường bỏ trống / `undefined` -> mặc định */
+  setSelectionStyle(style?: SelectionStyle | null): void;
   setMeasureUnit(unit: MeasureUnit): void;
   setMeasurePrecision(precision: MeasurePrecision): void;
   /** thay các callback sự kiện (onSelect, onMeasureStateChange…) */
@@ -126,6 +130,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     cubePosition,
     fpsPosition,
     axesPosition,
+    selectionStyle,
     ...rest
   } = options;
   const opts = {
@@ -224,6 +229,11 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   const applyCubePosition = (p?: OverlayPosition | null) => { c.cubeNav.setPosition(p); c.invalidate(); };
   const applyFpsPosition = (p?: OverlayPosition | null) => { c.fpsMeter.setPosition(p); c.invalidate(); };
   const applyAxesPosition = (p?: OverlayPosition | null) => { c.axisGizmo.setPosition(p); c.invalidate(); };
+  const applySelectionStyle = (s?: SelectionStyle | null) => {
+    c.selectionStyle = { ...(s ?? {}) };
+    for (const l of c.layers.values()) l.selection.setStyle(c.selectionStyle);
+    c.invalidate();
+  };
 
   fitSize();
   applyBackground(background);
@@ -244,6 +254,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   applyCubePosition(cubePosition);
   applyFpsPosition(fpsPosition);
   applyAxesPosition(axesPosition);
+  applySelectionStyle(selectionStyle);
 
   // --- vòng lặp khung hình: theo dõi kích thước phần tử chứa, engine chỉ dựng khi `state.dirty`
   let raf = 0;
@@ -302,6 +313,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     setCubePosition: applyCubePosition,
     setFpsPosition: applyFpsPosition,
     setAxesPosition: applyAxesPosition,
+    setSelectionStyle: applySelectionStyle,
     setCallbacks(cbs) { callbacks = cbs; },
 
     dispose() {

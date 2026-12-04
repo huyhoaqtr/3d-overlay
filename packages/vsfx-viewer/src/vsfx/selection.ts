@@ -7,7 +7,31 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { copyPartEdges, copyPartTris, edgeRange, expandPartBox, partEdges, partTris, partVerts, triVertCount, type Batch, type SceneModel } from './buildScene';
 import type { Vec3 } from './types';
 
-const COLOR = 0xff9800;
+/**
+ * Màu highlight của đối tượng đang chọn. Màu nhận mọi dạng `THREE.ColorRepresentation`: '#ff9800', 'orange', 0xff9800…
+ */
+export interface SelectionStyle {
+  /** màu phủ mặt (mặc định '#ff9800') */
+  fillColor?: THREE.ColorRepresentation;
+  /** độ đục lớp phủ mặt 0..1 (mặc định 0.35; 0 = không phủ, chỉ còn viền) */
+  fillOpacity?: number;
+  /** màu viền bao + cạnh của đối tượng (mặc định '#ff9800') */
+  edgeColor?: THREE.ColorRepresentation;
+}
+
+export const DEFAULT_SELECTION_STYLE: Readonly<Required<SelectionStyle>> = {
+  fillColor: 0xff9800, fillOpacity: 0.35, edgeColor: 0xff9800,
+};
+
+/** ghép kiểu người dùng truyền với mặc định (độ đục kẹp về 0..1) */
+export function resolveSelectionStyle(s?: SelectionStyle | null): Required<SelectionStyle> {
+  const op = s?.fillOpacity;
+  return {
+    fillColor: s?.fillColor ?? DEFAULT_SELECTION_STYLE.fillColor,
+    fillOpacity: typeof op === 'number' && Number.isFinite(op) ? Math.min(1, Math.max(0, op)) : DEFAULT_SELECTION_STYLE.fillOpacity,
+    edgeColor: s?.edgeColor ?? DEFAULT_SELECTION_STYLE.edgeColor,
+  };
+}
 /** độ dày viền bao quanh (pixel) cho hình khối — khớp với linewidth = 1 của LineMaterial */
 const OUTLINE_PX = 1;
 /** ngưỡng thô (mét, world) khi dò đường gấp khúc; lọc tinh lại theo pixel */
@@ -49,6 +73,7 @@ export class SelectionController {
   private resolution = new THREE.Vector2(1, 1);
   private entityBoxes: Float32Array | null = null;
   private entityBoxValid: Uint8Array | null = null;
+  private style: Required<SelectionStyle> = { ...DEFAULT_SELECTION_STYLE };
 
   /** @param unitScale số mét của 1 đơn vị file (để báo kích thước theo mét) */
   constructor(private model: SceneModel, private cb: SelectionCallbacks, private unitScale = 1) {}
@@ -59,6 +84,12 @@ export class SelectionController {
 
   get selectedIds(): ReadonlySet<number> {
     return this.selected;
+  }
+
+  /** đổi màu highlight (vẽ lại ngay nếu đang chọn) */
+  setStyle(style?: SelectionStyle | null) {
+    this.style = resolveSelectionStyle(style);
+    if (this.selected.size) { this.rebuildHighlight(); this.cb.invalidate(); }
   }
 
   setResolution(w: number, h: number) {
@@ -653,7 +684,8 @@ export class SelectionController {
     // Khi chọn quá nhiều đối tượng (> 200 hoặc > 3M đỉnh), bỏ 5 pass stencil/outline và dùng LineSegments nhẹ để xoay mượt 60fps
     const heavy = this.selected.size > 200 || vN > 3_000_000;
 
-    if (vN) {
+    // nặng + không phủ mặt: không cần lưới mặt (không có pass stencil / viền bao)
+    if (vN && (!heavy || this.style.fillOpacity > 0)) {
       const fg = new THREE.BufferGeometry();
       fg.setAttribute('position', new THREE.BufferAttribute(fill, 3));
 
@@ -691,7 +723,7 @@ export class SelectionController {
             #include <colorspace_fragment>
           }
         `;
-        const uColor = new THREE.Color(COLOR);
+        const uColor = new THREE.Color(this.style.edgeColor);
         const dirs: [number, number][] = [[OUTLINE_PX, 0], [-OUTLINE_PX, 0], [0, OUTLINE_PX], [0, -OUTLINE_PX]];
         for (const [dx, dy] of dirs) {
           const outlineMat = new THREE.ShaderMaterial({
@@ -714,20 +746,22 @@ export class SelectionController {
         }
       }
 
-      const mesh = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
-        color: COLOR, transparent: true, opacity: .35, depthWrite: false, side: THREE.DoubleSide,
-        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-      }));
-      mesh.raycast = () => {};
-      mesh.renderOrder = 999;
-      this.highlights.push(mesh);
+      if (this.style.fillOpacity > 0) {
+        const mesh = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
+          color: this.style.fillColor, transparent: true, opacity: this.style.fillOpacity, depthWrite: false, side: THREE.DoubleSide,
+          polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+        }));
+        mesh.raycast = () => {};
+        mesh.renderOrder = 999;
+        this.highlights.push(mesh);
+      }
     }
 
     if (eN) {
       if (heavy || eN > 100_000) {
         const lg = new THREE.BufferGeometry();
         lg.setAttribute('position', new THREE.BufferAttribute(edge, 3));
-        const line = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: COLOR, depthTest: false, depthWrite: false }));
+        const line = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: this.style.edgeColor, depthTest: false, depthWrite: false }));
         line.raycast = () => {};
         line.renderOrder = 1000;
         this.highlights.push(line);
@@ -735,7 +769,7 @@ export class SelectionController {
         const lg = new LineSegmentsGeometry();
         lg.setPositions(edge);
         // depthTest tắt: cạnh highlight luôn vẽ nổi trên model ở mọi góc nhìn (không bị che khuất).
-        const mat = new LineMaterial({ color: COLOR, linewidth: vN ? 1 : 3, worldUnits: false, depthTest: false, depthWrite: false, transparent: true });
+        const mat = new LineMaterial({ color: new THREE.Color(this.style.edgeColor).getHex(), linewidth: vN ? 1 : 3, worldUnits: false, depthTest: false, depthWrite: false, transparent: true });
         mat.resolution.copy(this.resolution);
         const line = new LineSegments2(lg, mat);
         line.raycast = () => {};
