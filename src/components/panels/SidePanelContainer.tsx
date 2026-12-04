@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ActiveTab } from '../../types/ui';
-import { CloseIcon, EyeIcon, ViewsIcon, LayersIcon, ModelBrowserIcon, PropertiesIcon, SettingsIcon } from '../ui/Icons';
+import { CloseIcon, EyeIcon, ViewsIcon, LayersIcon, ModelBrowserIcon, PropertiesIcon, SettingsIcon, SheetIcon } from '../ui/Icons';
 
 interface SidePanelContainerProps {
   activeTab: ActiveTab;
@@ -10,6 +10,7 @@ interface SidePanelContainerProps {
 
 const TAB_CONFIG: Record<NonNullable<ActiveTab>, { title: string; icon: React.ReactNode }> = {
   views: { title: 'Views', icon: <ViewsIcon size={16} /> },
+  sheets: { title: 'Views & Sheets', icon: <SheetIcon size={16} /> },
   viewpoints: { title: 'Viewpoints', icon: <EyeIcon size={16} /> },
   overlay: { title: 'Overlay Models', icon: <LayersIcon size={16} /> },
   modelBrowser: { title: 'Model browser', icon: <ModelBrowserIcon size={16} /> },

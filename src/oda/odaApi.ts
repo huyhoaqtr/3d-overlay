@@ -32,6 +32,33 @@ export interface OdaFile {
   createdAt?: string;
   /** trạng thái job convert geometry (VSFX) phía server */
   geometryState: OdaStatus;
+  /** các phiên bản của file (mới nhất trước); mỗi phiên bản là một file riêng trên server (`fileId`) */
+  versions: OdaVersion[];
+  /** số phiên bản đang dùng (activeVersion) */
+  activeVersion: number;
+}
+
+/** Một phiên bản của file (mục trong `versions` của FileData) */
+export interface OdaVersion {
+  version: number;
+  /** id file của phiên bản này — dùng cho /geometry, /downloads… */
+  fileId: string;
+  size?: number;
+  createdAt?: string;
+  geometryState: OdaStatus;
+}
+
+/** Một model (view) đã convert của file: view 3D, sheet 2D… (GET /files/{id}/geometry) */
+export interface OdaModelInfo {
+  id: string;
+  /** tên đầy đủ từ server, vd "3D views\{3D}", "Sheets\A1 - Floor Plan" */
+  name: string;
+  /** tên hiển thị (bỏ tiền tố nhóm) */
+  label: string;
+  kind: '3d' | 'sheet' | 'other';
+  /** resource .vsfx để tải */
+  resource: string;
+  default: boolean;
 }
 
 interface OdaModel {
@@ -84,6 +111,22 @@ const geometryStateOf = (d: any): OdaStatus => {
     : 'none';
 };
 
+function versionsOf(d: any): OdaVersion[] {
+  const list: any[] = Array.isArray(d?.versions) ? d.versions : [];
+  const out = list
+    .filter(v => v && v.fileId != null)
+    .map(v => ({
+      version: Number(v.version ?? 0),
+      fileId: String(v.fileId),
+      size: v.size != null ? Number(v.size) : undefined,
+      createdAt: v.createdAt ?? v.created,
+      geometryState: geometryStateOf(v),
+    }));
+  // file cũ không có mảng versions: coi chính nó là phiên bản duy nhất
+  if (!out.length) out.push({ version: Number(d?.version ?? 0), fileId: String(d?.id), size: Number(d?.size ?? 0), createdAt: d?.created ?? d?.createdAt, geometryState: geometryStateOf(d) });
+  return out.sort((x, y) => y.version - x.version);
+}
+
 /** Danh sách file của odauser, kèm trạng thái convert (chỉ file `done` mới mở được trong viewer). */
 export async function listOdaFiles(signal?: AbortSignal): Promise<OdaFile[]> {
   const cfg = await loadOdaConfig();
@@ -104,6 +147,8 @@ export async function listOdaFiles(signal?: AbortSignal): Promise<OdaFile[]> {
       updatedAt: d.updatedAt,
       createdAt: d.created ?? d.createdAt ?? d.updatedAt,
       geometryState: geometryStateOf(d),
+      versions: versionsOf(d),
+      activeVersion: Number(d.activeVersion ?? d.version ?? 0),
     }));
 }
 
@@ -182,17 +227,34 @@ export function getOdaViewpointSnapshot(fileId: string, guid: string): Promise<s
 
 const isVsfx = (s?: string) => !!s && /\.vsfx$/i.test(s);
 
-/** Tìm tên resource .vsfx của model mặc định (giống Viewer2Page của WebViewer). */
-async function resolveVsfxResource(fileId: string, signal?: AbortSignal): Promise<string> {
-  const models: OdaModel[] = await (await odaFetch(`/files/${encodeURIComponent(fileId)}/geometry`, { signal })).json();
-  const ordered = [...(models ?? [])].sort((a, b) => Number(!!b.default) - Number(!!a.default));
-  for (const m of ordered) {
-    if (isVsfx(m.database)) return m.database!;
-    const g = m.geometry?.find(isVsfx);
-    if (g) return g;
+const modelsCache = new Map<string, Promise<OdaModelInfo[]>>();
+
+/** Các model đã convert của file (view 3D, sheet 2D…), model mặc định đứng đầu nhóm 3D. Cache theo id file (id phiên bản). */
+export function listOdaModels(fileId: string): Promise<OdaModelInfo[]> {
+  let p = modelsCache.get(fileId);
+  if (!p) {
+    p = odaFetch(`/files/${encodeURIComponent(fileId)}/geometry`)
+      .then(r => r.json())
+      .then((models: OdaModel[]) => (Array.isArray(models) ? models : []).flatMap((m, i): OdaModelInfo[] => {
+        const resource = isVsfx(m.database) ? m.database! : m.geometry?.find(isVsfx) ?? m.database;
+        if (!resource) return [];
+        const name = String(m.name ?? '');
+        const [group, ...rest] = name.split('\\');
+        const g = rest.length ? group.toLowerCase() : '';
+        const kind: OdaModelInfo['kind'] = /sheet/.test(g) ? 'sheet' : /3d|view/.test(g) || !rest.length ? '3d' : 'other';
+        return [{ id: String(m.id ?? i), name, label: rest.length ? rest.join('\\') : name || 'Model', kind, resource, default: !!m.default }];
+      }))
+      .catch(e => { modelsCache.delete(fileId); throw e; });
+    modelsCache.set(fileId, p);
   }
-  const fallback = ordered[0]?.database;
-  if (fallback) return fallback;
+  return p;
+}
+
+/** Resource .vsfx cần tải: của model `modelId` nếu có, không thì model mặc định (giống Viewer2Page của WebViewer). */
+async function resolveVsfxResource(fileId: string, modelId?: string): Promise<string> {
+  const models = await listOdaModels(fileId);
+  const m = (modelId && models.find(x => x.id === modelId)) || models.find(x => x.default) || models[0];
+  if (m) return m.resource;
   throw new Error('File trên server chưa có dữ liệu .vsfx (geometry chưa convert).');
 }
 
@@ -201,8 +263,10 @@ export async function downloadOdaVsfx(
   fileId: string,
   onProgress?: (ratio: number) => void,
   signal?: AbortSignal,
+  /** id model (view/sheet) từ listOdaModels; bỏ trống = model mặc định */
+  modelId?: string,
 ): Promise<ArrayBuffer> {
-  const resource = await resolveVsfxResource(fileId, signal);
+  const resource = await resolveVsfxResource(fileId, modelId);
   const r = await odaFetch(
     `/files/${encodeURIComponent(fileId)}/downloads/${encodeURIComponent(resource)}`,
     { signal },

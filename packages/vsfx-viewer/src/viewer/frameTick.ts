@@ -60,7 +60,14 @@ export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbac
     const prevClips = renderer.clippingPlanes;
     if (prevClips.length) renderer.clippingPlanes = [];
     cubeNav.render(renderer);
-    c.axisGizmo.render(renderer, c.size[0], c.size[1]);
+    // bản vẽ 2D (sheet / plan) -> ẩn hệ trục XYZ khi mọi layer đang hiện đều là bản vẽ (giống ViewCube)
+    let allSheet = false;
+    for (const l of c.layers.values()) {
+      if (!l.holder.visible) continue;
+      if (!l.data.sheet && !l.data.plan) { allSheet = false; break; }
+      allSheet = true;
+    }
+    if (!allSheet) c.axisGizmo.render(renderer, c.size[0], c.size[1]);
     c.fpsMeter.render(renderer, c.size[0], c.size[1]);
     renderer.setViewport(0, 0, c.size[0], c.size[1]);
     if (prevClips.length) renderer.clippingPlanes = prevClips;

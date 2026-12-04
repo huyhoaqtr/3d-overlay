@@ -191,6 +191,55 @@ body {
   color: var(--text-muted);
 }
 
+/* Nút nổi góc trên-phải khung xem (mỗi nút tách riêng): Sheets / Model browser / Properties / Viewpoints */
+.viewer-panel-bar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.viewer-panel-bar .nav-tab-btn {
+  height: 34px;
+  padding: 0 14px;
+  color: var(--text-main);
+  background: var(--surface-drawer);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.viewer-panel-bar .nav-tab-btn:hover:not(:disabled) {
+  border-color: var(--autodesk-blue-border);
+  color: var(--autodesk-blue);
+  background: var(--surface-drawer);
+}
+
+.viewer-panel-bar .nav-tab-btn.active {
+  background: var(--autodesk-blue-light);
+  border-color: var(--autodesk-blue-border);
+  color: var(--autodesk-blue-active);
+}
+
+.viewer-panel-bar .nav-tab-btn:disabled {
+  background: var(--surface-drawer);
+}
+
+@media (max-width: 768px) {
+  .viewer-panel-bar {
+    gap: 6px;
+  }
+
+  .viewer-panel-bar .nav-tab-btn {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
 .nav-tab-sep {
   width: 1px;
   height: 16px;
@@ -1094,7 +1143,8 @@ body {
   background: var(--autodesk-blue-active);
   color: #ffffff;
   font-weight: 600;
-  cursor: default;   /* mô hình đang mở: không click lại được */
+  cursor: default;
+  /* mô hình đang mở: không click lại được */
 }
 
 .view-item-row.selected .item-icon {
@@ -1148,6 +1198,188 @@ body {
 
 .view-item-row.selected .item-meta {
   color: rgba(255, 255, 255, 0.8);
+}
+
+/* ---- Panel Phiên bản & Sheets (bên phải): phiên bản file, view 3D, sheet 2D ---- */
+.sheets-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 0 16px;
+  font-size: 12.5px;
+}
+
+.sheets-file {
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheets-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheets-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.sheets-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.sheets-count {
+  font-weight: 500;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--autodesk-blue-light);
+  color: var(--autodesk-blue);
+  letter-spacing: 0;
+}
+
+.sheets-note {
+  padding: 2px 16px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.sheets-note.error {
+  color: #ef4444;
+  font-style: normal;
+}
+
+.sheets-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 16px;
+  padding: 0 8px;
+  height: 30px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-muted);
+  background: var(--surface-drawer);
+}
+
+.sheets-search:focus-within {
+  border-color: var(--autodesk-blue);
+}
+
+.sheets-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  color: var(--text-main);
+}
+
+.sheets-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 16px;
+  border-left: 3px solid transparent;
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.sheets-item:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.theme-dark .sheets-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.sheets-item.selected {
+  background: var(--autodesk-blue-light);
+  border-left-color: var(--autodesk-blue);
+  color: var(--autodesk-blue);
+  font-weight: 600;
+  cursor: default;
+}
+
+.sheets-item.selected .item-icon {
+  color: var(--autodesk-blue);
+}
+
+.sheets-item.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sheets-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sheets-item-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheets-item-meta {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sheets-version-no {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sheets-item.selected .sheets-version-no {
+  border-color: var(--autodesk-blue);
+  background: var(--autodesk-blue);
+  color: #fff;
+}
+
+.sheets-badge {
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.sheets-badge.warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
 }
 
 /* ==================== AUTODESK BOTTOM TOOLBAR ==================== */
@@ -2446,6 +2678,99 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.load-view {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(420px, 80vw);
+  margin-top: -4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--autodesk-blue);
+}
+
+.load-view span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* sheet 2D: tờ giấy có khung tên, các nét vẽ dần ra */
+.load-sheet {
+  position: relative;
+  width: 84px;
+  height: 60px;
+  margin-bottom: 22px;
+  border: 1.5px solid var(--autodesk-blue);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--autodesk-blue) 6%, transparent);
+  box-shadow: inset 0 0 12px color-mix(in srgb, var(--autodesk-blue) 18%, transparent);
+  overflow: hidden;
+}
+
+.load-sheet-title {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 22px;
+  height: 12px;
+  border: 1px solid var(--autodesk-blue);
+  opacity: 0.8;
+}
+
+.load-sheet-line {
+  position: absolute;
+  height: 1.5px;
+  background: var(--autodesk-blue);
+  transform-origin: left center;
+  animation: load-draw 2.4s ease-in-out infinite;
+}
+
+.load-sheet-line.l1 {
+  left: 8px;
+  top: 10px;
+  width: 46px;
+}
+
+.load-sheet-line.l2 {
+  left: 8px;
+  top: 22px;
+  width: 62px;
+  animation-delay: 0.3s;
+}
+
+.load-sheet-line.l3 {
+  left: 8px;
+  top: 34px;
+  width: 38px;
+  animation-delay: 0.6s;
+}
+
+.load-sheet-line.l4 {
+  left: 8px;
+  top: 46px;
+  width: 28px;
+  animation-delay: 0.9s;
+}
+
+@keyframes load-draw {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+
+  45%,
+  80% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
 }
 
 .load-stage {

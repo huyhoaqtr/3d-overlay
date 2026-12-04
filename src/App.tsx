@@ -24,6 +24,8 @@ import { MarkupOverlay } from './components/viewport/MarkupOverlay';
 import { SidePanelContainer } from './components/panels/SidePanelContainer';
 import { ViewsPanel, type SampleInfo } from './components/panels/ViewsPanel';
 import { ViewpointsPanel } from './components/panels/ViewpointsPanel';
+import { SheetsPanel } from './components/panels/SheetsPanel';
+import { ViewerPanelBar } from './components/viewport/ViewerPanelBar';
 import { PropertiesPanel } from './components/panels/PropertiesPanel';
 import { ModelTreePanel } from './components/panels/ModelTreePanel';
 import { SettingsPanel } from './components/panels/SettingsPanel';
@@ -34,8 +36,11 @@ import { DEFAULT_DEMO_SELECTION_STYLE, type ActiveTab, type DisplayOptions, type
 import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
-import { downloadOdaVsfx, listOdaFiles, listOdaViewpoints, startOdaConversion, type OdaFile, type OdaStatus } from './oda/odaApi';
+import { downloadOdaVsfx, listOdaFiles, listOdaModels, listOdaViewpoints, startOdaConversion, type OdaFile, type OdaModelInfo, type OdaStatus } from './oda/odaApi';
 import { useOdaUploads } from './oda/useOdaUploads';
+
+/** ViewCube nằm dưới thanh panel nổi góc trên-phải (12 lề + 36 thanh + 8 khoảng) */
+const CUBE_BELOW_BAR_Y = 56;
 
 interface Layer {
   key: number;
@@ -78,12 +83,29 @@ function toSampleNames(files: OdaFile[]): {
   return { names, ids, status, info };
 }
 
-/** Tham số URL giữ id file server đang mở, để F5 / chia sẻ link mở lại đúng mô hình */
-const FILE_PARAM = 'file';
-function setFileParam(id: string | null) {
-  const url = new URL(window.location.href);
-  if (id) url.searchParams.set(FILE_PARAM, id); else url.searchParams.delete(FILE_PARAM);
+/** Mô hình server đang mở: file gốc, phiên bản (id file của phiên bản) và model (view 3D / sheet 2D) */
+interface ServerTarget {
+  fileId: string;
+  versionFileId: string;
+  /** bỏ trống = model mặc định của phiên bản */
+  modelId?: string;
+}
+
+/** Tham số URL giữ mô hình server đang mở, để F5 / chia sẻ link mở lại đúng file, phiên bản và view/sheet:
+ *  ?file=<id file>[&ver=<id file của phiên bản, khi khác bản hiện hành>][&view=<id model>] */
+const URL_PARAMS = { file: 'file', version: 'ver', view: 'view' } as const;
+function setUrlTarget(t: ServerTarget | null) {
+  const url = new URL(window.location.href), q = url.searchParams;
+  const set = (k: string, v?: string | null) => { if (v) q.set(k, v); else q.delete(k); };
+  set(URL_PARAMS.file, t?.fileId);
+  set(URL_PARAMS.version, t && t.versionFileId !== t.fileId ? t.versionFileId : null);
+  set(URL_PARAMS.view, t?.modelId);
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+}
+function readUrlTarget(): ServerTarget | null {
+  const q = new URLSearchParams(window.location.search), fileId = q.get(URL_PARAMS.file);
+  if (!fileId) return null;
+  return { fileId, versionFileId: q.get(URL_PARAMS.version) || fileId, modelId: q.get(URL_PARAMS.view) || undefined };
 }
 
 /** Request danh sách file treo quá lâu thì huỷ (để polling không bị chặn mãi) */
@@ -277,31 +299,75 @@ export default function App() {
     for (const l of layersRef.current) if (l.summary) buildLayer(l.key);
   }, [glass, debugColors, buildLayer]);
 
+  // Mô hình server đang mở (file / phiên bản / view-sheet) + danh sách view-sheet của phiên bản đó
+  const [target, setTarget] = useState<ServerTarget | null>(null);
+  const [models, setModels] = useState<{ versionFileId: string; list: OdaModelInfo[] | null; error?: string } | null>(null);
+  const urlRestore = useRef<{ id: string; key: number } | null>(null);
+
+  const openServer = useCallback((t: ServerTarget, name: string) => {
+    urlRestore.current = null;
+    setTarget(t);
+    setUrlTarget(t);
+    addLayer(onProgress => downloadOdaVsfx(t.versionFileId, onProgress, undefined, t.modelId), name, true, true);
+  }, [addLayer]);
+
+  // Mở file server: bật sẵn panel Views & Sheets (màn lớn; màn nhỏ panel là drawer che mô hình nên để người dùng tự mở)
+  const isDesktopRef = useRef(isDesktop);
+  isDesktopRef.current = isDesktop;
+  const showSheetsPanel = useCallback(() => {
+    if (isDesktopRef.current) { setCompareMode(false); setActiveTab('sheets'); }
+  }, []);
+
   const openSample = useCallback((name: string | null) => {
     setSource(name);
-    urlRestore.current = null;
-    setFileParam(name ? sampleIdsRef.current.get(name) ?? null : null);
-    if (name) addLayer(fetchSample(name), name, true, true);
-  }, [addLayer, fetchSample]);
+    const id = name ? sampleIdsRef.current.get(name) : undefined;
+    if (name && id) { openServer({ fileId: id, versionFileId: id }, name); showSheetsPanel(); }
+    else { urlRestore.current = null; setTarget(null); setUrlTarget(null); }
+  }, [openServer, showSheetsPanel]);
 
-  // F5: mở lại file server ghi trong URL (?file=<id>). Tải NGAY theo id lúc vào trang (không chờ danh sách file — server chậm thì
+  // Danh sách view 3D / sheet 2D của phiên bản đang mở
+  useEffect(() => {
+    const vid = target?.versionFileId;
+    if (!vid) { setModels(null); return; }
+    let alive = true;
+    setModels(m => (m?.versionFileId === vid ? m : { versionFileId: vid, list: null }));
+    listOdaModels(vid)
+      .then(list => { if (alive) setModels({ versionFileId: vid, list }); })
+      .catch(e => { if (alive) setModels({ versionFileId: vid, list: [], error: errorMessage(e) }); });
+    return () => { alive = false; };
+  }, [target?.versionFileId]);
+
+  const activeFile = useMemo(() => (target ? remoteFiles.find(f => f.id === target.fileId) ?? null : null), [target, remoteFiles]);
+  const selectVersion = useCallback((versionFileId: string) => {
+    if (!target || !source || versionFileId === target.versionFileId) return;
+    openServer({ fileId: target.fileId, versionFileId }, source);   // phiên bản khác có thể có bộ view/sheet khác: về model mặc định
+  }, [target, source, openServer]);
+  const selectModel = useCallback((modelId: string) => {
+    if (!target || !source) return;
+    const def = models?.list?.find(m => m.default)?.id;
+    const cur = target.modelId ?? def;
+    if (modelId === cur) return;
+    openServer({ ...target, modelId: modelId === def ? undefined : modelId }, source);
+  }, [target, source, models, openServer]);
+
+  // F5: mở lại mô hình server ghi trong URL. Tải NGAY theo id lúc vào trang (không chờ danh sách file — server chậm thì
   // màn "Chưa mở mô hình nào" hiện cả chục giây); tên tạm cho tới khi danh sách về thì đổi sang tên thật và đánh dấu mục đang xem.
-  const urlRestore = useRef<{ id: string; key: number } | null>(null);
   const urlRestoreStarted = useRef(false);   // StrictMode chạy effect 2 lần lúc dev: chỉ tải một lần
   useEffect(() => {
     if (urlRestoreStarted.current) return;
     urlRestoreStarted.current = true;
-    const id = new URLSearchParams(window.location.search).get(FILE_PARAM);
-    if (!id) return;
-    addLayer(onProgress => downloadOdaVsfx(id, onProgress), 'Đang mở mô hình…', true, true);
-    urlRestore.current = { id, key: nextKey.current };   // addLayer cấp key đồng bộ trước lần await đầu tiên
-  }, [addLayer]);
+    const t = readUrlTarget();
+    if (!t) return;
+    openServer(t, 'Đang mở mô hình…');
+    showSheetsPanel();
+    urlRestore.current = { id: t.fileId, key: nextKey.current };   // addLayer cấp key đồng bộ trước lần await đầu tiên
+  }, [openServer, showSheetsPanel]);
   useEffect(() => {
     const r = urlRestore.current;
     if (!r || !remoteFiles.length) return;
     urlRestore.current = null;
     const name = [...sampleIds].find(([, v]) => v === r.id)?.[0];
-    if (!name) { setFileParam(null); return; }   // file đã bị xoá khỏi server: bỏ tham số hỏng (lỗi tải vẫn hiện ở viewport)
+    if (!name) { setTarget(null); setUrlTarget(null); return; }   // file đã bị xoá khỏi server: bỏ tham số hỏng (lỗi tải vẫn hiện ở viewport)
     setSource(name);
     patch(r.key, l => ({ name, status: { ...l.status, name } }));
   }, [remoteFiles, sampleIds, patch]);
@@ -309,7 +375,8 @@ export default function App() {
   const openFile = useCallback((file: File) => {
     setSource(null);
     urlRestore.current = null;
-    setFileParam(null);   // file từ máy không mở lại được sau F5
+    setTarget(null);
+    setUrlTarget(null);   // file từ máy không mở lại được sau F5
     addLayer(async () => file, file.name, true);   // truyền File: worker đọc dần (không nạp nguyên file vào RAM)
   }, [addLayer]);
 
@@ -391,6 +458,26 @@ export default function App() {
   const primaryLayer = layers.find(l => l.key === highlightKey) ?? layers[0] ?? null;
   // Chưa có mô hình (đang tải cũng tính là có) -> hiện màn hình chờ và khoá các chức năng cần mô hình
   const hasModel = layers.some(l => l.status.state === 'ready' || l.status.state === 'loading');
+
+  // view / sheet đang mở của file server (danh sách thuộc đúng phiên bản đang mở)
+  const modelList = target && models?.versionFileId === target.versionFileId ? models.list : null;
+  const activeModelId = target ? (target.modelId ?? modelList?.find(m => m.default)?.id) : undefined;
+  const activeModel = modelList?.find(m => m.id === activeModelId);
+  // màn loading: ghi rõ đang mở view / sheet nào (chỉ khi đang tải đúng mô hình server đó, không phải lớp overlay)
+  const loadingView = activeModel && layers.length === 1 && (activeModel.kind === 'sheet' || (modelList?.length ?? 0) > 1)
+    ? { label: activeModel.label, sheet: activeModel.kind === 'sheet' }
+    : undefined;
+  // ViewCube mặc định ở góc trên-phải: đẩy xuống dưới thanh panel nổi (trừ khi người dùng đã tự đặt vị trí)
+  const cubePosition = useMemo(() => {
+    const p = options.cubePosition;
+    return (!p.corner || p.corner === 'top-right') && p.y === undefined ? { ...p, y: CUBE_BELOW_BAR_Y } : p;
+  }, [options.cubePosition]);
+  // panel Sheets chỉ dùng cho file server: mở file từ máy thì đóng
+  const hadTarget = useRef(false);   // chỉ đóng khi đổi từ file server sang không (lúc mount target còn null trong khi F5 vừa bật panel)
+  useEffect(() => {
+    if (!target && hadTarget.current) setActiveTab(t => (t === 'sheets' ? null : t));
+    hadTarget.current = !!target;
+  }, [target]);
   const lastLoadError = [...layers].reverse().find(l => l.status.state === 'error');
 
   // Viewpoint thật của model đang xem, lấy từ server theo id file
@@ -539,7 +626,7 @@ export default function App() {
           hideCube={is2D}
           showFps={options.showFps}
           showAxes={options.showAxes}
-          cubePosition={options.cubePosition}
+          cubePosition={cubePosition}
           fpsPosition={options.fpsPosition}
           axesPosition={options.axesPosition}
           selectionStyle={options.selectionStyle}
@@ -551,7 +638,15 @@ export default function App() {
           onMeasureStateChange={setMeasureState}
         />
 
-        <LoadingOverlay layers={panelLayers} />
+        <LoadingOverlay layers={panelLayers} view={loadingView} />
+
+        {hasModel && (
+          <ViewerPanelBar
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            hasServerModel={!!target}
+          />
+        )}
 
         <MarkupOverlay
           active={navCommand === 'markup'}
@@ -690,6 +785,21 @@ export default function App() {
         </div>
         {!compareMode && (
           <>
+        {activeTab === 'sheets' && target && (
+          <SidePanelContainer activeTab="sheets" onClose={() => setActiveTab(null)}>
+            <SheetsPanel
+              fileName={source ?? primaryLayer?.name ?? ''}
+              versions={activeFile?.versions ?? []}
+              activeVersionFileId={target.versionFileId}
+              models={modelList}
+              modelsError={models?.versionFileId === target.versionFileId ? models.error : undefined}
+              activeModelId={activeModelId}
+              onSelectVersion={selectVersion}
+              onSelectModel={selectModel}
+            />
+          </SidePanelContainer>
+        )}
+
         {activeTab === 'viewpoints' && (
           <SidePanelContainer activeTab="viewpoints" onClose={() => setActiveTab(null)}>
             <ViewpointsPanel

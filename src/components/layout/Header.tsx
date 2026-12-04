@@ -2,10 +2,7 @@ import React from 'react';
 import {
   AppBrandLogo,
   ViewsIcon,
-  EyeIcon,
   LayersIcon,
-  ModelBrowserIcon,
-  PropertiesIcon,
   SettingsIcon,
   HelpIcon,
   SunIcon,
@@ -41,16 +38,18 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleLight,
   onOpenHelp,
 }) => {
-  const TabBtn = ({ tab, title, icon, label, needsModel = false }: {
+  const TabBtn = ({ tab, title, icon, label, needsModel = false, lockedHint }: {
     tab: NonNullable<ActiveTab>; title: string; icon: React.ReactNode; label: string; needsModel?: boolean;
+    /** khoá thêm theo điều kiện riêng (kèm lý do) */
+    lockedHint?: string;
   }) => {
-    const locked = needsModel && !hasModel;
+    const locked = (needsModel && !hasModel) || !!lockedHint;
     return (
       <button
         className={`nav-tab-btn ${activeTab === tab ? 'active' : ''}`}
         onClick={() => onSelectTab(activeTab === tab ? null : tab)}
         disabled={locked}
-        title={locked ? NEED_MODEL_HINT : title}
+        title={locked ? (needsModel && !hasModel ? NEED_MODEL_HINT : lockedHint) : title}
       >
         {icon}
         <span className="nav-tab-text">{label}</span>
@@ -74,12 +73,7 @@ export const Header: React.FC<HeaderProps> = ({
             <TabBtn tab="views" title="Xem danh sách mô hình (Models & Views)" icon={<ViewsIcon size={15} />} label="Views" />
           )}
 
-          {/* Nhóm 1: xem / phân tích mô hình đang mở */}
-          <TabBtn tab="modelBrowser" needsModel title="Cây cấu trúc mô hình" icon={<ModelBrowserIcon size={15} />} label="Model browser" />
-          <TabBtn tab="properties" needsModel title="Bảng thuộc tính đối tượng" icon={<PropertiesIcon size={15} />} label="Properties" />
-          <TabBtn tab="viewpoints" needsModel title="Danh sách viewpoint của mô hình" icon={<EyeIcon size={15} />} label="Viewpoints" />
-
-          <span className="nav-tab-sep" aria-hidden="true" />
+          {/* Sheets / Model browser / Properties / Viewpoints: thanh nổi góc trên-phải khung xem (ViewerPanelBar) */}
 
           {/* Nhóm 2: làm việc với nhiều mô hình */}
           <TabBtn tab="overlay" needsModel title="Chồng ghép và quản lý nhiều mô hình (Overlay)" icon={<LayersIcon size={15} />} label="Overlay" />

@@ -296,8 +296,8 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                 const uploaded = parseDate(info?.uploadedAt);
                 const metaText = [sizeText, uploaded && formatDate(uploaded)].filter(Boolean).join(' · ');
                 return (
+                  <React.Fragment key={sample}>
                   <div
-                    key={sample}
                     ref={isActive ? activeRowRef : undefined}
                     className={`view-item-row${isActive ? ' selected' : ''}${ready ? '' : ' not-ready'}`}
                     // mô hình đang mở: không click lại (tránh tải lại từ server và xoá công cụ/markup đang dùng)
@@ -334,6 +334,7 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                       )}
                     </div>
                   </div>
+                  </React.Fragment>
                 );
               })}
 

@@ -22,6 +22,6 @@ export interface DisplayOptions extends ViewOptions {
   selectionStyle: DemoSelectionStyle;
 }
 
-export type ActiveTab = 'views' | 'viewpoints' | 'overlay' | 'modelBrowser' | 'properties' | 'settings' | null;
+export type ActiveTab = 'views' | 'sheets' | 'viewpoints' | 'overlay' | 'modelBrowser' | 'properties' | 'settings' | null;
 
 export type ViewOrientation = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso';

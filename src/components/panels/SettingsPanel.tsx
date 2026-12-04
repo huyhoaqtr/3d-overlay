@@ -16,7 +16,7 @@ const CORNERS: { value: OverlayCorner; label: string }[] = [
 
 /** mặc định của package (chỉ để hiện placeholder; ô để trống = dùng mặc định) */
 const POSITION_ROWS: { key: PositionKey; label: string; def: { corner: OverlayCorner; x: string; y: number } }[] = [
-  { key: 'cubePosition', label: 'ViewCube', def: { corner: 'top-right', x: '12', y: 12 } },
+  { key: 'cubePosition', label: 'ViewCube', def: { corner: 'top-right', x: '12', y: 56 } },
   { key: 'fpsPosition', label: 'Đồng hồ FPS', def: { corner: 'bottom-right', x: '28 / 18', y: 60 } },
   { key: 'axesPosition', label: 'Hệ trục XYZ', def: { corner: 'bottom-left', x: '16', y: 10 } },
 ];
