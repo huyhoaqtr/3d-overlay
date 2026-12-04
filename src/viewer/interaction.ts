@@ -75,10 +75,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   const onControlsChange = () => {
     if (pendingBegin) {
       pendingBegin = false;
-      // Chỉ chuẩn hoá camera.up về (0, 1, 0) khi người dùng thực sự KÉO để orbit tự do (không reset khi click đơn hay đang Pan)
-      if (controls.mouseButtons.LEFT === THREE.MOUSE.ROTATE && Math.abs(c.camera.up.y - 1) > 0.01) {
-        c.camera.up.set(0, 1, 0);
-      }
+      // KHÔNG chuẩn hoá camera.up về +Y ở đây: orbit (rotateAroundPivot) xoay quanh camera.up hiện tại nên giữ được hướng đã roll bằng ViewCube;
+      // reset ở đây làm pan/zoom/orbit sau khi roll nhảy về hướng trước khi roll.
       begin();
     } else if (interacting) for (const l of c.layers.values()) l.model.updateDetail(c.camera);   // camera đổi -> tính lại phần chi tiết cần ẩn (tự giới hạn tần suất)
     c.invalidate();
@@ -138,8 +136,14 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       down = null;
       return;
     }
-    if (c.state.anim) c.state.anim = null; // Huỷ animation nếu người dùng tương tác chuột
-    if (c.state.rollAnim) c.state.rollAnim = null;
+    // Huỷ animation nếu người dùng tương tác chuột; camera.up nhảy luôn về hướng đích để orbit không bắt đầu từ trục "lên" lệch giữa chừng
+    const cut = c.state.anim ?? c.state.rollAnim;
+    if (cut) {
+      c.camera.up.copy(cut.targetUp);
+      c.camera.lookAt(controls.target);
+      c.state.anim = null;
+      c.state.rollAnim = null;
+    }
     down = (e.pointerType !== 'mouse' || e.button === 0) ? { x: e.clientX, y: e.clientY, pointerId: e.pointerId } : null;
     if (down) {
       const rect = dom.getBoundingClientRect();

@@ -8,7 +8,7 @@ export interface OrbitPivotResult {
   source: PivotSource;
 }
 
-const _upY = new THREE.Vector3(0, 1, 0);
+const _up = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _qYaw = new THREE.Quaternion();
@@ -108,24 +108,28 @@ export function rotateAroundPivot(
   if (dist < 1e-6) return;
   _fwd.divideScalar(dist);
 
-  const curPhi = Math.acos(THREE.MathUtils.clamp(-_fwd.y, -1, 1));
+  // Trục "lên" của orbit = camera.up hiện tại (bình thường là +Y; sau khi roll ở mặt bên bằng mũi tên ViewCube là ±X / ±Z).
+  // Trước đây cố định +Y và đặt lại camera.up = Y -> kéo orbit sau khi roll làm camera nhảy về hướng trước khi roll.
+  _up.copy(camera.up).normalize();
+  if (_up.lengthSq() < 1e-6) _up.set(0, 1, 0);
+
+  const curPhi = Math.acos(THREE.MathUtils.clamp(-_fwd.dot(_up), -1, 1));
   const nextPhi = THREE.MathUtils.clamp(curPhi + dPhi, 0.02, Math.PI - 0.02);
   const clampedDPhi = nextPhi - curPhi;
 
-  _right.crossVectors(_fwd, _upY);
+  _right.crossVectors(_fwd, _up);
   if (_right.lengthSq() < 1e-6) {
-    _right.set(1, 0, 0);
+    _right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
   } else {
     _right.normalize();
   }
 
-  _qYaw.setFromAxisAngle(_upY, dTheta);
+  _qYaw.setFromAxisAngle(_up, dTheta);
   _qPitch.setFromAxisAngle(_right, clampedDPhi);
   _qAll.multiplyQuaternions(_qYaw, _qPitch);
 
   camera.position.sub(pivot).applyQuaternion(_qAll).add(pivot);
   controls.target.sub(pivot).applyQuaternion(_qAll).add(pivot);
-  camera.up.set(0, 1, 0);
   camera.lookAt(controls.target);
   camera.updateMatrixWorld();
 }
