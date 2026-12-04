@@ -148,15 +148,19 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) { frame = b; frameM = ins.M.clone(); } }
   if (!plans.length) {
     if (!legends.length) return null;
-    // Sheet chỉ có bảng Legend (vd 18/20 - 建具表): các shell giấy (bảng Schedule góc trên trái) và shell legend có thể bị gộp chung 1 handle -> tách cụm giấy ra, rồi đặt cụm legend vào rect của nó.
+    // Sheet chỉ có bảng Legend (vd 18/20 - 建具表, A001 - Title Sheet): các shell giấy và shell legend có thể bị gộp chung 1 handle -> tách cụm giấy ra, rồi đặt cụm legend vào rect của nó.
     const L = legends[0], mx = 0.05 * L.w, my = 0.05 * L.h;
     const inL = (x: number, y: number) => x >= L.cx - L.w / 2 - mx && x <= L.cx + L.w / 2 + mx && y >= L.cy - L.h / 2 - my && y <= L.cy + L.h / 2 + my;
     const inPaper = (x: number, y: number) => !frame || (x >= frame[0] - 0.1 && x <= frame[3] + 0.1 && y >= frame[1] - 0.1 && y <= frame[4] + 0.1);
-    const cx = (L.rect[0] + L.rect[2]) / 2, cy = (L.rect[1] + L.rect[3]) / 2;
-    const T = frameM.clone().multiply(
-      new THREE.Matrix4().makeScale(L.s, L.s, 1).setPosition(cx - L.s * (L.p[0] + L.cx), cy - L.s * (L.p[1] + L.cy), 0),
-    );
+    const legendMat = (r: ViewRecord) => {
+      const cx = (r.rect[0] + r.rect[2]) / 2, cy = (r.rect[1] + r.rect[3]) / 2;
+      return frameM.clone().multiply(
+        new THREE.Matrix4().makeScale(r.s, r.s, 1).setPosition(cx - r.s * (r.p[0] + r.cx), cy - r.s * (r.p[1] + r.cy), 0),
+      );
+    };
+    const T = legendMat(L);
     const extra: Instance[] = [];
+    let legIdx = 0;
     for (const ins of live) {
       if (ins.paper) continue;
       const e = ins.M.elements;
@@ -179,7 +183,26 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
       } else if (papParts.length && !legParts.length) {
         ins.M = frameM.clone().multiply(ins.M); ins.paper = true; continue;
       }
-      if (legParts.length) { ins.M = T.clone().multiply(ins.M); ins.paper = true; ins.annotation = true; }
+      if (legParts.length) {
+        const origM = ins.M.clone();
+        const imgShs = legParts.flatMap(p => p.shells.map(sh => ({ p, sh }))).filter(x => x.sh.image);
+        if (legends.length > 1 && imgShs.length === legends.length && legParts.every(p => p.shells.every(sh => sh.image))) {
+          ins.parts = [{ ...imgShs[0].p, shells: [imgShs[0].sh] }];
+          ins.M = T.clone().multiply(origM); ins.paper = true; ins.annotation = true;
+          for (let k = 1; k < imgShs.length; k++) {
+            extra.push({
+              ...ins,
+              parts: [{ ...imgShs[k].p, shells: [imgShs[k].sh] }],
+              M: legendMat(legends[k]).multiply(origM),
+              paper: true,
+              annotation: true,
+            });
+          }
+        } else {
+          const r = legends[Math.min(legIdx++, legends.length - 1)];
+          ins.M = legendMat(r).multiply(origM); ins.paper = true; ins.annotation = true;
+        }
+      }
     }
     if (extra.length) live.push(...extra);
     return null;
