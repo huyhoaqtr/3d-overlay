@@ -151,6 +151,78 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   } | null = null;
   let restoreRotate = false;
 
+  // ---- Pan "cầm kéo": điểm mô hình dưới con trỏ lúc nhấn luôn nằm đúng dưới con trỏ khi kéo (thay cho pan của
+  // OrbitControls vốn dịch theo độ sâu của target và nhân panSpeed nên lệch so với chuột)
+  let panDrag: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    /** điểm được "cầm" (thế giới) */
+    anchor: THREE.Vector3;
+    /** mặt phẳng qua anchor, vuông góc hướng nhìn */
+    plane: THREE.Plane;
+    active: boolean;
+  } | null = null;
+  let restorePan = false;
+  const panRay = new THREE.Raycaster();
+  const panHit = new THREE.Vector3();
+  const panDelta = new THREE.Vector3();
+  const viewDir = new THREE.Vector3();
+
+  /** đặt tia từ camera qua điểm màn hình (client px) */
+  const setRayAt = (ray: THREE.Raycaster, clientX: number, clientY: number): boolean => {
+    const rect = dom.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    c.camera.updateMatrixWorld();
+    ray.setFromCamera(ndc, c.camera);
+    return true;
+  };
+
+  /** điểm mô hình dưới con trỏ; trượt ra ngoài mô hình thì lấy điểm trên mặt phẳng qua target */
+  const pickPanAnchor = (clientX: number, clientY: number): { anchor: THREE.Vector3; plane: THREE.Plane } | null => {
+    if (!setRayAt(raycaster, clientX, clientY)) return null;
+    c.camera.getWorldDirection(viewDir);
+    const clipPlanes = c.renderer.clippingPlanes;
+    let best: { distance: number; point: THREE.Vector3 } | null = null;
+    for (const l of c.layers.values()) {
+      if (!l.holder.visible) continue;
+      const h = l.selection.hitTest(raycaster, clipPlanes, false);
+      if (h?.point && (!best || h.distance < best.distance)) best = { distance: h.distance, point: h.point };
+    }
+    const plane = new THREE.Plane();
+    if (best) {
+      plane.setFromNormalAndCoplanarPoint(viewDir, best.point);
+      return { anchor: best.point.clone(), plane };
+    }
+    plane.setFromNormalAndCoplanarPoint(viewDir, controls.target);
+    const p = raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    return p ? { anchor: p, plane } : null;
+  };
+
+  /** nút / ngón đang nhấn ứng với thao tác pan của OrbitControls */
+  const isPanPress = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse') return controls.touches.ONE === THREE.TOUCH.PAN;
+    const act = e.button === 0 ? controls.mouseButtons.LEFT
+      : e.button === 1 ? controls.mouseButtons.MIDDLE : e.button === 2 ? controls.mouseButtons.RIGHT : null;
+    return act === THREE.MOUSE.PAN;
+  };
+
+  const cancelPanDrag = () => {
+    if (!panDrag) return;
+    const wasActive = panDrag.active;
+    panDrag = null;
+    if (restorePan) {
+      controls.enablePan = true;
+      restorePan = false;
+    }
+    if (wasActive) {
+      c.cursors.setActiveDrag(null);
+      if (idleTimer != null) clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(endInteraction, 150);
+    }
+  };
+
   const cancelOrbitDrag = () => {
     if (!orbitDrag) return;
     const wasActive = orbitDrag.active;
@@ -173,6 +245,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       // Multi-touch (zoom/pan 2 ngón trên iPad/mobile): nhường hoàn toàn cho OrbitControls
       down = null;
       cancelOrbitDrag();
+      cancelPanDrag();
       controlsDragKind = 'pan';
       if (boxSelecting) { boxSelecting = false; c.cursors.setBoxSelecting(false); controls.enabled = true; boxEl.style.display = 'none'; }
       return;
@@ -248,6 +321,18 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       }
     }
 
+    if (!boxSelecting && !orbitDrag && !c.state.fpActive && controls.enabled && controls.enablePan && !e.shiftKey && isPanPress(e)) {
+      const rect = dom.getBoundingClientRect();
+      if (!cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top)) {
+        const a = pickPanAnchor(e.clientX, e.clientY);
+        if (a) {
+          panDrag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, anchor: a.anchor, plane: a.plane, active: false };
+          controls.enablePan = false;   // OrbitControls không pan song song
+          restorePan = true;
+        }
+      }
+    }
+
     // Thích ứng tốc độ pan khi camera ở rất gần mô hình
     updatePanSpeed(c);
   };
@@ -286,6 +371,25 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       const dPhi = -2 * Math.PI * (dy / h) * controls.rotateSpeed;
       rotateAroundPivot(c, orbitDrag.pivot, dTheta, dPhi);
       c.invalidate();
+      return;
+    }
+
+    if (panDrag && e.pointerId === panDrag.pointerId && activePointers.size === 1) {
+      if (!panDrag.active) {
+        if (Math.hypot(e.clientX - panDrag.startX, e.clientY - panDrag.startY) <= CLICK_SLOP_PX) return;
+        panDrag.active = true;
+        c.cursors.setActiveDrag('pan');
+        begin();
+      }
+      if (setRayAt(panRay, e.clientX, e.clientY) && panRay.ray.intersectPlane(panDrag.plane, panHit)) {
+        // dời camera + target đúng bằng độ lệch -> tia qua con trỏ lại đi qua anchor
+        panDelta.subVectors(panDrag.anchor, panHit);
+        c.camera.position.add(panDelta);
+        controls.target.add(panDelta);
+        c.camera.updateMatrixWorld();
+        for (const l of c.layers.values()) l.model.updateDetail(c.camera);
+        c.invalidate();
+      }
       return;
     }
 
@@ -364,8 +468,9 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       if (!orbitDrag?.active) c.cursors.setActiveDrag(null);
     }
     if (e.pointerType !== 'mouse') endTouchHighlight();
-    const wasOrbit = !!orbitDrag?.active;
+    const wasOrbit = !!orbitDrag?.active || !!panDrag?.active;
     cancelOrbitDrag();
+    cancelPanDrag();
     if (cubeCtlDown) {
       const pressed = cubeCtlDown;
       cubeCtlDown = null;
@@ -515,6 +620,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     cubeCtlDown = null;
     if (e.pointerType !== 'mouse') endTouchHighlight();
     cancelOrbitDrag();
+    cancelPanDrag();
     if (boxSelecting) { boxSelecting = false; c.cursors.setBoxSelecting(false); controls.enabled = true; boxEl.style.display = 'none'; }
   };
 
@@ -532,6 +638,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       if (touchFlashTimer != null) clearTimeout(touchFlashTimer);
       clearMeasureResumeTimer();
       cancelOrbitDrag();
+      cancelPanDrag();
       dom.removeEventListener('pointerdown', onDown, { capture: true } as EventListenerOptions);
       dom.removeEventListener('pointerup', onUp);
       dom.removeEventListener('pointercancel', onCancel);

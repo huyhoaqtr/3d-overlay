@@ -30,7 +30,7 @@ export function createRig(gl: THREE.WebGLRenderer, scene: THREE.Scene, host: HTM
   (orthoCamera as { manual?: boolean }).manual = true;
   const camera: ViewerCamera = orthoCamera; // mặc định orthographic; 1st Person dùng perspective
   const controls = new OrbitControls(camera, gl.domElement);
-  controls.enableDamping = true;
+  controls.enableDamping = false;
   controls.minDistance = 0.01;
   controls.screenSpacePanning = true;
 
