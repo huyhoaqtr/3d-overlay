@@ -863,7 +863,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           // nhãn level thứ cấp: x = X, y = Z (toạ độ mô hình), cao chữ theo đơn vị mô hình -> chiếu có nhân tỉ lệ s, trục chữ = trục giấy
           const px = view.a + view.s * sh.verts[0], py = view.b + view.s * sh.verts[1];
           if (px < view.crop[0] || px > view.crop[2] || py < view.crop[1] || py > view.crop[3]) continue;
-          texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, 0], ax: [Math.cos(sh.text.rot), Math.sin(sh.text.rot), 0], ay: [-Math.sin(sh.text.rot), Math.cos(sh.text.rot), 0] });
+          texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, view.fromRecords && !view.plan ? 0.03 : 0], ax: [Math.cos(sh.text.rot), Math.sin(sh.text.rot), 0], ay: [-Math.sin(sh.text.rot), Math.cos(sh.text.rot), 0] });
           continue;
         }
         if (sh.image) {   // ảnh bitmap (logo khung tên): danh sách riêng, dựng bằng texture ở main thread; góc ảnh qua ma trận instance (như chữ)
@@ -895,7 +895,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           }
           texts.push({
             entity: id, color: redKeep(sh, color) || lineInk || (labelInk && sh.text.s.length > 3 && !sh.text.s.includes(':') ? labelInk : color), text: sh.text.s, height: sh.text.h * sy,
-            origin: [e[0] * x + e[4] * y + e[12] - (view ? 0 : ox), e[1] * x + e[5] * y + e[13] - (view ? 0 : oy), e[2] * x + e[6] * y + e[14] - (view ? 0 : oz) + (view && !view.plan && view.fromRecords && tagHandles.has(ins.handle ?? '') ? 0.03 : 0)],
+            origin: [e[0] * x + e[4] * y + e[12] - (view ? 0 : ox), e[1] * x + e[5] * y + e[13] - (view ? 0 : oy), e[2] * x + e[6] * y + e[14] - (view ? 0 : oz) + (view && !view.plan && view.fromRecords ? 0.03 : 0)],   // chữ chú thích mặt đứng/mặt cắt luôn nằm trên hình học mô hình (Revit vẽ chú thích đè lên mô hình)
+
             ax: ax.normalize().toArray() as [number, number, number], ay: ay.normalize().toArray() as [number, number, number],
           });
           continue;
@@ -949,7 +950,10 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
               return [lo, hi];
             };
             const [lo, hi] = zr(ins.M), [ilo, ihi] = zr(new THREE.Matrix4());
-            if ((lo < -30 || hi > 60) && ilo >= -30 && ihi <= 60) Ml = viewMatrix(view, new THREE.Matrix4());
+            // ĐO ĐƯỢC (09 - 断面図(1)): điểm đầu đường level TRÙNG đúng điểm dời của ma trận instance (local (−13.74, 28.32, z) = T) -> toạ độ đã tuyệt đối, ma trận chỉ đặt đầu level.
+            // Quy luật chính xác này thay cho ngưỡng dải z (bỏ sót 3 trong 9 level: bị áp ma trận → đường thừa ở Z + 28 ft).
+            const me = ins.M.elements, absStart = vv.length >= 6 && Math.abs(vv[0] - me[12]) < 1e-3 && Math.abs(vv[1] - me[13]) < 1e-3 && Math.abs(vv[2] - me[14]) < 1e-3 && !ins.M.equals(new THREE.Matrix4());
+            if (absStart || ((lo < -30 || hi > 60) && ilo >= -30 && ihi <= 60)) Ml = viewMatrix(view, new THREE.Matrix4());
           }
           // Nét đứt (hiệu chỉnh theo ảnh gốc): đường lưới và đường level nằm ĐÚNG trên mặt phẳng view (Y = y0) và dài > 5 ft; file không lưu kiểu nét
           // trong bản ghi đường (cờ màu cb/04 hay 80/02 đều giống đường liền) nên chưa đọc được từ dữ liệu.
