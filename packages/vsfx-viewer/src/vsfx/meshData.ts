@@ -12,8 +12,9 @@ function viewMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
   // nếu để z' = −s·Y thì tấm địa hình dài vài chục ft lệch hẳn ra ngoài khung khi nhìn xiên.
   const kz = s * 0.02;
   if (v.plan) return new THREE.Matrix4().set(s, 0, 0, a, 0, s, 0, b, 0, 0, kz, -kz * y0, 0, 0, 0, 1).multiply(M);   // mặt bằng: X,Y → giấy, Z cao = gần camera
-  const dr = v.dir ?? 1;   // dir = −1: nhìn theo −Y -> X lật gương, gần camera = Y lớn
-  return new THREE.Matrix4().set(dr * s, 0, 0, a, 0, 0, s, b, 0, -dr * kz, 0, dr * kz * y0, 0, 0, 0, 1).multiply(M);
+  const dr = v.dir ?? 1, ax = v.axis === 'x', hc = ax ? 1 : 0, dc = ax ? 0 : 1, cd = ax ? dr : -dr;   // dir = hướng sang phải của giấy theo trục ngang; cd = hệ số độ sâu (gần camera = z' lớn)
+  const m = [0, 0, 0, a, 0, 0, s, b, 0, 0, 0, -cd * kz * y0, 0, 0, 0, 1]; m[hc] = dr * s; m[8 + dc] = cd * kz;
+  return new THREE.Matrix4().set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number])).multiply(M);
 }
 
 /** Chú thích của view (đầu level, vòng tròn lưới, chữ…) có kích thước tính theo TỈ LỆ IN (cao chữ 0.0098 ft = 3 mm giấy): chỉ VỊ TRÍ được chiếu và
@@ -22,9 +23,10 @@ function annMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
   const { s, a, b, y0 } = v, kz = s * 0.02, e = M.elements;
   const lin = M.clone(); lin.setPosition(0, 0, 0);
   if (v.plan) return new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, kz / s, 0, 0, 0, 0, 1).multiply(lin).setPosition(a + s * e[12], b + s * e[13], kz * (e[14] - y0));
-  const dr = v.dir ?? 1;
-  const A = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -dr * kz / s, 0, 0, 0, 0, 0, 1).multiply(lin);
-  return A.setPosition(a + dr * s * e[12], b + s * e[14], -dr * kz * (e[13] - y0));
+  const dr = v.dir ?? 1, ax = v.axis === 'x', hc = ax ? 1 : 0, dc = ax ? 0 : 1, cd = ax ? dr : -dr;
+  const m = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]; m[hc] = 1; m[8 + dc] = cd * kz / s;
+  const A = new THREE.Matrix4().set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number])).multiply(lin);
+  return A.setPosition(a + dr * s * e[12 + hc], b + s * e[14], cd * kz * (e[12 + dc] - y0));
 }
 
 /** Shell/đường có kích thước local < 0.5 ft là hình tính theo tỉ lệ in (xem annMatrix). */
@@ -721,7 +723,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     for (let k = vw.from; k <= vw.to; k++) {
       const q = model.instances[k]; if (!q || q.paper) continue;
       const sh = q.parts.flatMap(pp => pp.shells).find(x => !x.line && !x.text && x.verts.length >= 9); if (!sh) continue;
-      const e = q.M.elements, key = Math.round((e[1] * sh.verts[0] + e[5] * sh.verts[1] + e[9] * sh.verts[2] + e[13]) / 2) * 2;
+      const e = q.M.elements, dq = vw.axis === 'x' ? 0 : 1, key = Math.round((e[dq] * sh.verts[0] + e[4 + dq] * sh.verts[1] + e[8 + dq] * sh.verts[2] + e[12 + dq]) / 2) * 2;
       cnt.set(key, (cnt.get(key) ?? 0) + 1);
     }
     let best = 0, bc = 0; for (const [y, c] of cnt) if (c > bc) { bc = c; best = y; }
@@ -820,8 +822,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       for (const sh of part.shells) {
         if (!(sh.text?.abs) && !yIn(sh)) continue;
         if (view && facadeY.has(view) && !sh.text && !sh.circle && !tagHandles.has(ins.handle ?? '')) {   // mặt đứng: shell nằm TRỌN phía sau mặt tiền > 0.3 ft = đồ trong nhà, bản gốc bị tường che
-          const e0 = ins.M.elements, fy = facadeY.get(view)!, dr = view.dir ?? 1; let dmin = Infinity;
-          for (let q = 0; q + 2 < sh.verts.length; q += 3) dmin = Math.min(dmin, ((e0[1] * sh.verts[q] + e0[5] * sh.verts[q + 1] + e0[9] * sh.verts[q + 2] + e0[13]) - fy) * dr);
+          const e0 = ins.M.elements, fy = facadeY.get(view)!, dq = view.axis === 'x' ? 0 : 1, dr = (view.axis === 'x' ? -1 : 1) * (view.dir ?? 1); let dmin = Infinity;
+          for (let q = 0; q + 2 < sh.verts.length; q += 3) dmin = Math.min(dmin, ((e0[dq] * sh.verts[q] + e0[4 + dq] * sh.verts[q + 1] + e0[8 + dq] * sh.verts[q + 2] + e0[12 + dq]) - fy) * dr);
           if (dmin > 0.3) continue;
         }
         if (sh.text?.abs && !view) continue;   // chữ toạ độ mô hình chỉ có nghĩa trong viewport

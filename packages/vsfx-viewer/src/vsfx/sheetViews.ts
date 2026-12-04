@@ -128,7 +128,7 @@ function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] |
 export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowElevation = false): SheetView[] | null {
   const recs = scanViewRecords(raw);
   // view mặt bằng (D = (0,0,±1)) và MẶT ĐỨNG ngang trục Y (D = (0,±1,0), 111_sheet "07 - 立面図"); mặt đứng theo trục X chưa gặp
-  const plans = recs.filter(r => r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || (allowElevation && Math.abs(r.d[1]) > 0.999)));   // allowElevation: chỉ khi markViews không có view mặt đứng hiệu chỉnh (sheet3 giữ cách cũ)
+  const plans = recs.filter(r => r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || (allowElevation && (Math.abs(r.d[1]) > 0.999 || Math.abs(r.d[0]) > 0.999))));   // allowElevation: chỉ khi markViews không có view mặt đứng hiệu chỉnh (sheet3 giữ cách cũ)
   if (!plans.length) return null;
   const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s >= 0.9 && r.s <= 1.1);
   let frame: number[] | null = null;   // khung giấy = instance giấy rộng nhất
@@ -161,8 +161,8 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
     const base = { from: starts[k], to: k + 1 < starts.length ? starts[k + 1] - 1 : end, s: r.s, depth: 0, crop: [r.rect[0], r.rect[1], r.rect[2], r.rect[3]] as [number, number, number, number], fromRecords: true as const };
     if (Math.abs(r.d[2]) <= 0.999) {
       // mặt đứng: nhìn dọc Y; dir = +1 nhìn theo +Y (X sang phải), −1 nhìn theo −Y (X sang trái). Giấy x = cxp + dir·s·(X − Xc), y = cyp + s·(Z − Zc), Xc = Px + dir·cx, Zc = Pz + cy. Không cắt lát độ sâu (slab 'all').
-      const dir = r.d[1] > 0 ? -1 : 1;
-      const a = cxp - dir * r.s * (r.p[0] + dir * r.cx), b = cyp - r.s * (r.p[2] + r.cy);
+      const axX = Math.abs(r.d[0]) > 0.999, dir = axX ? (r.d[0] > 0 ? 1 : -1) : (r.d[1] > 0 ? -1 : 1), ph = axX ? r.p[1] : r.p[0];   // camera dọc X: giấy-x = ±Y
+      const a = cxp - dir * r.s * (ph + dir * r.cx), b = cyp - r.s * (r.p[2] + r.cy);
       // KHUNG CẮT mặt đứng: HIỆU CHỈNH THEO ẢNH (07 - 立面図(1), 2 view) — viewer gốc cắt mặt đất cách toà nhà ≈ 29 ft mỗi bên và sâu 12 ft dưới Z = 0 (hẹp hơn khung viewport trong bản ghi,
       // mà file không lưu khung cắt thật). Toà nhà = bbox X các shell ≤ 80 ft rộng và cao quá Z = 20 ft thuộc view.
       let x0 = Infinity, x1 = -Infinity;
@@ -171,7 +171,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
         for (const pp of ins.parts) for (const sh of pp.shells) {
           if (sh.line || sh.text || sh.circle || sh.image) continue;
           let lo = Infinity, hi = -Infinity, zh = -Infinity; const e = ins.M.elements;
-          for (let k = 0; k + 2 < sh.verts.length; k += 3) { const X = e[0] * sh.verts[k] + e[4] * sh.verts[k + 1] + e[8] * sh.verts[k + 2] + e[12], Z = e[2] * sh.verts[k] + e[6] * sh.verts[k + 1] + e[10] * sh.verts[k + 2] + e[14]; if (X < lo) lo = X; if (X > hi) hi = X; if (Z > zh) zh = Z; }
+          for (let k = 0; k + 2 < sh.verts.length; k += 3) { const hi_ = axX ? 1 : 0, X = e[hi_] * sh.verts[k] + e[4 + hi_] * sh.verts[k + 1] + e[8 + hi_] * sh.verts[k + 2] + e[12 + hi_], Z = e[2] * sh.verts[k] + e[6] * sh.verts[k + 1] + e[10] * sh.verts[k + 2] + e[14]; if (X < lo) lo = X; if (X > hi) hi = X; if (Z > zh) zh = Z; }
           if (hi - lo <= 80 && zh > 20) { if (lo < x0) x0 = lo; if (hi > x1) x1 = hi; }
         }
       }
@@ -180,7 +180,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
         const px = [a + dir * r.s * (x0 - 29), a + dir * r.s * (x1 + 29)].sort((m, n) => m - n);
         crop = [Math.max(base.crop[0], px[0]), Math.max(base.crop[1], b - r.s * 12), Math.min(base.crop[2], px[1]), base.crop[3]];
       }
-      return { ...base, crop, y0: r.p[1], dir, plan: false, a, b, slab: 'all' };
+      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all' };
     }
     return { ...base, y0: r.p[2] !== -1 ? (r.p[2] < 0 ? 3.9 : r.p[2]) : 3.9, plan: true, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), slab: 'cut' };
   });

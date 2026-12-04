@@ -100,6 +100,8 @@ export interface SheetView {
   slab: 'inside' | 'touch' | 'cut' | 'all';
   /** mặt đứng đọc từ bản ghi: +1 nhìn theo +Y (X sang phải, mặc định), −1 nhìn theo −Y (X lật gương) */
   dir?: number;
+  /** mặt đứng đọc từ bản ghi: camera nhìn dọc trục nào ('y' mặc định = bắc/nam, 'x' = đông/tây; khi 'x' giấy-x = Y, độ sâu = X) */
+  axis?: 'x' | 'y';
   crop: [number, number, number, number];
   /** view mặt bằng đọc từ bản ghi viewport của file (sheetViews.ts), không phải hiệu chỉnh theo ảnh */
   fromRecords?: boolean;
