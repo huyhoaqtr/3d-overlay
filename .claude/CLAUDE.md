@@ -6,6 +6,11 @@ Viewer Three.js cho file **.vsfx (ODA Visualize)** với **parser tự viết** 
 Định dạng không có spec công khai; mọi quy tắc parse được suy ra bằng reverse-engineering và kiểm chứng bằng
 bảng extents có sẵn trong file. Trả lời người dùng bằng **tiếng Việt**.
 
+## NGUYÊN TẮC BẤT DI BẤT DỊCH: chỉ vẽ lại từ dữ liệu trong file (người dùng chốt 2026-12-05)
+**Không thêm, không bớt dữ liệu.** Viewer chỉ dựng lại đúng những gì CÓ trong file .vsfx: không vẽ tay theo ảnh gốc (nền trời, bảng/ô/chữ không được lưu, số trong thẻ, khung, vòng, chấm…), không lọc/ẩn bớt hình học vì "ảnh gốc không có", không đổi màu theo ảnh.
+Chỉ được sửa cách ĐỌC/CHIẾU dữ liệu (giải mã đúng bản ghi, ma trận, thứ tự, đơn vị…). Nếu ảnh gốc có thứ file không có → báo người dùng "không có trong file", KHÔNG tự thêm. Nếu file có thứ ảnh gốc không hiện → tìm quy luật trong dữ liệu quyết định việc ẩn (cờ, lớp, độ sâu thật…), không tự cắt theo ngưỡng chỉnh theo ảnh.
+Mọi mục ghi "HIỆU CHỈNH THEO ẢNH" / "SUY LUẬN … vẽ thêm" trong `memory/sheet-workflow.md` và `memory/vsfx-format.md` là NỢ cần xem xét lại theo nguyên tắc này, không phải khuôn mẫu để làm tiếp.
+
 ## Lệnh
 ```bash
 npm run dev        # Vite dev server (cổng 5173; preview của Claude dùng .claude/launch.json)

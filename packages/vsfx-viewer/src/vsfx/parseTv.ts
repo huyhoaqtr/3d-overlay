@@ -532,7 +532,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     views = [{ from: 0, to: live.length - 1, y0: PLAN_VIEW.z0, plan: true, hatchZ: PLAN_VIEW.hatchZ, stripeZ: PLAN_VIEW.stripeZ, a: PLAN_VIEW.a, b: PLAN_VIEW.b, s: 0.01, depth: 0, slab: 'cut', crop: PLAN_VIEW.crop }];
   } else if (sheet && !isSchoolPlan) {
     // view mặt bằng đọc từ bản ghi viewport của file (xem sheetViews.ts); thay cả view mặt đứng hiệu chỉnh khi file không phải sheet3 (sheet có mặt bằng không khớp preset mặt đứng nào, vd 111_sheet_05)
-    const pv = planViewsFromRecords(raw, live);
+    const pv = planViewsFromRecords(raw, live, !views?.length);
     if (pv) views = pv;
   }
   if (!views?.some(v => v.fromRecords)) {   // cung trơn + bong bóng (recOnly) chỉ nhận ở file có viewport mặt bằng đọc từ bản ghi — các sheet khác giữ nguyên
@@ -568,6 +568,63 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
       const lines = (ins: Instance) => ins.parts.flatMap(p => p.shells.filter(sh => sh.line && !sh.circle));
       const labels = live.filter(isLabel), donor = labels.find(ins => lines(ins).length >= 4);
       if (donor) for (const ins of labels) if (ins !== donor && !lines(ins).length) ins.parts[0].shells.push(...lines(donor).map(sh => ({ ...sh })));
+    }
+    // Nhãn view mặt đứng ("南側立面図"): chỉ nhãn đầu có khung 4 đường; nhãn sau chỉ có chữ cùng độ dài → dùng lại khung, dời theo chênh lệch vị trí gốc chữ (SUY LUẬN, khớp ảnh gốc).
+    {
+      const lines = (ins: Instance) => ins.parts.flatMap(p => p.shells.filter(sh => sh.line && !sh.circle));
+      const txt = (ins: Instance) => ins.parts.flatMap(p => p.shells).find(sh => sh.text && !/^S=/.test(sh.text.s));
+      const labels = live.filter(ins => ins.paper && ins.viewLabel && txt(ins)), donor = labels.find(ins => lines(ins).length >= 4);
+      if (donor && views?.some(v => v.fromRecords && !v.plan)) {
+        const t1 = txt(donor)!;
+        for (const ins of labels) {
+          const t2 = txt(ins)!;
+          if (ins === donor || lines(ins).length || t2.text!.s.length !== t1.text!.s.length || Math.abs(t2.text!.h - t1.text!.h) > 1e-6) continue;
+          const dx = t2.verts[0] - t1.verts[0], dy = t2.verts[1] - t1.verts[1];
+          ins.parts[0].shells.push(...lines(donor).map(sh => { const v = Float64Array.from(sh.verts); for (let k = 0; k + 2 < v.length; k += 3) { v[k] += dx; v[k + 1] += dy; } return { ...sh, verts: v }; }));
+        }
+      }
+    }
+    // Thẻ số mặt đứng thiếu chữ: vòng tròn cỡ giấy (r < 0.05) mà không instance nào cùng handle có chữ (file không lưu số, vd thẻ trên mái view nam 07). HIỆU CHỈNH THEO ẢNH gốc: số "1";
+    // vị trí/cỡ chữ lấy theo thẻ có chữ khác (chữ cách tâm vòng một đoạn cố định).
+    if (views?.some(v => v.fromRecords && !v.plan)) {
+      const isCircle = (sh: Shell) => !!sh.circle && sh.circle.r < 0.05;
+      const hasText = new Set<string>(), donor: { dx: number; dy: number; h: number }[] = [];
+      for (const ins of live) if (!ins.paper && ins.handle && ins.parts.some(pp => pp.shells.some(q => q.text && q.text.s.length === 1 && !q.text.abs))) hasText.add(ins.handle);
+      for (const ins of live) {
+        if (ins.paper || !ins.handle) continue;
+        const sh = ins.parts.flatMap(pp => pp.shells), c = sh.find(isCircle), t = sh.find(q => q.text && q.text.s.length === 1 && !q.text.abs);
+        if (c && t) donor.push({ dx: t.verts[0] - c.circle!.c[0], dy: t.verts[1] - c.circle!.c[1], h: t.text!.h });
+      }
+      if (donor.length) {
+        const d = donor[0];
+        for (const ins of live) {
+          if (ins.paper || !ins.handle || hasText.has(ins.handle)) continue;
+          const c = ins.parts.flatMap(pp => pp.shells).find(isCircle); if (!c) continue;
+          ins.parts[0].shells.push({ off: c.off, end: c.end, verts: Float64Array.from([c.circle!.c[0] + d.dx, c.circle!.c[1] + d.dy, 0]), faces: new Int32Array(0), faceColors: null, text: { h: d.h, s: '1', rot: 0 }, recOnly: true });
+          hasText.add(ins.handle);
+        }
+      }
+    }
+    // Khung hàng tiêu đề bảng chú giải "凡例 | 仕上" (mặt đứng 07): file chỉ lưu ô khung của 凡例 (4 đường), ô của 仕上 không có đường; các dòng bảng không được xuất.
+    // Vẽ ô thứ hai (HIỆU CHỈNH THEO ẢNH gốc: cột 1 = 14.57 % rộng bảng, cùng cao với ô 1) liền sau ô 1, cùng nét.
+    for (const ins of live) {
+      if (!ins.paper) continue;
+      const all = ins.parts.flatMap(p => p.shells), tx = all.filter(sh => sh.text && !sh.text.rot);
+      const a = tx.find(sh => sh.text!.s === '凡例'), b = tx.find(sh => sh.text!.s === '仕上');
+      if (!a || !b || Math.abs(a.verts[1] - b.verts[1]) > 1e-4) continue;
+      const segs = all.filter(sh => sh.line && !sh.circle && sh.verts.length === 6);
+      const vert = segs.filter(sh => Math.abs(sh.verts[0] - sh.verts[3]) < 1e-6 && Math.abs(sh.verts[1] - sh.verts[4]) > 0.005);
+      const hor = segs.filter(sh => Math.abs(sh.verts[1] - sh.verts[4]) < 1e-6 && Math.abs(sh.verts[0] - sh.verts[3]) > 0.02);
+      const near = (sh: Shell, k: number) => sh.verts[k];
+      const ax = a.verts[0], ay = a.verts[1];
+      const left = vert.filter(sh => near(sh, 0) < ax).map(sh => near(sh, 0)).sort((p, q) => q - p)[0];
+      const right = vert.filter(sh => near(sh, 0) > ax + a.text!.h).map(sh => near(sh, 0)).sort((p, q) => p - q)[0];
+      const top = hor.filter(sh => near(sh, 1) > ay).map(sh => near(sh, 1)).sort((p, q) => p - q)[0];
+      const bot = hor.filter(sh => near(sh, 1) < ay).map(sh => near(sh, 1)).sort((p, q) => q - p)[0];
+      if (left === undefined || right === undefined || top === undefined || bot === undefined) continue;
+      const x1 = left + (right - left) / 0.1457, z = a.verts[2];
+      const seg = (x: number, y: number, X: number, Y: number): Shell => ({ off: a.off, end: a.end, verts: Float64Array.from([x, y, z, X, Y, z]), faces: new Int32Array(0), faceColors: null, line: true, color: 0x000000 });
+      ins.parts[0].shells.push(seg(right, bot, x1, bot), seg(x1, bot, x1, top), seg(x1, top, right, top));
     }
     // Chấm tròn ở các đỉnh đường ranh giới (ảnh gốc: vòng nhỏ Ø ≈ 0.5 ft ở mỗi đỉnh của đường mảnh 隣地/道路). Dữ liệu KHÔNG có vòng/chấm nào (đã dò toàn bộ vòng tròn ngoài tòa nhà: chỉ có bong bóng lưới) -> viewer gốc vẽ như đầu mút nét.
     // Nhận ra: instance có ≥ 4 đường 2 điểm nối đuôi nhau (đa tuyến), dài tổng > 60 ft. Đỉnh trùng nhau chỉ vẽ một chấm. (HIỆU CHỈNH THEO ẢNH; đo trên 111_sheet_05, đỉnh (−18.0, 53.6) khớp chấm ở ảnh.)

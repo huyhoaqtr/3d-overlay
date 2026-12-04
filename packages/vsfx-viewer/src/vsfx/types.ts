@@ -97,7 +97,9 @@ export interface SheetView {
   s: number;
   depth: number;
   /** 'inside' = shell phải nằm HẲN trong lát; 'touch' = chỉ cần có đỉnh trong lát; 'cut' = shell CẮT QUA mặt phẳng view (kính/tường bị mặt cắt đi qua) */
-  slab: 'inside' | 'touch' | 'cut';
+  slab: 'inside' | 'touch' | 'cut' | 'all';
+  /** mặt đứng đọc từ bản ghi: +1 nhìn theo +Y (X sang phải, mặc định), −1 nhìn theo −Y (X lật gương) */
+  dir?: number;
   crop: [number, number, number, number];
   /** view mặt bằng đọc từ bản ghi viewport của file (sheetViews.ts), không phải hiệu chỉnh theo ảnh */
   fromRecords?: boolean;
