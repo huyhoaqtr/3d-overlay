@@ -583,6 +583,52 @@ export function modelScale(instances: VsfxModel['instances'], unitMM: number): {
 
 /** `slice`: dựng lưới cho MỘT LÁT liên tiếp của danh sách instance (dựng song song nhiều worker): `base` = chỉ số toàn cục của instance đầu lát, `idOf` = bảng id đối tượng TOÀN CỤC
  *  (tính một lần từ cả danh sách instance). Chỉ dùng cho model thường (không phải bản vẽ). */
+/** Khử mặt khuất cho view không phải mặt bằng (mặt đứng/mặt cắt): file lưu cả mô hình 3D cho mỗi viewport nên chiếu xuống giấy còn cả mặt sau/nội thất bị che.
+ *  Raster độ sâu BẢO TOÀN: ô chỉ tính "được che" khi nằm TRỌN trong một mặt đặc; mỗi ô lưu độ sâu XA NHẤT của mặt che (z' lớn = gần camera → min z' của mặt).
+ *  Tam giác chỉ bị bỏ khi mọi ô trong hộp bao của nó đều có mặt che gần hơn điểm gần nhất của nó (kèm dung sai) → ảnh không đổi, chỉ bớt tam giác. */
+interface Occ { cx0: number; cy0: number; cell: number; nx: number; ny: number; cover: Float32Array; eps: number; tris: number[] }
+function makeOcc(v: SheetView): Occ {
+  const [x0, y0, x1, y1] = v.crop, N = 1536, cell = Math.max(x1 - x0, y1 - y0) / N;
+  const nx = Math.max(1, Math.ceil((x1 - x0) / cell)), ny = Math.max(1, Math.ceil((y1 - y0) / cell));
+  return { cx0: x0, cy0: y0, cell, nx, ny, cover: new Float32Array(nx * ny).fill(-Infinity), eps: v.s * 0.001, tris: [] };
+}
+function fillOcc(o: Occ): void {
+  const { cx0, cy0, cell, nx, ny, cover } = o, t = o.tris, L = new Float64Array(ny + 1), R = new Float64Array(ny + 1);
+  for (let k = 0; k + 8 < t.length; k += 9) {
+    const ax = t[k], ay = t[k + 1], bx = t[k + 3], by = t[k + 4], cx = t[k + 6], cy = t[k + 7];
+    const ymin = Math.min(ay, by, cy), ymax = Math.max(ay, by, cy), zmin = Math.min(t[k + 2], t[k + 5], t[k + 8]);
+    if (ymax - ymin < cell || Math.max(ax, bx, cx) - Math.min(ax, bx, cx) < cell) continue;
+    const jlo = Math.max(0, Math.ceil((ymin - cy0) / cell)), jhi = Math.min(ny, Math.floor((ymax - cy0) / cell));
+    if (jhi - jlo < 1) continue;
+    for (let j = jlo; j <= jhi; j++) {
+      const y = cy0 + j * cell; let lo = Infinity, hi = -Infinity;
+      const edge = (px: number, py: number, qx: number, qy: number) => {
+        if (py === qy || (y < Math.min(py, qy)) || (y > Math.max(py, qy))) return;
+        const x = px + (qx - px) * (y - py) / (qy - py); if (x < lo) lo = x; if (x > hi) hi = x;
+      };
+      edge(ax, ay, bx, by); edge(bx, by, cx, cy); edge(cx, cy, ax, ay);
+      L[j] = lo; R[j] = hi;
+    }
+    for (let j = jlo; j < jhi; j++) {
+      const lo = Math.max(L[j], L[j + 1]) + 1e-9, hi = Math.min(R[j], R[j + 1]) - 1e-9;
+      if (!(hi > lo)) continue;
+      const i0 = Math.max(0, Math.ceil((lo - cx0) / cell)), i1 = Math.min(nx - 1, Math.floor((hi - cx0) / cell) - 1);
+      for (let i = i0; i <= i1; i++) { const q = j * nx + i; if (cover[q] < zmin) cover[q] = zmin; }
+    }
+  }
+  o.tris = [];
+}
+function occHidden(o: Occ, P: number[][]): boolean {
+  const { cx0, cy0, cell, nx, ny, cover, eps } = o;
+  const x0 = Math.min(P[0][0], P[1][0], P[2][0]), x1 = Math.max(P[0][0], P[1][0], P[2][0]), y0 = Math.min(P[0][1], P[1][1], P[2][1]), y1 = Math.max(P[0][1], P[1][1], P[2][1]);
+  const i0 = Math.max(0, Math.floor((x0 - cx0) / cell)), i1 = Math.min(nx - 1, Math.floor((x1 - cx0) / cell));
+  const j0 = Math.max(0, Math.floor((y0 - cy0) / cell)), j1 = Math.min(ny - 1, Math.floor((y1 - cy0) / cell));
+  if (i1 < i0 || j1 < j0 || (i1 - i0 + 1) * (j1 - j0 + 1) > 40000) return false;
+  const zmax = Math.max(P[0][2], P[1][2], P[2][2]) + eps;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (!(cover[j * nx + i] > zmax)) return false;
+  return true;
+}
+
 export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, noEdges, quantEdges, indexed, origin: optOrigin, edgeMaxTris, detailSize, minEdgeLenSq: optMinEdge, noCells }: BuildOptions, slice?: { base: number; idOf: number[]; indices?: number[] }): MeshData {
   const origin = optOrigin ?? (!slice ? computeModelOrigin(model) : undefined);
   const [ox, oy, oz] = origin ?? [0, 0, 0];
@@ -715,21 +761,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   // thẻ chú thích mặt đứng (view đọc từ bản ghi): vòng tròn cỡ giấy + số + tay dẫn có khi nằm ở các instance KHÁC NHAU cùng handle -> handle của thẻ
   const tagHandles = new Set<string>();
   if (model.sheet && model.views?.some(v => v.fromRecords && !v.plan)) for (const ins of instances) if (!ins.paper && ins.handle && ins.parts.some(pp => pp.shells.some(q => q.circle && q.circle.r < 0.05))) tagHandles.add(ins.handle);
-  // mặt đứng (view từ bản ghi): mặt tiền = độ sâu Y phổ biến nhất của các instance có shell; nét symbol nằm sâu hơn mặt tiền > 2.5 ft là đồ trong nhà (bản gốc bị tường che) -> bỏ
-  const facadeY = new Map<SheetView, number>();
-  if (model.sheet) for (const vw of model.views ?? []) {
-    if (!vw.fromRecords || vw.plan) continue;
-    const cnt = new Map<number, number>();
-    for (let k = vw.from; k <= vw.to; k++) {
-      const q = model.instances[k]; if (!q || q.paper) continue;
-      const sh = q.parts.flatMap(pp => pp.shells).find(x => !x.line && !x.text && x.verts.length >= 9); if (!sh) continue;
-      const e = q.M.elements, dq = vw.axis === 'x' ? 0 : 1, key = Math.round((e[dq] * sh.verts[0] + e[4 + dq] * sh.verts[1] + e[8 + dq] * sh.verts[2] + e[12 + dq]) / 2) * 2;
-      cnt.set(key, (cnt.get(key) ?? 0) + 1);
-    }
-    let best = 0, bc = 0; for (const [y, c] of cnt) if (c > bc) { bc = c; best = y; }
-    if (bc) facadeY.set(vw, best);
-  }
-  instances.forEach((ins, li) => {
+  const hsr = !(globalThis as any).__noHsr && !!model.sheet && !!model.views?.some(v => !v.plan);
+  const occs = new Map<SheetView, Occ>(), triCache = new Map<Shell, ReturnType<typeof triangulateShell>>();
+  const runInstances = (collect: boolean) => instances.forEach((ins, li) => {
     const ii = slice?.indices ? slice.indices[li] : li + base;
     // file bản vẽ: trang giấy vẽ nguyên; nội dung viewport = bản sao mô hình của view chiếu lên giấy; còn lại bỏ
     let view: SheetView | undefined, M = ins.M;
@@ -738,6 +772,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       if (!view) return;
       M = viewMatrix(view, ins.M);
     }
+    if (collect && (!view || view.plan)) return;
     const yIn = (sh: Shell) => {   // lát cắt độ sâu: MỌI đỉnh nằm trong [y0 − ε, y0 + depth] (Y world, trước khi chiếu)
       if (!view) return true;                // (tấm địa hình/cây chỉ chạm lát bằng một đỉnh thì loại, như ảnh gốc)
       const e = (sh.textM ?? ins.M).elements, vv = sh.verts;
@@ -812,8 +847,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       const labelInk = ins.viewLabel && !model.views?.some(v => v.fromRecords) ? 0x008000 : 0;   // view đọc từ bản ghi: nhãn đen như ảnh gốc (111_sheet_05)
       const lineInk = view ? 0x0a0a0a : 0;
       const redKeep = (sh: Shell, c: number) => (sh.recOnly && c === 0xff0000 ? c : 0);   // ký hiệu 消 (parseTv) giữ màu đỏ như legend
-      const color = debugColors ? new THREE.Color().setHSL((ii * 0.618) % 1, .55, .6).getHex() : view && part.opacity !== undefined && part.opacity < 1 ? 0xd2e9f6 : (view && !view.plan && view.fromRecords && part.color === 0x484848 ? 0xa6a6a6 : tone3D(part.color || 0xb0b0b0));   // mặt đứng đọc từ bản ghi: mặt đất = tấm xám đậm 484848 đồng phẳng với tấm trắng, viewer gốc hiện xám nhạt (HIỆU CHỈNH THEO ẢNH)
-      //   // kính trong viewport: xanh nhạt như ảnh gốc (file lưu trắng)
+      const color = debugColors ? new THREE.Color().setHSL((ii * 0.618) % 1, .55, .6).getHex() : view && part.opacity !== undefined && part.opacity < 1 ? 0xd2e9f6 : (view && !view.plan && view.fromRecords && part.color === 0x484848 ? 0xa6a6a6 : tone3D(part.color || 0xb0b0b0));   // kính trong viewport: xanh nhạt (file lưu trắng); mặt đất mặt đứng 484848 → xám a6a6a6 (GIỮ theo yêu cầu người dùng 2026-12-05; HIỆU CHỈNH THEO ẢNH)
       const buckets: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };
       const spans: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };   // vị trí (số float) cuối mỗi shell trong bucket, để lọc cạnh theo từng shell
       const idxOpaque: number[] = [];
@@ -821,11 +855,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       const alpha = part.opacity ?? -1;     // ≥ 0: vật liệu trong file có độ đục < 1 (kính, khối trong suốt)
       for (const sh of part.shells) {
         if (!(sh.text?.abs) && !yIn(sh)) continue;
-        if (view && facadeY.has(view) && !sh.text && !sh.circle && !tagHandles.has(ins.handle ?? '')) {   // mặt đứng: shell nằm TRỌN phía sau mặt tiền > 0.3 ft = đồ trong nhà, bản gốc bị tường che
-          const e0 = ins.M.elements, fy = facadeY.get(view)!, dq = view.axis === 'x' ? 0 : 1, dr = (view.axis === 'x' ? -1 : 1) * (view.dir ?? 1); let dmin = Infinity;
-          for (let q = 0; q + 2 < sh.verts.length; q += 3) dmin = Math.min(dmin, ((e0[dq] * sh.verts[q] + e0[4 + dq] * sh.verts[q + 1] + e0[8 + dq] * sh.verts[q + 2] + e0[12 + dq]) - fy) * dr);
-          if (dmin > 0.3) continue;
-        }
+        if (collect && (sh.text || sh.line || sh.image)) continue;
         if (sh.text?.abs && !view) continue;   // chữ toạ độ mô hình chỉ có nghĩa trong viewport
         // mặt bằng: chữ cao > 0.05 ft là chữ TÍNH THEO ĐƠN VỊ MÔ HÌNH (số đo của dây kích thước "7315", ghi chú "Exterior overhead canopy…": cao 0.82 ft = 2.5 mm × 100) — chiếu có nhân tỉ lệ s
         const modelText = !!sh.text && !!view?.plan && !sh.text.abs && sh.text.h > 0.05;
@@ -987,7 +1017,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         }
         const glass = glassOn && !debugColors && (alpha >= 0 || isGlass(part.color, sh, unitMM) || framedPanes(part, unitMM).has(sh));
         const faceColors = debugColors ? null : sh.faceColors;
-        const tri = triangulateShell(sh), out = buckets[faceColors ? 'faceCol' : glass ? 'glass' : 'opaque'];
+        const tri = hsr ? (triCache.get(sh) ?? (triCache.set(sh, triangulateShell(sh)), triCache.get(sh)!)) : triangulateShell(sh), out = buckets[faceColors ? 'faceCol' : glass ? 'glass' : 'opaque'];
         const triFace = sh.triFace ?? [];
         if (view?.plan && !isPaperSized(sh)) {
           // Mặt bằng: không chiếu mặt đứng (suy biến thành vệt) mà lấy GIAO của từng tam giác với mặt phẳng cắt Z = y0 -> các đoạn thẳng (đường cắt tường/cột…)
@@ -1036,9 +1066,14 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           continue;
         }
         if (view) {   // viewport: chiếu rồi cắt từng tam giác theo khung (đa giác → quạt tam giác)
-          const Ms = isPaperSized(sh) ? Mann : M;
+          const Ms = isPaperSized(sh) ? Mann : M, ao = hsr && !isPaperSized(sh) ? occs.get(view) : undefined;
+          if (collect) {
+            if (!glass && !isPaperSized(sh)) { let o = occs.get(view); if (!o) occs.set(view, o = makeOcc(view)); for (let k = 0; k + 2 < tri.length; k += 3) for (let j = 0; j < 3; j++) { const vi = tri[k + j]; v.set(sh.verts[vi * 3], sh.verts[vi * 3 + 1], sh.verts[vi * 3 + 2]).applyMatrix4(Ms); o.tris.push(v.x, v.y, v.z); } }
+            continue;
+          }
           for (let k = 0; k + 2 < tri.length; k += 3) {
             const P = [0, 1, 2].map(j => { const vi = tri[k + j]; v.set(sh.verts[vi * 3], sh.verts[vi * 3 + 1], sh.verts[vi * 3 + 2]).applyMatrix4(Ms); return [v.x, v.y, v.z]; });
+            if (ao && occHidden(ao, P)) continue;
             const poly = clipPoly(P, view.crop);
             for (let j = 1; j + 1 < poly.length; j++)
               for (const q of [poly[0], poly[j], poly[j + 1]]) {
@@ -1103,6 +1138,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           spans[faceColors ? 'faceCol' : glass ? 'glass' : 'opaque'].push(out.length);
         }
       }
+      if (collect) return;
       for (const kind of ['opaque', 'glass', 'faceCol', 'wire'] as const) {
         const arr = buckets[kind];
         if (!arr.length) continue;
@@ -1233,6 +1269,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       }
     });
   });
+  if (hsr) { runInstances(true); for (const o of occs.values()) fillOcc(o); }
+  runInstances(false);
+  triCache.clear();
 
   // Vòng tròn quanh tiết diện cột chữ I (mặt bằng): bán kính 0.75 ft mô hình, hiệu chỉnh theo ảnh (đường kính vòng ≈ 2× cạnh chữ I)
   if (columns.length) {

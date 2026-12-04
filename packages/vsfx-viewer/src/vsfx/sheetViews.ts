@@ -163,15 +163,15 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
       // mặt đứng: nhìn dọc Y; dir = +1 nhìn theo +Y (X sang phải), −1 nhìn theo −Y (X sang trái). Giấy x = cxp + dir·s·(X − Xc), y = cyp + s·(Z − Zc), Xc = Px + dir·cx, Zc = Pz + cy. Không cắt lát độ sâu (slab 'all').
       const axX = Math.abs(r.d[0]) > 0.999, dir = axX ? (r.d[0] > 0 ? 1 : -1) : (r.d[1] > 0 ? -1 : 1), ph = axX ? r.p[1] : r.p[0];   // camera dọc X: giấy-x = ±Y
       const a = cxp - dir * r.s * (ph + dir * r.cx), b = cyp - r.s * (r.p[2] + r.cy);
-      // KHUNG CẮT mặt đứng: HIỆU CHỈNH THEO ẢNH (07 - 立面図(1), 2 view) — viewer gốc cắt mặt đất cách toà nhà ≈ 29 ft mỗi bên và sâu 12 ft dưới Z = 0 (hẹp hơn khung viewport trong bản ghi,
-      // mà file không lưu khung cắt thật). Toà nhà = bbox X các shell ≤ 80 ft rộng và cao quá Z = 20 ft thuộc view.
+      // KHUNG CẮT mặt đứng (GIỮ theo yêu cầu người dùng 2026-12-05; HIỆU CHỈNH THEO ẢNH): mặt đất cắt cách toà nhà ≈ 29 ft mỗi bên, sâu 12 ft dưới Z = 0 (file không lưu khung cắt thật).
+      // Toà nhà = bbox ngang các shell ≤ 80 ft rộng và cao quá Z = 20 ft thuộc view.
       let x0 = Infinity, x1 = -Infinity;
       for (let i = base.from; i <= base.to && i < live.length; i++) {
         const ins = live[i]; if (ins.paper) continue;
         for (const pp of ins.parts) for (const sh of pp.shells) {
           if (sh.line || sh.text || sh.circle || sh.image) continue;
-          let lo = Infinity, hi = -Infinity, zh = -Infinity; const e = ins.M.elements;
-          for (let k = 0; k + 2 < sh.verts.length; k += 3) { const hi_ = axX ? 1 : 0, X = e[hi_] * sh.verts[k] + e[4 + hi_] * sh.verts[k + 1] + e[8 + hi_] * sh.verts[k + 2] + e[12 + hi_], Z = e[2] * sh.verts[k] + e[6] * sh.verts[k + 1] + e[10] * sh.verts[k + 2] + e[14]; if (X < lo) lo = X; if (X > hi) hi = X; if (Z > zh) zh = Z; }
+          let lo = Infinity, hi = -Infinity, zh = -Infinity; const e = ins.M.elements, hi_ = axX ? 1 : 0;
+          for (let k = 0; k + 2 < sh.verts.length; k += 3) { const X = e[hi_] * sh.verts[k] + e[4 + hi_] * sh.verts[k + 1] + e[8 + hi_] * sh.verts[k + 2] + e[12 + hi_], Z = e[2] * sh.verts[k] + e[6] * sh.verts[k + 1] + e[10] * sh.verts[k + 2] + e[14]; if (X < lo) lo = X; if (X > hi) hi = X; if (Z > zh) zh = Z; }
           if (hi - lo <= 80 && zh > 20) { if (lo < x0) x0 = lo; if (hi > x1) x1 = hi; }
         }
       }
@@ -182,7 +182,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
       }
       return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all' };
     }
-    return { ...base, y0: r.p[2] !== -1 ? (r.p[2] < 0 ? 3.9 : r.p[2]) : 3.9, plan: true, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), slab: 'cut' };
+    return { ...base, y0: r.p[2] !== -1 ? r.p[2] : 3.9, plan: true, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), slab: 'cut' };
   });
 }
 
