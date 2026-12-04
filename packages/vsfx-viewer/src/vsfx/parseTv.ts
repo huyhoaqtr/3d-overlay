@@ -758,6 +758,24 @@ function markPaperSpace(instances: Instance[]): boolean {
     if (!inside || !far) continue;
     saved.push([ins, ins.M]); ins.M = frameM; ins.paper = true;
   }
+  // Bảng chú thích / khung tiêu đề ở cuối danh sách (toạ độ local z=0 đã nằm gọn trong khổ giấy, far=true) đôi khi mang nhầm ma trận rò từ ký hiệu/view trước đó (vd 12/13 - 天井伏図): đưa về giấy.
+  for (let i = instances.length - 1; i >= 0; i--) {
+    const ins = instances[i];
+    let has2d = false, other = false, z0 = true, inside = true, far = false;
+    for (const p of ins.parts) for (const sh of p.shells) {
+      if (sh.text || sh.line) has2d = true; else other = true;
+      for (let k = 0; k + 2 < sh.verts.length; k += 3) {
+        const x = sh.verts[k], y = sh.verts[k + 1], z = sh.verts[k + 2];
+        if (Math.abs(z) > 1e-4) z0 = false;
+        if (x < fr[0] - 0.05 * w || x > fr[3] + 0.05 * w || y < fr[1] - 0.05 * h || y > fr[4] + 0.05 * h) inside = false;
+        if (Math.abs(x) > 0.5 || Math.abs(y) > 0.5) far = true;
+      }
+    }
+    if (!has2d || other || !z0 || !inside || !far) break;
+    if (ins.M.elements.some((x, idx) => Math.abs(x - frameM.elements[idx]) > 1e-9) || !ins.paper) {
+      saved.push([ins, ins.M]); ins.M = frameM; ins.paper = true;
+    }
+  }
   // Một khung giấy mà không có chữ khung tên thì không phải file bản vẽ (revit.vsfx có vài khung 2D tương tự): huỷ.
   let texts = 0;
   for (const ins of instances) if (ins.paper) for (const p of ins.parts) for (const sh of p.shells) if (sh.text) texts++;

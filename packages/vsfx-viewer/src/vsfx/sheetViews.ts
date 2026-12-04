@@ -154,6 +154,18 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   if (!model.length) return null;
   const first = model[0], h0 = live[first].handle;
   const starts = h0 ? model.filter(i => live[i].handle === h0) : [first];
+  if (plans.length > 2 && starts.length !== plans.length && plans.every(r => Math.abs(r.d[2]) > 0.999)) {
+    // Bản sao sau không lặp lại đúng handle đầu (vd 12 - 天井伏図(1) có thêm phần tử riêng ở view 1 trước handle chung): tìm handle đầu tiên xuất hiện đúng `plans.length` lần cách nhau >= 50 instance.
+    const pos = new Map<string, number[]>();
+    for (const i of model) { const h = live[i].handle; if (h) { const a = pos.get(h) ?? []; a.push(i); pos.set(h, a); } }
+    for (const i of model) {
+      const h = live[i].handle, a = h ? pos.get(h) : undefined;
+      if (a && a.length === plans.length && a.every((x, k) => k === 0 || x - a[k - 1] >= 50)) {
+        starts.splice(0, starts.length, first, ...a.slice(1));
+        break;
+      }
+    }
+  }
   if (plans.length === 2 && starts.length !== 2) {
     // Bản sao thứ hai không lặp handle đầu (111_sheet_04): HIỆU CHỈNH — điểm bắt đầu = chỗ handle tụt mạnh (> 5e5) về dải mô hình
     // (< 6e7, không phải cụm chú thích) gần giữa danh sách nhất; ma trận đơn vị.
@@ -234,9 +246,9 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
         const px = [a + dir * r.s * (x0 - 29), a + dir * r.s * (x1 + 29)].sort((m, n) => m - n);
         crop = [Math.max(base.crop[0], px[0]), Math.max(base.crop[1], b - r.s * 12), Math.min(base.crop[2], px[1]), base.crop[3]];
       }
-      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', nearClip: shared || undefined, annCrop: shared && perViewAnn ? r.rect : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
+      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', nearClip: shared || undefined, annCrop: r.clip ? r.rect : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
     }
-    return { ...base, y0: r.p[2] !== -1 ? r.p[2] : 3.9, plan: true, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), slab: 'cut' };
+    return { ...base, y0: r.p[2] !== -1 ? r.p[2] : 3.9, plan: true, rcp: r.d[2] < 0 || undefined, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), slab: 'cut' };
   });
 }
 

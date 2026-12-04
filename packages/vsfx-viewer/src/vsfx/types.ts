@@ -90,6 +90,8 @@ export interface SheetView {
   /** mặt phẳng view: Y = y0 (mặt đứng) hoặc, khi `plan`, độ cao cắt Z = y0 (mặt bằng: chiếu X,Y lên giấy) */
   y0: number;
   plan?: boolean;
+  /** mặt bằng trần (D.z < 0, nhìn từ dưới lên trên): độ sâu đảo dấu, giữ phần nằm TRÊN y0 */
+  rcp?: boolean;
   /** mặt phẳng (Z, ft) của sàn được rải chấm hatch trong mặt bằng */
   hatchZ?: number;
   /** mặt phẳng (Z, ft) của khoảng thông tầng: tô sọc đen dọc */
@@ -134,6 +136,8 @@ export interface VsfxModel {
   sheet?: boolean;
   /** file bản vẽ nhưng KHÔNG tìm được khung giấy (school_sheet_1.vsfx: chỉ có chữ khung tên, không có đường khung): vẫn mở như bản vẽ 2D — nhìn thẳng từ trên xuống, không xoay — và hiện cả mô hình như mặt bằng */
   plan?: boolean;
+  /** mặt bằng trần (D.z < 0, nhìn từ dưới lên trên): độ sâu đảo dấu, giữ phần nằm TRÊN y0 */
+  rcp?: boolean;
   /** các viewport của file bản vẽ (chỉ khi `sheet`) */
   views?: SheetView[];
   /** handle vật liệu -> màu diffuse (chỉ file OdTv) */
