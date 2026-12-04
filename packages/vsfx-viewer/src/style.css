@@ -1,4 +1,5 @@
 /* vsfx-viewer — CSS của khung nhìn: import "vsfx-viewer/style.css" */
+@import '@fontsource/noto-sans-jp/400.css';
 
 .viewer {
   width: 100%;

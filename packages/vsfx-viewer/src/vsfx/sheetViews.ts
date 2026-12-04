@@ -143,10 +143,44 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   const recs = scanViewRecords(raw);
   // view mặt bằng (D = (0,0,±1)) và MẶT ĐỨNG ngang trục Y (D = (0,±1,0), 111_sheet "07 - 立面図"); mặt đứng theo trục X chưa gặp
   const plans = recs.filter(r => r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || (allowElevation && (Math.abs(r.d[1]) > 0.999 || Math.abs(r.d[0]) > 0.999))));   // allowElevation: chỉ khi markViews không có view mặt đứng hiệu chỉnh (sheet3 giữ cách cũ)
-  if (!plans.length) return null;
   const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s >= 0.9 && r.s <= 1.1);
-  let frame: number[] | null = null;   // khung giấy = instance giấy rộng nhất
-  for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) frame = b; }
+  let frame: number[] | null = null, frameM = new THREE.Matrix4();   // khung giấy = instance giấy rộng nhất
+  for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) { frame = b; frameM = ins.M.clone(); } }
+  if (!plans.length) {
+    if (!legends.length) return null;
+    // Sheet chỉ có bảng Legend (vd 18/20 - 建具表): các shell giấy (bảng Schedule góc trên trái) và shell legend có thể bị gộp chung 1 handle -> tách cụm giấy ra, rồi đặt cụm legend vào rect của nó.
+    const L = legends[0], mx = 0.05 * L.w, my = 0.05 * L.h;
+    const inL = (x: number, y: number) => x >= L.cx - L.w / 2 - mx && x <= L.cx + L.w / 2 + mx && y >= L.cy - L.h / 2 - my && y <= L.cy + L.h / 2 + my;
+    const inPaper = (x: number, y: number) => !frame || (x >= frame[0] - 0.1 && x <= frame[3] + 0.1 && y >= frame[1] - 0.1 && y <= frame[4] + 0.1);
+    const cx = (L.rect[0] + L.rect[2]) / 2, cy = (L.rect[1] + L.rect[3]) / 2;
+    const T = frameM.clone().multiply(
+      new THREE.Matrix4().makeScale(L.s, L.s, 1).setPosition(cx - L.s * (L.p[0] + L.cx), cy - L.s * (L.p[1] + L.cy), 0),
+    );
+    const extra: Instance[] = [];
+    for (const ins of live) {
+      if (ins.paper) continue;
+      const legParts: typeof ins.parts = [], papParts: typeof ins.parts = [];
+      for (const p of ins.parts) {
+        const ls: typeof p.shells = [], ps: typeof p.shells = [];
+        for (const sh of p.shells) {
+          const x = sh.verts[0], y = sh.verts[1];
+          if (x !== undefined && inL(x, y)) ls.push(sh);
+          else if (x !== undefined && inPaper(x, y)) ps.push(sh);
+        }
+        if (ls.length) legParts.push({ ...p, shells: ls });
+        if (ps.length) papParts.push({ ...p, shells: ps });
+      }
+      if (papParts.length && legParts.length) {
+        extra.push({ ...ins, parts: papParts, M: frameM.clone(), paper: true });
+        ins.parts = legParts;
+      } else if (papParts.length && !legParts.length) {
+        ins.M = frameM.clone(); ins.paper = true; continue;
+      }
+      if (legParts.length) { ins.M = T.clone(); ins.paper = true; ins.annotation = true; }
+    }
+    if (extra.length) live.push(...extra);
+    return null;
+  }
   // legend đứng cuối danh sách (111_sheet_05) hoặc đầu danh sách (111_sheet_04)
   let legendFrom = legends.length ? placeLegends(live, legends, frame) : -1;
   if (legends.length && legendFrom < 0) placeLegends(live, legends, frame, true);

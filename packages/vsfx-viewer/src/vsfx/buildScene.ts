@@ -324,8 +324,10 @@ export class SceneModel {
   private hidden = new Set<number>();
   private warmTimer: number | null = null;
   private disposed = false;
+  private onTextureReady?: () => void;
 
-  constructor(data: MeshData) {
+  constructor(data: MeshData, onTextureReady?: () => void) {
+    this.onTextureReady = onTextureReady;
     this.entityNames = data.entities;
     this.entityHandles = data.handles;
     if (data.unselectable) for (const id of data.unselectable) this.unselectable.add(id);
@@ -522,14 +524,15 @@ export class SceneModel {
   }
 
   /** Chữ của file bản vẽ: mỗi dòng một mặt phẳng dán texture canvas. Gốc chữ canh trái, đường cơ sở; chiều cao Revit = chiều cao
-   *  chữ hoa (Arial cao chữ hoa ≈ 0.716 em). Đặt trực tiếp ma trận vì mọi nút con tắt matrixAutoUpdate. */
+   *  chữ hoa (≈ 0.716 em). Đặt trực tiếp ma trận vì mọi nút con tắt matrixAutoUpdate. */
   private addTexts(texts: TextItem[]) {
+    if (!texts.length) return;
     const PX = 128, CAP = 0.716;   // px / em trong canvas
-    for (const t of texts) {
+    const font = `${PX}px "Noto Sans JP", Arial, Helvetica, sans-serif`;
+    const items: { t: TextItem; cv: HTMLCanvasElement; g: CanvasRenderingContext2D; tex: THREE.CanvasTexture; mesh: THREE.Mesh }[] = [];
+
+    const drawItem = (t: TextItem, cv: HTMLCanvasElement, g: CanvasRenderingContext2D, mesh: THREE.Mesh) => {
       const em = t.height / CAP;
-      const cv = document.createElement('canvas'), g = cv.getContext('2d');
-      if (!g) continue;
-      const font = `${PX}px Arial, Helvetica, sans-serif`;
       g.font = font;
       const w = Math.max(8, Math.ceil(g.measureText(t.text).width) + 8);
       cv.width = w; cv.height = Math.ceil(PX * 1.5);
@@ -537,14 +540,6 @@ export class SceneModel {
       g.fillStyle = '#' + t.color.toString(16).padStart(6, '0');
       g.textBaseline = 'alphabetic';
       g.fillText(t.text, 4, PX * 1.15);
-      const tex = new THREE.CanvasTexture(cv);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-      const geo = new THREE.PlaneGeometry(1, 1);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.renderOrder = 2;
-      mesh.raycast = () => {};
       // phẳng 1×1, tâm ở giữa -> đổi về góc dưới-trái: rộng w/PX em, cao 1.5 em; đường cơ sở cách đáy 0.35 em (1.5 − 1.15)
       const H = 1.5 * em;
       // đoạn chữ liền sau cùng dòng (fitTextRuns): ép ngang phần chữ (không tính lề 4 px) để không đè lên đoạn kế tiếp
@@ -555,13 +550,44 @@ export class SceneModel {
         .addScaledVector(ax, -4 / PX * em * sx).addScaledVector(ay, -0.35 * em)   // góc dưới-trái của canvas
         .addScaledVector(ax, W / 2).addScaledVector(ay, H / 2);              // tâm mặt phẳng
       mesh.matrix.makeBasis(ax.multiplyScalar(W), ay.multiplyScalar(H), az).setPosition(o);
+    };
+
+    for (const t of texts) {
+      const cv = document.createElement('canvas'), g = cv.getContext('2d');
+      if (!g) continue;
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+      const geo = new THREE.PlaneGeometry(1, 1);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = 2;
+      mesh.raycast = () => {};
+      drawItem(t, cv, g, mesh);
       this.textures.push(tex);
       this.mats.push(mat);
       this.group.add(mesh);
       let list = this.textMeshes.get(t.entity);
       if (!list) this.textMeshes.set(t.entity, list = []);
       list.push(mesh);
+      items.push({ t, cv, g, tex, mesh });
     }
+
+    // Webfont (Noto Sans JP) tải lazy theo unicode-range: kích hoạt load đúng các subset đang dùng rồi vẽ lại canvas khi xong
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (!fonts || !items.length) return;
+    const chars = new Set<string>();
+    for (const { t } of items) for (const ch of t.text) chars.add(ch);
+    const sample = [...chars].join('');
+    if (!sample) return;
+    fonts.load(`${PX}px "Noto Sans JP"`, sample).then(loaded => {
+      if (this.disposed || !loaded.length) return;
+      for (const it of items) {
+        drawItem(it.t, it.cv, it.g, it.mesh);
+        it.tex.needsUpdate = true;
+      }
+      this.onTextureReady?.();
+    }).catch(() => {});
   }
 
   private mats: THREE.Material[] = [];

@@ -119,7 +119,7 @@ export function scanShellsRange(raw: Uint8Array, lo: number, hi: number): { shel
  * như viewer gốc). Chỉ nhận khi có bản ghi màu đó phía trước, để khỏi nhầm với byte 05 ngẫu nhiên. Suy luận, chưa có spec. */
 export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
   const L = raw.length, { f64, u32 } = views(raw), lines: Shell[] = [];
-  let runEnd = -1, runColor: number | undefined;   // cuối nét vừa nhận (bản ghi có màu) + màu của nó
+  let runEnd = -1, runColor: number | undefined, chainEnd = -1;   // cuối nét vừa nhận (bản ghi có màu / chuỗi ô bảng nối tiếp)
   const pushLine = (s: number, cnt: number, color?: number): number => {
     const v = new Float64Array(cnt * 3);
     for (let i = 0; i < cnt * 3; i++) {
@@ -146,12 +146,14 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
         if (e >= 0) { o = e; continue; }
       }
     }
-    if ((raw[o] !== 5 && raw[o] !== 0x20) || raw[o + 1] || raw[o + 2] || raw[o + 3] || raw[o + 4]) continue;   // 20 = đường có kiểu nét/độ dày riêng (school_sheet_1: 494, school.vsfx: 454 — trước đây bị bỏ sót)
-    const h = o + 5;
+    // Biến thể `08 00 14 | 00×8 | 0C 00 cờ 00 | cnt` (viền trên/phải của ô bảng trong 20 - 建具表(3), chỉ khi lenient)
+    const is0814 = lenient && raw[o] === 8 && !raw[o + 1] && raw[o + 2] === 0x14 && o + 20 <= L && [3, 4, 5, 6, 7, 8, 9, 10].every(k => !raw[o + k]);
+    if (!is0814 && ((raw[o] !== 5 && raw[o] !== 0x20) || raw[o + 1] || raw[o + 2] || raw[o + 3] || raw[o + 4])) continue;   // 20 = đường có kiểu nét/độ dày riêng (school_sheet_1: 494, school.vsfx: 454 — trước đây bị bỏ sót)
+    const h = o + (is0814 ? 11 : 5);
     if (raw[h] !== 0x0c || raw[h + 1] || raw[h + 3] > 1 || raw[h + 4]) continue;
     const cnt = u32(h + 5), s = h + 9;
     if (cnt < 2 || cnt > 100000 || s + cnt * 24 > L) continue;
-    let hasColor = false, lineColorVal: number | undefined;
+    let hasColor = is0814, lineColorVal: number | undefined;
     // Loạt nét liền nhau (111_sheet_h01: bảng thống kê, `07 00 00 00` rồi 7 bản ghi 05 nối tiếp, cách nhau 2 byte 0): chỉ nét ĐẦU có bản ghi màu;
     // các nét sau dùng chung màu đó — trước đây bị bỏ (ngắn, không màu) nên bảng mất viền ô.
     if (o > runEnd && o <= runEnd + 4 && raw.subarray(runEnd, o).every(b => !b)) { hasColor = true; lineColorVal = runColor; }
@@ -167,6 +169,13 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
           lineColorVal = (raw[q + 9] << 16) | (raw[q + 8] << 8) | raw[q + 7];
         }
       }
+    }
+    if (lenient && (raw[o] === 5 || raw[o] === 0x20) && !hasColor) {
+      const end = s + cnt * 24, nx = end + 2;
+      const inChain = o === chainEnd + 2 && !raw[o - 2] && !raw[o - 1];
+      const nearChain = chainEnd >= 0 && o - chainEnd < 300 && cnt === 2 && f64(s + 16) === 0 && f64(s + 40) === 0;
+      const hasNext = nx + 14 <= L && !raw[end] && !raw[end + 1] && (raw[nx] === 5 || raw[nx] === 0x20) && !raw[nx + 1] && !raw[nx + 2] && !raw[nx + 3] && !raw[nx + 4] && raw[nx + 5] === 0x0c && !raw[nx + 6] && raw[nx + 7] <= 1 && !raw[nx + 8] && u32(nx + 10) >= 2 && nx + 14 + u32(nx + 10) * 24 <= L;
+      if (inChain || nearChain || hasNext) { hasColor = true; chainEnd = end; }
     }
     if (!hasColor && !lenient) continue;   // lenient (file bản vẽ): đường không có bản ghi màu — đường lưới, dây kích thước… — vẫn nhận (ByLayer)
     const v = new Float64Array(cnt * 3);
@@ -296,6 +305,7 @@ function bgraToBgr(raw: Uint8Array, data: number, w: number, h: number, stride: 
 
 export function scanImages(raw: Uint8Array): Shell[] {
   const L = raw.length, { f64, u32 } = views(raw), out: Shell[] = [];
+  const blocks: { w: number; h: number; stride: number; bgra: boolean; data: number; n: number }[] = [];
   for (let q = 0; q + 20 < L; q++) {
     if (raw[q + 8] !== 4 || raw[q + 9] || raw[q + 10] || raw[q + 11]) continue;
     const w = u32(q), h = u32(q + 4);
@@ -306,21 +316,29 @@ export function scanImages(raw: Uint8Array): Shell[] {
     if (nb !== n || u32(q + 16) !== 0) continue;
     const data = q + 20;
     if (data + n > L) continue;
-    // thực thể: cặp (rộng, cao) f64 nằm xa khối dữ liệu (cặp thứ nhất nằm ngay trước khối dữ liệu)
+    blocks.push({ w, h, stride, bgra, data, n });
+    q = data + n - 1;
+  }
+  const inBlock = (x: number) => blocks.some(b => x > b.data - 600 && x < b.data + b.n);
+  const usedP = new Set<number>();
+  for (const { w, h, stride, bgra, data, n } of blocks) {
+    // thực thể: cặp (rộng, cao) f64 nằm ngoài mọi khối dữ liệu pixel; nhiều ảnh cùng kích thước -> ghép lần lượt theo thứ tự (usedP)
     const wb = new DataView(new ArrayBuffer(8)); wb.setFloat64(0, w, true);
     const b6 = wb.getUint8(6), b7 = wb.getUint8(7);
     let p = -1;
     for (let x = 80; x + 16 < L; x++) {
       if (raw[x + 7] !== b7 || raw[x + 6] !== b6) continue;
       if (f64(x) !== w || f64(x + 8) !== h) continue;
-      if (x > data - 600 && x < data) continue;           // cặp trong khối dữ liệu
+      if (usedP.has(x) || inBlock(x)) continue;
       p = x; break;
     }
     if (p < 0) continue;
+    usedP.add(p);
     let O = [f64(p - 72), f64(p - 64), f64(p - 56)], U = [f64(p - 48), f64(p - 40), f64(p - 32)], V = [f64(p - 24), f64(p - 16), f64(p - 8)];
     if (![...O, ...U, ...V].every(Number.isFinite)) continue;
     let own = false;   // gốc + 2 cạnh ảnh ghi sẵn toạ độ giấy (không cần ma trận phần tử)
-    if (O.every(x => x === 0) && U[0] === 1 && !U[1] && !U[2] && !V[0] && V[1] === 1 && !V[2]) {
+    const eps = (x: number, t: number) => Math.abs(x - t) < 1e-6;
+    if (O.every(x => eps(x, 0)) && eps(U[0], 1) && eps(U[1], 0) && eps(U[2], 0) && eps(V[0], 0) && eps(V[1], 1) && eps(V[2], 0)) {
       // Ảnh 32-bit của view chú giải (111_sheet_01): 3 vector trên chỉ là hình vuông đơn vị (UV); toạ độ giấy thật nằm trước đó ~300 byte:
       // gốc O, cạnh U (rộng), cạnh V (cao) — 9 f64 liền nhau, |U| / |V| = rộng / cao điểm ảnh, U ⟂ V.
       const len = (a: number[]) => Math.hypot(a[0], a[1], a[2]);
@@ -360,7 +378,6 @@ export function scanImages(raw: Uint8Array): Shell[] {
     };
     const verts = new Float64Array([...at(0, 0), ...at(1, 0), ...at(1, 1), ...at(0, 1)]);
     out.push({ off: p, end: p + 16, verts, faces: new Int32Array(0), faceColors: null, image: { w, h, placed, stride, bgr: bgra ? bgraToBgr(raw, data, w, h, stride) : raw.slice(data, data + n) } });
-    q = data + n - 1;
   }
   return out;
 }

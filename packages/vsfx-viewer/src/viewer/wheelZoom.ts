@@ -4,7 +4,7 @@ import type { Interaction } from './interaction';
 import type { ViewerContext } from './types';
 
 /** Hệ số tốc độ zoom con lăn (1 = gốc). */
-const ZOOM_SPEED = 2;
+const ZOOM_SPEED = 3;
 
 /**
  * Zoom bằng con lăn. Orthographic: đổi `zoom`, bám theo con trỏ. Perspective: zoom theo con trỏ chuẩn CAD/BIM — raycast tới
