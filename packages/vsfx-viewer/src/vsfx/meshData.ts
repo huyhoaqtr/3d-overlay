@@ -859,7 +859,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             v.set(vv[k + 3], vv[k + 4], vv[k + 5]).applyMatrix4(Ml);
             const p1 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz)];
             const seg = view ? clipSeg(p0, p1, view.crop) : [p0, p1];
-            if (seg) { if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && color === 0x80ff80) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else w.push(...seg[0], ...seg[1]); }
+            // Đường mô hình xanh lá trong view 3D (0x80ff80; 0x00ff00 = "Model Lines" của rmeadvancedsampleproject {3D}, viewer gốc vẽ nét đứt): file không lưu kiểu nét -> theo màu
+            if (seg) { if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && (color === 0x80ff80 || color === 0x00ff00)) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else w.push(...seg[0], ...seg[1]); }
           }
           if (leader) {   // tay dẫn ghi chú: đầu mũi tên mở (file không lưu mũi tên — hiệu chỉnh theo ảnh: dài 1.8 ft mô hình, mở ±10° so với đường dẫn)
             const dx = vv[6] - vv[3], dy = vv[7] - vv[4], d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, A = 1.8, th = (10 * Math.PI) / 180;

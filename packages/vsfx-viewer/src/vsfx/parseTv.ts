@@ -28,6 +28,8 @@ interface Holder {
   E: number;
   M: THREE.Matrix4;
   off?: number;
+  /** con của đoạn bản ghi chứa ma trận (bản ghi nhiều ma trận: mỗi đoạn 1 ma trận + đúng 1 con mà nó đặt) */
+  kids?: number[];
 }
 
 export function scanRecords(raw: Uint8Array): TvRecord[] {
@@ -43,6 +45,15 @@ export function scanRecords(raw: Uint8Array): TvRecord[] {
   const starts: number[] = [];
   for (let o = 0; o + 40 <= L; o++)
     if (raw[o] === lead && raw[o + 1] === 0x00 && raw[o + 2] === 0x11) starts.push(o);
+  // File 3D có mô hình LIÊN KẾT (rmeadvancedsampleproject {3D}: kiến trúc liên kết vào MEP) ghi phần liên kết TRƯỚC, bằng bản ghi 40 00 11
+  // (18 593 cái trong 36 MB đầu), phần chính sau bằng 50 00 11. Chỉ nhận 50 thì cả phần liên kết không có cây bản ghi: 1 034 đối tượng
+  // (cửa, cột…) mất ma trận, dồn về gốc toạ độ, không có ID (#0). Nhận thêm 40 nằm TRƯỚC bản ghi 50 đầu tiên khi chúng đủ nhiều
+  // (≥ 1 000: khác hẳn vài bản ghi 40 lẻ tẻ của file_1/file_5, vốn nằm xen trong vùng 50).
+  if (lead === 0x50 && starts.length) {
+    const pre: number[] = [];
+    for (let o = 0; o < starts[0]; o++) if (raw[o] === 0x40 && raw[o + 1] === 0x00 && raw[o + 2] === 0x11) pre.push(o);
+    if (pre.length >= 1000) starts.unshift(...pre);
+  }
   return starts.map((o, i) => {
     const end = i + 1 < starts.length ? starts[i + 1] : L;
     const r: TvRecord = { o, end, h: null, kids: [] };
@@ -294,6 +305,8 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   };
   const scopeOf = (o: number) => lastLE(tops, o, identity);
 
+  // cùng ngưỡng với parseRaw: nhiều chữ = file bản vẽ
+  const sheetLike = shells.reduce((n, s) => n + (s.text ? 1 : 0), 0) >= 50;
   const holders = new Map<number, Holder[]>();   // scope -> các bản ghi mang ma trận
   let nxf = 0;
   const onXf = (o: number, M: THREE.Matrix4) => {
@@ -302,7 +315,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     if (H == null) return;
     const sc = scopeOf(o);
     const list = holders.get(sc) ?? [];
-    list.push({ H, E: endOf(H), M, off: o });
+    list.push({ H, E: endOf(H), M, off: o, kids: recs[ri].kids });
     holders.set(sc, list);
   };
   if (pre?.xfs) for (const x of pre.xfs) onXf(x.off, x.M); else scanTransforms(raw, 0, onXf);
@@ -312,149 +325,179 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   const colors = pre?.colors ?? scanColors(raw);
   const matUse = pre?.matUse ?? scanMaterialUse(raw, materials, opacity);
 
-  // gán ma trận + màu cho từng shell; gom các shell liền nhau giống nhau thành instance
-  const instances: Instance[] = [], ident = new THREE.Matrix4(), mCache = new Map<string, THREE.Matrix4>();
-  const groupIds = new Map<string, number>();
-  const groupOf = (k: string) => { let g = groupIds.get(k); if (g === undefined) groupIds.set(k, g = groupIds.size); return g; };
-  let ci = -1, csi = 0, curColor = 0, lastScope = -2, baseColor = 0, ownColor = 0, glassColor = 0;   // baseColor: màu nền đối tượng (bản ghi CB/07), theo phạm vi
-  for (const sh of shells) {
-    const sc = scopeOf(sh.off);
-    while (ci + 1 < colors.length && colors[ci + 1].o < sh.off) {
-      ci++;
-      const co = colors[ci].o;
-      while (csi + 1 < shells.length && shells[csi + 1].off <= co) csi++;
-      if (csi < shells.length && shells[csi].off <= co && co < shells[csi].end) continue;
-      if (scopeOf(co) === sc) curColor = colors[ci].c;
-    }
-    if (sc !== lastScope) { lastScope = sc; baseColor = 0; ownColor = 0; glassColor = 0; if (ci < 0 || scopeOf(colors[ci].o) !== sc) curColor = 0; }
-    const ri = recAt(sh.off), g = ri >= 0 ? recs[ri].h : null;
-    let list = g != null ? (holders.get(sc) ?? []).filter(x => x.H <= g && g < x.E).sort((a, b) => a.H - b.H) : [];
-    const sameG = list.filter(x => x.H === g);
-    const isGridLevel = sameG.length > 1;
-    if (sameG.length > 1) {
-      // Bản ghi chứa nhiều ma trận nội bộ liên tiếp (hệ lưới/cao độ của file 3D Revit, vd 123.vsfx: 45 ma trận cho từng đầu bong bóng).
-      // Đường lưới có toạ độ đã là toạ độ thế giới (chiều dài > 5 ft hoặc đỉnh xa gốc toạ độ) -> không nhận ma trận dời (M = đơn vị).
-      // Vòng tròn bong bóng và nhãn chữ đi kèm nhận ma trận đứng ngay trước nó; tỉ lệ nhìn 1:100 nên nhân tỉ lệ 100 để đúng kích thước mô hình.
-      const isGridLine = sh.line && !sh.circle && (sh.verts.length > 6 || Math.abs(sh.verts[0]) > 1 || Math.abs(sh.verts[1]) > 1);
-      if (isGridLine) {
-        list = [];
-      } else {
-        const prev = sameG.filter(x => x.off === undefined || x.off <= sh.off).pop();
-        if (prev) {
-          let M_use = prev.M;
-          if (sh.circle || sh.text || (sh.line && sh.verts.length <= 12)) {
-            const scaled = prev.M.clone();
-            scaled.elements[0] *= 100; scaled.elements[1] *= 100; scaled.elements[2] *= 100;
-            scaled.elements[4] *= 100; scaled.elements[5] *= 100; scaled.elements[6] *= 100;
-            scaled.elements[8] *= 100; scaled.elements[9] *= 100; scaled.elements[10] *= 100;
-            M_use = scaled;
-          }
-          list = [{ ...prev, M: M_use }];
-        } else {
+  // Dựng instance (gán ma trận + màu) tới bước nhận trang giấy. arrayRule: áp quy tắc bản ghi nhiều ma trận dạng mảng (xem bên dưới);
+  // dựng lại không có nó nếu hoá ra là file bản vẽ (sheet có ít chữ, vd 3 sheet DACH 5–44 chữ, vẫn lệch ký hiệu khi áp).
+  const ident = new THREE.Matrix4(), mCache = new Map<string, THREE.Matrix4>();
+  const build = (arrayRule: boolean) => {
+    // gán ma trận + màu cho từng shell; gom các shell liền nhau giống nhau thành instance
+    const instances: Instance[] = [];
+    const groupIds = new Map<string, number>();
+    const groupOf = (k: string) => { let g = groupIds.get(k); if (g === undefined) groupIds.set(k, g = groupIds.size); return g; };
+    let ci = -1, csi = 0, curColor = 0, lastScope = -2, baseColor = 0, ownColor = 0, glassColor = 0;   // baseColor: màu nền đối tượng (bản ghi CB/07), theo phạm vi
+    for (const sh of shells) {
+      const sc = scopeOf(sh.off);
+      while (ci + 1 < colors.length && colors[ci + 1].o < sh.off) {
+        ci++;
+        const co = colors[ci].o;
+        while (csi + 1 < shells.length && shells[csi + 1].off <= co) csi++;
+        if (csi < shells.length && shells[csi].off <= co && co < shells[csi].end) continue;
+        if (scopeOf(co) === sc) curColor = colors[ci].c;
+      }
+      if (sc !== lastScope) { lastScope = sc; baseColor = 0; ownColor = 0; glassColor = 0; if (ci < 0 || scopeOf(colors[ci].o) !== sc) curColor = 0; }
+      const ri = recAt(sh.off), g = ri >= 0 ? recs[ri].h : null;
+      let list = g != null ? (holders.get(sc) ?? []).filter(x => x.H <= g && g < x.E).sort((a, b) => a.H - b.H) : [];
+      const sameG = list.filter(x => x.H === g);
+      const isGridLevel = sameG.length > 1;
+      if (sameG.length > 1) {
+        // Bản ghi chứa nhiều ma trận nội bộ liên tiếp (hệ lưới/cao độ của file 3D Revit, vd 123.vsfx: 45 ma trận cho từng đầu bong bóng).
+        // Đường lưới có toạ độ đã là toạ độ thế giới (chiều dài > 5 ft hoặc đỉnh xa gốc toạ độ) -> không nhận ma trận dời (M = đơn vị).
+        // Vòng tròn bong bóng và nhãn chữ đi kèm nhận ma trận đứng ngay trước nó; tỉ lệ nhìn 1:100 nên nhân tỉ lệ 100 để đúng kích thước mô hình.
+        const isGridLine = sh.line && !sh.circle && (sh.verts.length > 6 || Math.abs(sh.verts[0]) > 1 || Math.abs(sh.verts[1]) > 1);
+        if (isGridLine) {
           list = [];
+        } else {
+          const prev = sameG.filter(x => x.off === undefined || x.off <= sh.off).pop();
+          if (prev) {
+            let M_use = prev.M;
+            if (sh.circle || sh.text || (sh.line && sh.verts.length <= 12)) {
+              const scaled = prev.M.clone();
+              scaled.elements[0] *= 100; scaled.elements[1] *= 100; scaled.elements[2] *= 100;
+              scaled.elements[4] *= 100; scaled.elements[5] *= 100; scaled.elements[6] *= 100;
+              scaled.elements[8] *= 100; scaled.elements[9] *= 100; scaled.elements[10] *= 100;
+              M_use = scaled;
+            }
+            list = [{ ...prev, M: M_use }];
+          } else {
+            list = [];
+          }
+        }
+      }
+      // Bản ghi MỞ (E = ∞) chứa NHIỀU ma trận, chia thành nhiều đoạn, mỗi đoạn = 1 ma trận + 1 con: ma trận chỉ đặt đúng con đó
+      // (máng cáp Revit: mỗi thanh ngang một ma trận dời 0.75 ft, còn 2 thanh ray dọc đã ở toạ độ thật). Trước đây cả nhóm bị coi
+      // là anh em, giữ ma trận CUỐI -> cả máng dời thêm đúng chiều dài máng, nằm ngoài toà nhà (rmeadvancedsampleproject: 798556, 799091…).
+      // Chỉ giữ ma trận của đoạn có con là g hoặc tổ tiên của g; không đoạn nào khớp -> hình học không thuộc con nào -> bỏ cả nhóm.
+      // Chỉ cho view 3D: file bản vẽ (sheet) dùng cùng kiểu bản ghi cho các bản sao viewport/ký hiệu chú thích, áp quy tắc này làm lệch
+      // ký hiệu trên 21 sheet mẫu (E201, A102, S-2.x…) -> giữ nguyên cách cũ.
+      if (g != null && arrayRule) {
+        const byH = new Map<number, Holder[]>();
+        for (const x of list) if (x.E === Infinity && x.H !== g) (byH.get(x.H) ?? byH.set(x.H, []).get(x.H)!).push(x);
+        for (const grp of byH.values()) {
+          if (grp.length < 2 || !grp.every(x => x.kids?.length === 1)) continue;
+          // chỉ dạng MẢNG: mọi ma trận cùng phần xoay/tỉ lệ, chỉ khác tịnh tiến (thanh ngang máng cáp)
+          const e0 = grp[0].M.elements;
+          if (!grp.every(x => [0, 1, 2, 4, 5, 6, 8, 9, 10].every(i => Math.abs(x.M.elements[i] - e0[i]) < 1e-6))) continue;
+          const anc = new Set<number>();
+          for (let x: number | null | undefined = g, d = 0; d < 500 && x != null; d++) { anc.add(x); x = parent.get(x); }
+          const own = grp.filter(x => anc.has(x.kids![0])).pop(), drop = new Set(grp.filter(x => x !== own));
+          list = list.filter(x => !drop.has(x));
+        }
+      }
+      // Holder không tìm được điểm kết thúc (E = ∞: cây con không dò ra anh em kế tiếp) là các nhánh ANH EM nhau
+      // (vd mỗi cái ghế quanh bàn có ma trận tuyệt đối riêng), không phải lồng nhau -> chỉ giữ cái gần hình học nhất.
+      // Bản cũ cộng dồn hết nên ghế bị đặt lệch tới hàng trăm đơn vị (school.vsfx, kiểm bằng bảng extents).
+      // Chỉ lọc bỏ các holder mở CÓ TỊNH TIẾN (tránh gộp các bản sao anh em); giữ lại holder xoay thuần (t = 0) để xoay đúng hướng cục bộ.
+      const open = list.filter(x => x.E === Infinity);
+      const openWithTrans = open.filter(x => { const e = x.M.elements; return e[12] !== 0 || e[13] !== 0 || e[14] !== 0; });
+      if (openWithTrans.length > 1) {
+        const keep = openWithTrans[openWithTrans.length - 1];
+        list = list.filter(x => x.E !== Infinity || (x.M.elements[12] === 0 && x.M.elements[13] === 0 && x.M.elements[14] === 0) || x === keep);
+      }
+      // Holder mở còn lại chỉ giữ nếu nó thật sự là TỔ TIÊN của holder đóng phía sau (theo cha–con trong cây bản ghi);
+      // không thì là nhánh anh em -> bỏ. Thiếu bước này, file_1.vsfx (~990 instance: lan can, chi tiết…) nhận cả ma trận
+      // của anh em lẫn của chính nó -> vị trí bị nhân đôi, lơ lửng ngoài toà nhà.
+      const closed = list.filter(x => x.E !== Infinity);
+      if (closed.length) list = list.filter(x => x.E !== Infinity || closed.every(c => c.H < x.H || isAncestor(x.H, c.H)));
+      // Tương tự với chính bản ghi hình học g: biết cha của g thì holder mở chỉ giữ khi nó — hoặc bản ghi NGAY SAU nó —
+      // nằm trên chuỗi cha của g. Bản ghi mang ma trận thường đứng ngay trước "thân" đối tượng (cây revit.vsfx: ma trận
+      // 7530, cha của hình học 7531). Không thì là anh em -> bỏ (tay vịn file_1.vsfx bị áp ma trận thanh con tiện 1711).
+      if (g != null && parent.has(g)) {
+        const anc = new Set<number>([g]);
+        for (let x: number | null | undefined = g, d = 0; d < 500 && x != null; d++) { x = parent.get(x); if (x != null) anc.add(x); }
+        list = list.filter(x => x.E !== Infinity || anc.has(x.H) || anc.has(x.H + 1));
+      }
+      let M = ident, ck = sc + ':';
+      if (list.length) {
+        ck += list.map(x => x.H + (x.off !== undefined ? '@' + x.off : '')).join(',');
+        let acc = mCache.get(ck);
+        if (!acc) { acc = new THREE.Matrix4(); for (const x of list) acc.multiply(x.M); mCache.set(ck, acc); }
+        M = acc;
+      }
+      // Không có màu entity (0): lấy màu diffuse của vật liệu gần nhất phía trước shell
+      // Bản ghi màu của chính hình học, ngay trước header shell: 0D [04|06] 00 00 [f1 f2] 00 [B G R] Cx.
+      // f2 = 02 + màu 000000: hình học KHÔNG lấy màu đối tượng (FF FF FF FF …) mà lấy theo vật liệu. Chỉ gặp ở
+      // cây / bụi / người (revit.vsfx: đúng 10 shell; school.vsfx: các cây) — từng làm 1 cây be, 1 cây vàng trong khi
+      // ảnh chuẩn đều xám. Shell thường có f2 = 03 kèm màu thật. (Suy luận từ 2 file, chưa có spec.)
+      const gc = geometryColor(raw, sh.off - 9);
+      // đường gấp khúc (kiểu 05) có bản ghi màu riêng, không được làm nhiễu màu dính (baseColor/ownColor) của các shell
+      if (!sh.line && !sh.text && gc.k === 'base') { baseColor = gc.c; ownColor = 0; }
+      if (!sh.line && !sh.text && gc.k === 'own') { ownColor = gc.c; baseColor = 0; }
+      const mi = lastLE(matUse, sh.off, x => x.o), mat = mi >= 0 && scopeOf(matUse[mi].o) === sc ? matUse[mi] : null;
+      const glassMat = !!mat && mat.a < 1;
+      let col = gc.k === 'material' ? 0 : gc.k === 'base' ? gc.c : glassMat ? 0 : (gc.k === 'unset' && baseColor ? baseColor : curColor), alpha = 1;
+      const hadCol = col !== 0;
+      if (mat) { if (!col) col = glassMat && glassColor ? glassColor : mat.c; alpha = mat.a; }
+      // 8B/03: màu riêng của shell. Với kính (vật liệu trong suốt) chỉ áp khi shell chưa có màu nào khác (màu rơi về vật liệu
+      // xám 828d89), và màu đó dính sang các shell kính sau cùng phạm vi — kính school.vsfx là 0080C0 như các file khác.
+      if (glassMat) { if (gc.k === 'own' && !hadCol) { col = gc.c; glassColor = gc.c; } }
+      else if (gc.k === 'own') col = gc.c;
+      else if (gc.k === 'unset' && ownColor) col = ownColor;
+      // Shell có màu / vật liệu ghi ngay trong header của nó: ưu tiên hơn màu entity (giống màu theo face)
+      if (sh.color) col = sh.color;
+      // Chữ: màu trong bản ghi màu; không có -> đen (màu đối tượng ở đây là trắng của khung giấy, từng làm "A103" trắng trên giấy trắng).
+      // Màu xanh lá của nhãn view KHÔNG nằm trong bản ghi màu hay vật liệu gần đó (đã dò) -> hiệu chỉnh theo ảnh ở meshData (viewLabel).
+      if (sh.text) { const tc = lineColor(raw, sh.off - 2); col = tc > 0 ? tc : 0x0a0a0a; alpha = 1; }
+      if (sh.line) {
+        const lc = sh.color !== undefined ? sh.color : lineColor(raw, sh.off - 9);   // biến thể có khối thuộc tính: màu nằm ngay trong header
+        col = lc >= 0 ? (lc || 0x0a0a0a) : (curColor || 0x0a0a0a);
+        alpha = 1;
+      }
+      if (sh.mat !== undefined && materials.has(sh.mat)) alpha = opacity.get(sh.mat) ?? 1;
+      const last = instances[instances.length - 1], grp = groupOf(ck);
+      const dbh = list.length ? list[list.length - 1].H : g != null ? topOf(g) : undefined;
+      const el = isGridLevel ? null : elementOf(g ?? dbh);
+      const elName = (el && elementNames.get(el.id)) ?? '';
+      const isNamedAnnotation = /^(Level|Grid|Levels|Grids|Dimensions|Reference Planes?)(\s*:|$)/i.test(elName);
+      const isAnnot = isGridLevel || isNamedAnnotation;
+      if (!isAnnot && last && !last.annotation && last.M === M && last.group === grp && last.parts[0].color === col && (last.parts[0].opacity ?? 1) === alpha) {
+        last.parts[0].shells.push(sh);
+      } else {
+        instances.push({
+          parts: [{ color: col, opacity: alpha < 1 ? alpha : undefined, shells: [sh] }], M, group: grp,
+          // ID hiển thị = Element ID của Revit (thập phân); không có phần tử thì dùng handle CSDL (hex)
+          name: isGridLevel ? 'Grid' : (elName || 'tv'),
+          handle: isGridLevel ? undefined : (el ? String(el.id) : hexHandle(dbh)),
+          dbHandle: isGridLevel ? undefined : dbh,
+          annotation: isAnnot || undefined,
+        });
+      }   // cùng scope + cùng chuỗi ma trận = một đối tượng (vd ghế = mặt ghế + chân khác màu)
+    }
+    removeTextPlates(instances);
+    // Mọi bước sau làm việc trên danh sách ĐÃ BỎ instance rỗng — đúng danh sách mà meshData dùng (chỉ số from/to của view phải khớp)
+    const live = instances.filter(i => i.parts.some(p => p.shells.length));
+    // Nhận diện đường Level đứng trước chuỗi Level (vd ins 0 trong 123.vsfx có 9 toạ độ Z bằng nhau)
+    for (let i = 0; i < live.length; i++) {
+      const ins = live[i];
+      if (ins.name === 'tv' && ins.parts.some(p => p.shells.some(s => s.line && s.verts.length === 9))) {
+        const next = live[i + 1];
+        if (next && (next.name.startsWith('Level') || next.annotation)) {
+          ins.name = 'Level';
+          ins.annotation = true;
         }
       }
     }
-    // Holder không tìm được điểm kết thúc (E = ∞: cây con không dò ra anh em kế tiếp) là các nhánh ANH EM nhau
-    // (vd mỗi cái ghế quanh bàn có ma trận tuyệt đối riêng), không phải lồng nhau -> chỉ giữ cái gần hình học nhất.
-    // Bản cũ cộng dồn hết nên ghế bị đặt lệch tới hàng trăm đơn vị (school.vsfx, kiểm bằng bảng extents).
-    // Chỉ lọc bỏ các holder mở CÓ TỊNH TIẾN (tránh gộp các bản sao anh em); giữ lại holder xoay thuần (t = 0) để xoay đúng hướng cục bộ.
-    const open = list.filter(x => x.E === Infinity);
-    const openWithTrans = open.filter(x => { const e = x.M.elements; return e[12] !== 0 || e[13] !== 0 || e[14] !== 0; });
-    if (openWithTrans.length > 1) {
-      const keep = openWithTrans[openWithTrans.length - 1];
-      list = list.filter(x => x.E !== Infinity || (x.M.elements[12] === 0 && x.M.elements[13] === 0 && x.M.elements[14] === 0) || x === keep);
-    }
-    // Holder mở còn lại chỉ giữ nếu nó thật sự là TỔ TIÊN của holder đóng phía sau (theo cha–con trong cây bản ghi);
-    // không thì là nhánh anh em -> bỏ. Thiếu bước này, file_1.vsfx (~990 instance: lan can, chi tiết…) nhận cả ma trận
-    // của anh em lẫn của chính nó -> vị trí bị nhân đôi, lơ lửng ngoài toà nhà.
-    const closed = list.filter(x => x.E !== Infinity);
-    if (closed.length) list = list.filter(x => x.E !== Infinity || closed.every(c => c.H < x.H || isAncestor(x.H, c.H)));
-    // Tương tự với chính bản ghi hình học g: biết cha của g thì holder mở chỉ giữ khi nó — hoặc bản ghi NGAY SAU nó —
-    // nằm trên chuỗi cha của g. Bản ghi mang ma trận thường đứng ngay trước "thân" đối tượng (cây revit.vsfx: ma trận
-    // 7530, cha của hình học 7531). Không thì là anh em -> bỏ (tay vịn file_1.vsfx bị áp ma trận thanh con tiện 1711).
-    if (g != null && parent.has(g)) {
-      const anc = new Set<number>([g]);
-      for (let x: number | null | undefined = g, d = 0; d < 500 && x != null; d++) { x = parent.get(x); if (x != null) anc.add(x); }
-      list = list.filter(x => x.E !== Infinity || anc.has(x.H) || anc.has(x.H + 1));
-    }
-    let M = ident, ck = sc + ':';
-    if (list.length) {
-      ck += list.map(x => x.H + (x.off !== undefined ? '@' + x.off : '')).join(',');
-      let acc = mCache.get(ck);
-      if (!acc) { acc = new THREE.Matrix4(); for (const x of list) acc.multiply(x.M); mCache.set(ck, acc); }
-      M = acc;
-    }
-    // Không có màu entity (0): lấy màu diffuse của vật liệu gần nhất phía trước shell
-    // Bản ghi màu của chính hình học, ngay trước header shell: 0D [04|06] 00 00 [f1 f2] 00 [B G R] Cx.
-    // f2 = 02 + màu 000000: hình học KHÔNG lấy màu đối tượng (FF FF FF FF …) mà lấy theo vật liệu. Chỉ gặp ở
-    // cây / bụi / người (revit.vsfx: đúng 10 shell; school.vsfx: các cây) — từng làm 1 cây be, 1 cây vàng trong khi
-    // ảnh chuẩn đều xám. Shell thường có f2 = 03 kèm màu thật. (Suy luận từ 2 file, chưa có spec.)
-    const gc = geometryColor(raw, sh.off - 9);
-    // đường gấp khúc (kiểu 05) có bản ghi màu riêng, không được làm nhiễu màu dính (baseColor/ownColor) của các shell
-    if (!sh.line && !sh.text && gc.k === 'base') { baseColor = gc.c; ownColor = 0; }
-    if (!sh.line && !sh.text && gc.k === 'own') { ownColor = gc.c; baseColor = 0; }
-    const mi = lastLE(matUse, sh.off, x => x.o), mat = mi >= 0 && scopeOf(matUse[mi].o) === sc ? matUse[mi] : null;
-    const glassMat = !!mat && mat.a < 1;
-    let col = gc.k === 'material' ? 0 : gc.k === 'base' ? gc.c : glassMat ? 0 : (gc.k === 'unset' && baseColor ? baseColor : curColor), alpha = 1;
-    const hadCol = col !== 0;
-    if (mat) { if (!col) col = glassMat && glassColor ? glassColor : mat.c; alpha = mat.a; }
-    // 8B/03: màu riêng của shell. Với kính (vật liệu trong suốt) chỉ áp khi shell chưa có màu nào khác (màu rơi về vật liệu
-    // xám 828d89), và màu đó dính sang các shell kính sau cùng phạm vi — kính school.vsfx là 0080C0 như các file khác.
-    if (glassMat) { if (gc.k === 'own' && !hadCol) { col = gc.c; glassColor = gc.c; } }
-    else if (gc.k === 'own') col = gc.c;
-    else if (gc.k === 'unset' && ownColor) col = ownColor;
-    // Shell có màu / vật liệu ghi ngay trong header của nó: ưu tiên hơn màu entity (giống màu theo face)
-    if (sh.color) col = sh.color;
-    // Chữ: màu trong bản ghi màu; không có -> đen (màu đối tượng ở đây là trắng của khung giấy, từng làm "A103" trắng trên giấy trắng).
-    // Màu xanh lá của nhãn view KHÔNG nằm trong bản ghi màu hay vật liệu gần đó (đã dò) -> hiệu chỉnh theo ảnh ở meshData (viewLabel).
-    if (sh.text) { const tc = lineColor(raw, sh.off - 2); col = tc > 0 ? tc : 0x0a0a0a; alpha = 1; }
-    if (sh.line) {
-      const lc = sh.color !== undefined ? sh.color : lineColor(raw, sh.off - 9);   // biến thể có khối thuộc tính: màu nằm ngay trong header
-      col = lc >= 0 ? (lc || 0x0a0a0a) : (curColor || 0x0a0a0a);
-      alpha = 1;
-    }
-    if (sh.mat !== undefined && materials.has(sh.mat)) alpha = opacity.get(sh.mat) ?? 1;
-    const last = instances[instances.length - 1], grp = groupOf(ck);
-    const dbh = list.length ? list[list.length - 1].H : g != null ? topOf(g) : undefined;
-    const el = isGridLevel ? null : elementOf(g ?? dbh);
-    const elName = (el && elementNames.get(el.id)) ?? '';
-    const isNamedAnnotation = /^(Level|Grid|Levels|Grids|Dimensions|Reference Planes?)(\s*:|$)/i.test(elName);
-    const isAnnot = isGridLevel || isNamedAnnotation;
-    if (!isAnnot && last && !last.annotation && last.M === M && last.group === grp && last.parts[0].color === col && (last.parts[0].opacity ?? 1) === alpha) {
-      last.parts[0].shells.push(sh);
-    } else {
-      instances.push({
-        parts: [{ color: col, opacity: alpha < 1 ? alpha : undefined, shells: [sh] }], M, group: grp,
-        // ID hiển thị = Element ID của Revit (thập phân); không có phần tử thì dùng handle CSDL (hex)
-        name: isGridLevel ? 'Grid' : (elName || 'tv'),
-        handle: isGridLevel ? undefined : (el ? String(el.id) : hexHandle(dbh)),
-        dbHandle: isGridLevel ? undefined : dbh,
-        annotation: isAnnot || undefined,
-      });
-    }   // cùng scope + cùng chuỗi ma trận = một đối tượng (vd ghế = mặt ghế + chân khác màu)
-  }
-  removeTextPlates(instances);
-  // Mọi bước sau làm việc trên danh sách ĐÃ BỎ instance rỗng — đúng danh sách mà meshData dùng (chỉ số from/to của view phải khớp)
-  const live = instances.filter(i => i.parts.some(p => p.shells.length));
-  // Nhận diện đường Level đứng trước chuỗi Level (vd ins 0 trong 123.vsfx có 9 toạ độ Z bằng nhau)
-  for (let i = 0; i < live.length; i++) {
-    const ins = live[i];
-    if (ins.name === 'tv' && ins.parts.some(p => p.shells.some(s => s.line && s.verts.length === 9))) {
-      const next = live[i + 1];
-      if (next && (next.name.startsWith('Level') || next.annotation)) {
-        ins.name = 'Level';
-        ins.annotation = true;
+    if (shells.some(sh => sh.text)) inheritLostMatrices(live);   // file bản vẽ
+    const sheet = markPaperSpace(live);
+    if (sheet) {
+      for (const ins of live) {
+        if (ins.paper || ins.viewLabel) ins.annotation = true;
       }
     }
-  }
-  if (shells.some(sh => sh.text)) inheritLostMatrices(live);   // file bản vẽ
-  const sheet = markPaperSpace(live);
-  if (sheet) {
-    for (const ins of live) {
-      if (ins.paper || ins.viewLabel) ins.annotation = true;
-    }
-  }
+    return { live, sheet };
+  };
+  const tryArray = !sheetLike;   // nhiều chữ = chắc chắn bản vẽ: khỏi dựng 2 lần
+  let built = build(tryArray);
+  if (tryArray && built.sheet) built = build(false);
+  const { live, sheet } = built;
   const plan = !sheet && hasTitleBlock(live);
   if (sheet || plan) placeLooseImages(live);   // plan: bản vẽ không có khung giấy riêng nhưng có khung tên (school_sheet_1)
   let views = sheet ? markViews(live) : undefined;
