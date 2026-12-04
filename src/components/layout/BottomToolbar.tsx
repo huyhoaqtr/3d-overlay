@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   HomeIcon,
   FitIcon,
+  ZoomSelectionIcon,
   PanIcon,
   ZoomIcon,
   OrbitIcon,
@@ -26,6 +27,10 @@ interface BottomToolbarProps {
   onSelectCommand: (cmd: NavCommand) => void;
   onHome: () => void;
   onFit: () => void;
+  /** zoom tới đối tượng đang chọn (giữ hướng nhìn) */
+  onZoomSelection: () => void;
+  /** đang có đối tượng được chọn (bật nút Zoom to selection) */
+  hasSelection?: boolean;
   sectionType: SectionType;
   onSelectSectionType: (st: SectionType) => void;
   /** mức bung 0..1 (Explode) */
@@ -53,6 +58,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onSelectCommand,
   onHome,
   onFit,
+  onZoomSelection,
+  hasSelection = false,
   sectionType,
   onSelectSectionType,
   explode,
@@ -268,6 +275,14 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
       {isMobile && !is2D && moreOpen && (
         <div className="mobile-more-popover">
           <button
+            className="tool-cmd-btn"
+            disabled={!hasSelection}
+            onClick={() => { onZoomSelection(); setMoreOpen(false); }}
+          >
+            <ZoomSelectionIcon size={20} />
+            <span className="cmd-label">Zoom Sel.</span>
+          </button>
+          <button
             className={`tool-cmd-btn ${navCommand === 'zoom' && !firstPerson ? 'active' : ''}`}
             onClick={() => { onExitFirstPerson(); onSelectCommand('zoom'); setMoreOpen(false); }}
           >
@@ -329,9 +344,9 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
               <HomeIcon size={20} />
               <span className="cmd-label">Home</span>
             </button>
-            <button className="tool-cmd-btn" onClick={() => { setMoreOpen(false); onFit(); }} title="Fit">
+            <button className="tool-cmd-btn" onClick={() => { setMoreOpen(false); onFit(); }} title="Fit view">
               <FitIcon size={20} />
-              <span className="cmd-label">Fit</span>
+              <span className="cmd-label">Fit view</span>
             </button>
             <button
               className={`tool-cmd-btn ${navCommand === 'pan' && !firstPerson ? 'active' : ''}`}
@@ -383,10 +398,22 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           <button
             className="tool-cmd-btn"
             onClick={onFit}
-            title="Căn vừa đối tượng đang chọn, hoặc toàn bộ mô hình nếu chưa chọn (Fit) — giữ hướng nhìn"
+            title="Căn vừa khung toàn bộ mô hình, giữ hướng nhìn (Fit view — phím F)"
           >
             <FitIcon size={20} />
-            <span className="cmd-label">Fit</span>
+            <span className="cmd-label">Fit view</span>
+          </button>
+
+          <button
+            className="tool-cmd-btn"
+            onClick={onZoomSelection}
+            disabled={!hasSelection}
+            title={hasSelection
+              ? 'Zoom tới đối tượng đang chọn, giữ hướng nhìn (Zoom to selection — phím Z)'
+              : 'Zoom to selection: chọn một đối tượng trước'}
+          >
+            <ZoomSelectionIcon size={20} />
+            <span className="cmd-label">Zoom Sel.</span>
           </button>
 
           <button

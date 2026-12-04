@@ -151,6 +151,17 @@ export function FitIcon({ size = 20, className = '', ...props }: IconProps) {
   );
 }
 
+/** khung 4 góc + khối nhỏ ở giữa: zoom tới đối tượng đang chọn */
+export function ZoomSelectionIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+      <path d="M12 7.5l4 2.25v4.5L12 16.5l-4-2.25v-4.5z" fill="currentColor" fillOpacity="0.25" />
+      <path d="M8 9.75l4 2.25 4-2.25M12 12v4.5" />
+    </svg>
+  );
+}
+
 export function PanIcon({ size = 20, className = '', ...props }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>

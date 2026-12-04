@@ -452,12 +452,17 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   };
 
   const onDblClick = (e: MouseEvent) => {
-    if (!measure.isArmed) return;
     const rect = dom.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     if (cubeNav.isOver(x, y)) return;
-    measure.handleClick(x, y, 2);
+    if (measure.isArmed) {
+      measure.handleClick(x, y, 2);
+      return;
+    }
+    // nhấp đúp trong khung mặt phẳng cắt (kể cả trên vật — nhấp đúp không có việc khác): lật hướng cắt
+    if (c.state.anim || c.state.rollAnim) return;
+    c.section.clickAt(x, y, false);
   };
 
   const onCancel = (e: PointerEvent) => {

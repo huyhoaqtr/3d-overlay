@@ -6,7 +6,8 @@ import type { ViewerContext } from '../types';
  * Mặt phẳng cắt có tay nắm (kiểu Autodesk Viewer), dùng cho cả 3 trục:
  *  - khung chữ nhật mảnh thể hiện mặt phẳng;
  *  - MŨI TÊN dọc pháp tuyến: kéo để tịnh tiến mặt phẳng (về phía phần bị cắt bỏ);
- *  - hai CUNG (đỏ, xanh) quanh hai trục nằm trong mặt phẳng: kéo để xoay mặt phẳng quanh chúng; rê vào thì hiện cả vòng tròn vàng.
+ *  - hai CUNG (đỏ, xanh) quanh hai trục nằm trong mặt phẳng: kéo để xoay mặt phẳng quanh chúng; rê vào thì hiện cả vòng tròn vàng;
+ *  - NHẤP ĐÚP vào KHUNG mặt phẳng (viền khung, hoặc chỗ trống bên trong khung) để lật hướng cắt (đổi phần bị cắt bỏ).
  * Gizmo vẽ ở một lượt riêng sau cảnh chính (không bị chính mặt phẳng cắt cắt mất, luôn nằm trên) và giữ kích thước cố định trên màn hình.
  * Chọn tay nắm theo KHOẢNG CÁCH PIXEL tới hình chiếu của chúng (không raycast mesh) nên không phụ thuộc kích thước model.
  * Trục theo toạ độ FILE: X = x, Y = y (mặt đứng kia), Z = độ cao (Z lên). Pháp tuyến hướng về phần được GIỮ LẠI (đúng quy ước clippingPlanes).
@@ -22,6 +23,13 @@ export interface SectionTool {
   setType(type: SectionType): void;
   getState(): SectionState | null;
   restore(state: SectionState | null): void;
+  /** lật hướng cắt: phần đang bị cắt bỏ hiện lại, phần kia bị cắt */
+  flip(): void;
+  /**
+   * Nhấp đúp tại (x, y) px của canvas: trúng viền khung mặt phẳng, hoặc trúng vùng bên trong khung mà không
+   * trúng vật nào (`overModel` = false) thì lật hướng cắt và trả true; không thì false (để chọn vật như thường).
+   */
+  clickAt(x: number, y: number, overModel: boolean): boolean;
   /** vẽ gizmo (gọi sau khi dựng cảnh chính) */
   render(): void;
   dispose(): void;
@@ -227,6 +235,7 @@ export function createSectionTool(c: ViewerContext): SectionTool {
   const raycaster = new THREE.Raycaster();
   const rayAt = (clientX: number, clientY: number) => {
     const r = dom.getBoundingClientRect();
+    c.camera.updateMatrixWorld();            // camera có thể vừa đổi mà chưa vẽ khung nào (ma trận cũ)
     raycaster.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1), c.camera);
     return raycaster.ray;
   };
@@ -334,6 +343,35 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     r.clippingPlanes = prevClips;
   };
 
+  const flip = () => {
+    if (!type) return;
+    n.negate();
+    v.negate();                                    // giữ hệ (u, v, n) thuận tay phải: v = n × u
+    applyPlane(true);
+    setColors();
+  };
+
+  const clickAt = (x: number, y: number, overModel: boolean): boolean => {
+    if (!type || drag) return false;
+    placeGizmo();
+    if (pick(x, y)) return false;                  // trúng tay nắm: để phần kéo xử lý
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) =>
+      new THREE.Vector3(a, b, 0).applyMatrix4(outline.matrix));
+    let hit = polyDist(x, y, corners) <= PICK_PX;
+    if (!hit && !overModel) {
+      const r = dom.getBoundingClientRect();
+      const ray = rayAt(r.left + x, r.top + y);
+      const q = ray.intersectPlane(plane, new THREE.Vector3());
+      if (q) {
+        const half = Math.max(1, c.modelRadius) * 0.9;
+        q.sub(P);
+        hit = Math.abs(q.dot(u)) <= half && Math.abs(q.dot(v)) <= half;
+      }
+    }
+    if (hit) flip();
+    return hit;
+  };
+
   const getState = (): SectionState | null =>
     type ? { type, point: [P.x, P.y, P.z], normal: [n.x, n.y, n.z] } : null;
 
@@ -355,6 +393,8 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     setType,
     getState,
     restore,
+    flip,
+    clickAt,
     render,
     dispose() {
       dom.removeEventListener('pointerdown', onDown, { capture: true } as EventListenerOptions);

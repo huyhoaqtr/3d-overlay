@@ -43,16 +43,27 @@ function selectionBox(c: ViewerContext): THREE.Box3 {
 }
 
 /**
- * FIT: giữ NGUYÊN hướng nhìn hiện tại, chỉ dời / zoom để các đối tượng đang chọn (hoặc cả mô hình nếu không chọn gì) vừa khung.
+ * FIT VIEW: giữ NGUYÊN hướng nhìn hiện tại, chỉ dời / zoom để TOÀN BỘ mô hình đang hiện vừa khung (bỏ qua lựa chọn).
  * Không đổi `modelRadius` (tốc độ đi bộ, near… của cả mô hình vẫn theo cỡ mô hình).
  */
 export function fitView(c: ViewerContext) {
   if (c.state.fpActive) return;
+  frameBox(c, modelBox(c));
+}
+
+/**
+ * ZOOM TO SELECTION: giữ nguyên hướng nhìn, dời / zoom để các đối tượng ĐANG CHỌN vừa khung.
+ * Không chọn gì thì không làm gì; trả về `true` nếu đã zoom.
+ */
+export function zoomToSelection(c: ViewerContext): boolean {
+  if (c.state.fpActive) return false;
+  return frameBox(c, selectionBox(c));
+}
+
+/** Dời / zoom mượt (giữ hướng nhìn) cho hộp `box` vừa khung; hộp rỗng thì bỏ qua. */
+function frameBox(c: ViewerContext, box: THREE.Box3): boolean {
+  if (box.isEmpty()) return false;
   c.state.anim = null; c.state.rollAnim = null;
-  let box = selectionBox(c);
-  const selected = !box.isEmpty();
-  if (!selected) box = modelBox(c);
-  if (box.isEmpty()) return;
   const size = box.getSize(new THREE.Vector3());
   const r = Math.max(size.x, size.y, size.z) || 1;
   const center = box.getCenter(new THREE.Vector3());
@@ -76,6 +87,7 @@ export function fitView(c: ViewerContext) {
       c.invalidate();
     },
   });
+  return true;
 }
 
 /**

@@ -39,7 +39,10 @@ export interface ViewerHandle {
   isolateSelected(): void;
   showAll(): void;
   clearSelection(): void;
+  /** giữ hướng nhìn, căn vừa khung toàn bộ mô hình đang hiện */
   fitToView?(): void;
+  /** giữ hướng nhìn, căn vừa khung các đối tượng đang chọn; không chọn gì thì bỏ qua (trả `false`) */
+  zoomToSelection?(): boolean;
   home?(): void;
   setOrientation?(dir: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso'): void;
   stepView?(dir: 'up' | 'down' | 'left' | 'right'): void;

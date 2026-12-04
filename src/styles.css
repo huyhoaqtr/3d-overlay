@@ -1219,6 +1219,13 @@ body {
   background: rgba(255, 255, 255, 0.08);
 }
 
+/* nút chưa dùng được (vd. Zoom to selection khi chưa chọn gì) */
+.tool-cmd-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent;
+}
+
 /* Autodesk Active Highlight */
 .tool-cmd-btn.active {
   border: 1.5px solid var(--autodesk-blue-active);

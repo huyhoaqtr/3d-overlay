@@ -4,7 +4,7 @@ import type { ViewerCallbacks, ViewerHandle, ViewerProps } from '../viewer/types
 
 /** tên các lệnh của `ViewerHandle` — handle của ref gọi chuyển tiếp vào `VsfxViewer` hiện tại */
 const HANDLE_METHODS = [
-  'hideSelected', 'isolateSelected', 'showAll', 'clearSelection', 'fitToView', 'home', 'setOrientation', 'stepView',
+  'hideSelected', 'isolateSelected', 'showAll', 'clearSelection', 'fitToView', 'zoomToSelection', 'home', 'setOrientation', 'stepView',
   'rollView', 'selectEntity', 'selectEntities', 'hideEntities', 'showEntities', 'applyViewpoint', 'captureViewpoint',
   'getCameraSnapshot', 'applyCameraSnapshot', 'fillSelected', 'clearSelectedColor', 'clearAllColors', 'finishMeasure',
   'deleteSelectedMeasure', 'clearAllMeasures', 'resetTools',

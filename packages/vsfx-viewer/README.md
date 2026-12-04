@@ -2,7 +2,7 @@
 
 Khung nhìn [three.js](https://threejs.org) cho file **ODA Visualize (`.vsfx`)**: parser tự viết chạy trong Web Worker, không cần loader của ODA.
 
-- Orbit / pan / zoom, ViewCube kèm mũi tên sang mặt kề và nút xoay 90° (vẽ bằng WebGL, cùng lớp với cube), Home / Fit, 1st Person (đi bộ, minimap)
+- Orbit / pan / zoom, ViewCube kèm mũi tên sang mặt kề và nút xoay 90° (vẽ bằng WebGL, cùng lớp với cube), Home / Fit view / Zoom to selection, 1st Person (đi bộ, minimap)
 - Hệ trục XYZ và đồng hồ FPS vẽ bằng WebGL (ẩn / hiện được)
 - Mặt phẳng cắt X / Y / Z có tay nắm kéo + nắp mặt cắt, bung mô hình (explode)
 - Đo khoảng cách có bắt điểm, chọn / ẩn / cô lập / tô màu đối tượng, viewpoint (chụp / áp lại góc nhìn)
@@ -121,7 +121,7 @@ export function ModelView({ layers }: { layers: ViewLayer[] }) {
 | Export | Mô tả |
 | --- | --- |
 | `createViewer(container, options?)` | tạo khung nhìn → `VsfxViewer` |
-| `VsfxViewer` | lệnh (`home`, `fitToView`, `setOrientation`, `stepView`, `rollView`, `hideSelected`, `isolateSelected`, `showAll`, `selectEntity`, `applyViewpoint`, `captureViewpoint`, `getCameraSnapshot`, `fillSelected`, `finishMeasure`, `clearAllMeasures`, `resetTools`…), `open`, `setLayers`, các `set…` tuỳ chọn, `setCallbacks`, `dispose` |
+| `VsfxViewer` | lệnh (`home`, `fitToView`, `zoomToSelection`, `setOrientation`, `stepView`, `rollView`, `hideSelected`, `isolateSelected`, `showAll`, `selectEntity`, `applyViewpoint`, `captureViewpoint`, `getCameraSnapshot`, `fillSelected`, `finishMeasure`, `clearAllMeasures`, `resetTools`…), `open`, `setLayers`, các `set…` tuỳ chọn, `setCallbacks`, `dispose` |
 | `VsfxWorkerClient` | đọc (`load`) + dựng lưới (`build`) file .vsfx trong worker |
 | `createViewerCommands(ref)` | lệnh gắn với ref `{ current: ViewerHandle \| null }` |
 | `unitLabel`, `AbortedError` | tiện ích |

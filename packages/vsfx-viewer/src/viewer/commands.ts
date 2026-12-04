@@ -20,6 +20,7 @@ export function createViewerCommands(ref: HandleRef) {
     showAll: () => h()?.showAll(),
     clearSelection: () => h()?.clearSelection(),
     fitToView: () => h()?.fitToView?.(),
+    zoomToSelection: (): boolean => h()?.zoomToSelection?.() ?? false,
     home: () => h()?.home?.(),
     setOrientation: (dir: OrientationDir) => h()?.setOrientation?.(dir),
     stepView: (dir: StepViewDir) => h()?.stepView?.(dir),

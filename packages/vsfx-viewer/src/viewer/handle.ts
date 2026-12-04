@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SelectionApi } from './selectionApi';
-import { fitView, goHome } from './viewFit';
+import { fitView, goHome, zoomToSelection } from './viewFit';
 import { applyViewpoint, captureViewpoint } from './viewpoint';
 import type { ViewerContext, ViewerHandle } from './types';
 
@@ -64,6 +64,10 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
     fitToView: () => {
       const c = getCtx();
       if (c) fitView(c);
+    },
+    zoomToSelection: () => {
+      const c = getCtx();
+      return c ? zoomToSelection(c) : false;
     },
     home: () => {
       const c = getCtx();

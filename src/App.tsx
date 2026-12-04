@@ -386,9 +386,13 @@ export default function App() {
   const handleHome = useCallback(() => {
     viewerRef.current?.home?.();
   }, []);
-  /** Fit: giữ hướng nhìn, căn vừa khung đối tượng đang chọn (hoặc cả mô hình) */
+  /** Fit view: giữ hướng nhìn, căn vừa khung toàn bộ mô hình */
   const handleFit = useCallback(() => {
     viewerRef.current?.fitToView?.();
+  }, []);
+  /** Zoom to selection: giữ hướng nhìn, căn vừa khung đối tượng đang chọn */
+  const handleZoomSelection = useCallback(() => {
+    viewerRef.current?.zoomToSelection?.();
   }, []);
 
   const handleSelectEntityFromTree = useCallback((layerKey: number, entityId: number) => {
@@ -620,6 +624,8 @@ export default function App() {
             }}
             onHome={handleHome}
             onFit={handleFit}
+            onZoomSelection={handleZoomSelection}
+            hasSelection={!!selection}
             sectionType={sectionType}
             onSelectSectionType={setSectionType}
             explode={explode}

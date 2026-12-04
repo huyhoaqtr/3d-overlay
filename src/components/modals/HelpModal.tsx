@@ -65,6 +65,10 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
                 <span className="action-desc">Căn vừa khung nhìn tổng thể (Fit View)</span>
               </div>
               <div className="shortcut-item">
+                <span className="key-combo">Z</span>
+                <span className="action-desc">Zoom tới đối tượng đang chọn (Zoom to Selection)</span>
+              </div>
+              <div className="shortcut-item">
                 <span className="key-combo">Esc</span>
                 <span className="action-desc">Hủy chọn / Đóng bảng điều khiển</span>
               </div>
