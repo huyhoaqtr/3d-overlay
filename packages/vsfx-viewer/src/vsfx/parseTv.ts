@@ -504,7 +504,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   const { live, sheet } = built;
   const placed = !sheet && placeViewports(raw, live);
   colorLeaderTexts(live);
-  const plan = !sheet && (placed || hasTitleBlock(live) || isFlatDrawing(live));
+  const plan = !sheet && (placed || hasTitleBlock(live) || isFlatDrawing(live) || (!live.length && hasTopCamera(raw)));
   if (sheet || plan) addHatches(raw, live);
   if (sheet || plan) placeLooseImages(live);   // plan: bản vẽ không có khung giấy riêng nhưng có khung tên (school_sheet_1)
   let views = sheet ? markViews(live) : undefined;
@@ -842,6 +842,19 @@ function inheritLostMatrices(instances: Instance[]) {
     }
   }
   for (const [ins, M] of fix) ins.M = M;
+}
+
+/* Sheet TRỐNG (111_sheet_03.vsfx: sheet Revit chưa đặt view nào, không một shell / đường / chữ): không có hình học để nhận bản vẽ, nhưng camera
+ * lưu trong file nhìn thẳng từ trên xuống — bản ghi view f64 [cao, rộng, tâm X, tâm Y, 0, 0, −1 (hướng nhìn)] — như mọi sheet / mặt bằng, còn view 3D
+ * nhìn xiên. Chỉ dùng khi file rỗng: mô hình 3D có hình học cũng có thể mang bản ghi view mặt bằng. */
+function hasTopCamera(raw: Uint8Array): boolean {
+  const { f64 } = views(raw);
+  for (let o = 16; o + 40 <= raw.length; o++) {
+    if (f64(o + 32) !== -1 || f64(o + 16) !== 0 || f64(o + 24) !== 0) continue;
+    const h = f64(o - 16), w = f64(o - 8);
+    if (h > 0 && w > 0 && h < 1e5 && w < 1e5) return true;
+  }
+  return false;
 }
 
 /* Nhận file BẢN VẼ khi không có khung giấy: có một instance chứa ≥ 15 dòng chữ, trong đó có chữ của khung tên Revit ("Scale", "Drawn by", "Checked by",
