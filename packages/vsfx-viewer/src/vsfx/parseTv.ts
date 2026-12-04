@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { views, scanTransforms, lastLE, identity } from './scan';
 import { detectUnitMM } from './units';
-import type { Instance, SheetView, Shell, VsfxModel } from './types';
+import type { Instance, Part, SheetView, Shell, VsfxModel } from './types';
 
 export interface TvRecord {
   o: number;
@@ -502,9 +502,10 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   let built = build(tryArray);
   if (tryArray && built.sheet) built = build(false);
   const { live, sheet } = built;
-  if (!sheet) fitViewOverlay(raw, live);
+  const placed = !sheet && placeViewports(raw, live);
   colorLeaderTexts(live);
-  const plan = !sheet && (hasTitleBlock(live) || isFlatDrawing(live));
+  const plan = !sheet && (placed || hasTitleBlock(live) || isFlatDrawing(live));
+  if (sheet || plan) addHatches(raw, live);
   if (sheet || plan) placeLooseImages(live);   // plan: bản vẽ không có khung giấy riêng nhưng có khung tên (school_sheet_1)
   let views = sheet ? markViews(live) : undefined;
   // Sheet không có view mặt đứng đã hiệu chỉnh: chỉ ép viewport mặt bằng khi có view mặt bằng đã hiệu chỉnh (school_sheet_1: '01 - Entry Level').
@@ -875,52 +876,133 @@ function hasTitleBlock(instances: Instance[]): boolean {
   return false;
 }
 
-/* View chú giải đặt trên sheet (111_sheet_01: view "05_壁凡例", xuất thành 3 khối "_Back" / chính / "_Front"):
- *  - khối chính = ảnh của view, đã ở toạ độ GIẤY (feet, x 0.613–0.736);
- *  - khối "_Front" = lưới ô (12 đường, x 8.99–38.13, y 5.45–24.74) ở toạ độ CAMERA của view, không qua ma trận nào -> lệch ~20 lần, chú giải thành một chấm.
- * Bản ghi view lưu 4 f64 liền nhau: cao, rộng, tâm X, tâm Y của cửa sổ camera (19.677, 34.982, 23.559, 15.093 — tâm = tâm bbox lưới).
- * Đưa lưới về giấy giống ODA Viewer (hiệu chỉnh theo ảnh chụp ODA người dùng gửi, chưa có spec): tỉ lệ 1 / cao; mép trái lưới trùng mép trái
- * ảnh, đường ngang qua tâm Y trùng mép trên ảnh. */
-function fitViewOverlay(raw: Uint8Array, instances: Instance[]) {
-  const rects: number[][] = [];
-  for (const ins of instances) for (const p of ins.parts) for (const sh of p.shells) {
-    if (!sh.image?.placed) continue;
-    const v = sh.verts, e = ins.M.elements, b = [Infinity, Infinity, -Infinity, -Infinity];
-    for (let k = 0; k + 2 < v.length; k += 3) {
-      const x = e[0] * v[k] + e[4] * v[k + 1] + e[12], y = e[1] * v[k] + e[5] * v[k + 1] + e[13];
-      b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+/* View đặt trên sheet mà hình học xuất ở toạ độ CAMERA của view, không qua ma trận nào (view chú giải / legend):
+ *  - 111_sheet_01 (view "05_壁凡例", 1:20): khối "_Front" = lưới ô x 8.99–38.13 -> lệch ~20 lần, chú giải thành một chấm;
+ *  - 111_sheet_02 (legend 1:500): 14 ô mẫu + nhãn ở x −9…230 -> hiện như mô hình 3D, cách khung giấy hàng trăm đơn vị.
+ * Bản ghi view: f64 [cao, rộng, tâm X, tâm Y, 0, 0, −1 (hướng nhìn)…]; trong ~600 byte trước đó có khung viewport trên GIẤY [x0, y0, x1, y1]
+ * cùng tỉ lệ khung hình (111_sheet_02: 244.84 × 137.72 tâm (111.06, 92.06) -> (0.7447, 0.6589)–(1.2343, 0.9340) feet = 1:500).
+ * Tỉ lệ view luôn là 1:n nguyên -> s = 1/round(rộng khung / rộng view). Instance nằm trọn trong cửa sổ view và ngoài khung giấy được đưa về
+ * giấy: tâm view -> tâm khung. Ghi chú chữ của legend có cỡ chữ theo GIẤY (cao 3 mm), chỉ điểm đặt theo view -> chỉ dời điểm đặt.
+ * Chỉ áp dụng khi toàn bộ hình học phẳng (z gần như hằng): mô hình 3D cũng có bản ghi view mặt bằng. */
+function placeViewports(raw: Uint8Array, instances: Instance[]): boolean {
+  const box = (ins: Instance) => {
+    const e = ins.M.elements, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const p of ins.parts) for (const sh of p.shells) for (let k = 0; k + 2 < sh.verts.length; k += 3) {
+      const vx = sh.verts[k], vy = sh.verts[k + 1], vz = sh.verts[k + 2];
+      const w = [e[0] * vx + e[4] * vy + e[8] * vz + e[12], e[1] * vx + e[5] * vy + e[9] * vz + e[13], e[2] * vx + e[6] * vy + e[10] * vz + e[14]];
+      for (let d = 0; d < 3; d++) { b[d] = Math.min(b[d], w[d]); b[d + 3] = Math.max(b[d + 3], w[d]); }
     }
-    rects.push(b);
+    return b;
+  };
+  const boxes = instances.map(box);
+  let z0 = Infinity, z1 = -Infinity, ext = 1;
+  for (const b of boxes) if (b[0] <= b[3]) { z0 = Math.min(z0, b[2]); z1 = Math.max(z1, b[5]); ext = Math.max(ext, b[3] - b[0], b[4] - b[1]); }
+  if (!(z1 - z0 <= 1e-3 * ext)) return false;   // 111_sheet_02: tiêu đề trên giấy ở z = −0.01
+  const { f64 } = views(raw), vps: { s: number; cx: number; cy: number; w: number; h: number; r: number[] }[] = [], seen = new Set<string>();
+  for (let o = 600; o + 40 <= raw.length; o++) {
+    if (f64(o + 32) !== -1 || f64(o + 16) !== 0 || f64(o + 24) !== 0) continue;
+    const h = f64(o - 16), w = f64(o - 8), cx = f64(o), cy = f64(o + 8);
+    if (!(h > 0 && w > 0 && h < 1e5 && w < 1e5 && Math.abs(cx) < 1e6 && Math.abs(cy) < 1e6)) continue;
+    for (let q = o - 600; q <= o - 48; q++) {
+      const r = [f64(q), f64(q + 8), f64(q + 16), f64(q + 24)];
+      if (!(r[2] - r[0] > 1e-3 && r[3] - r[1] > 1e-3 && r[2] - r[0] < 100)) continue;
+      const sx = (r[2] - r[0]) / w, sy = (r[3] - r[1]) / h, n = Math.round(1 / sx);
+      if (Math.abs(sx / sy - 1) > 0.01 || n < 2 || n > 1e4 || Math.abs(n * sx - 1) > 0.01) continue;
+      const key = [h, w, cx, cy, ...r].map(x => x.toFixed(6)).join();
+      if (!seen.has(key)) { seen.add(key); vps.push({ s: 1 / n, cx, cy, w, h, r }); }
+      break;
+    }
   }
-  if (rects.length !== 1) return;
-  const R = rects[0], rs = Math.max(R[2] - R[0], R[3] - R[1]);
-  // các instance chỉ gồm đường (identity), nằm XA ảnh (> 1 cỡ ảnh) — bỏ chú thích trên giấy cạnh ảnh (cung dẫn đỏ của scanArcs); cả nhóm phải lớn hơn hẳn ảnh
-  const grid: Instance[] = [], g = [Infinity, Infinity, -Infinity, -Infinity];
+  let moved = false;
+  for (const [i, ins] of instances.entries()) {
+    let b = boxes[i];
+    if (!(b[0] <= b[3])) continue;
+    const texts = ins.parts.flatMap(p => p.shells), e = ins.M.elements;
+    const hMax = texts.every(sh => sh.text) ? Math.max(...texts.map(sh => sh.text!.h)) : Infinity;
+    for (const v of vps) {
+      const paperText = hMax * v.s < 3e-4;   // chữ cỡ giấy: < 0.1 mm nếu nhân tỉ lệ view
+      const bb = paperText ? [e[12], e[13], 0, e[12], e[13], 0] : b, tx = v.w * 0.01, ty = v.h * 0.01;
+      if (bb[0] < v.cx - v.w / 2 - tx || bb[3] > v.cx + v.w / 2 + tx || bb[1] < v.cy - v.h / 2 - ty || bb[4] > v.cy + v.h / 2 + ty) continue;
+      if (!(bb[0] > v.r[2] || bb[1] > v.r[3] || bb[3] < v.r[0] || bb[4] < v.r[1])) continue;   // đã ở trên giấy, trong khung viewport
+      const X = (x: number) => (x - v.cx) * v.s + (v.r[0] + v.r[2]) / 2, Y = (y: number) => (y - v.cy) * v.s + (v.r[1] + v.r[3]) / 2;
+      if (paperText) ins.M = ins.M.clone().setPosition(X(e[12]), Y(e[13]), e[14]);
+      else ins.M = new THREE.Matrix4().makeScale(v.s, v.s, v.s).setPosition(X(0), Y(0), 0).multiply(ins.M);
+      moved = true;
+      break;
+    }
+  }
+  return moved;
+}
+
+/* Mặt tô (hatch) của vùng tô Revit (111_sheet_02: 14 ô mẫu của legend vật liệu): shell biên (nền trắng) không mang nét gạch; bản ghi
+ * hatch nằm sau shell, trước shell kế tiếp:  04 31 00 00 00 | f64 tỉ lệ (= tỉ lệ view, 500) | 4 byte | màu B G R C2 | 5 byte | u32 số họ đường |
+ * mỗi họ 44 byte: f64 góc, f64 gốc x, y, f64 bước dx, dy (toạ độ giấy, feet), u32 số nét gạch (0 = liền).  Họ đường: các đường song song
+ * hướng (cos góc, sin góc) đi qua gốc + k·bước (nhân tỉ lệ để về toạ độ của shell), cắt theo biên shell (cạnh chỉ thuộc một mặt).
+ * Màu nét gạch là màu của hatch (xanh dương / đỏ / lục), không phải màu nền. */
+function addHatches(raw: Uint8Array, instances: Instance[]) {
+  const { f64, u32 } = views(raw), offs: number[] = [];
+  for (const ins of instances) for (const p of ins.parts) for (const sh of p.shells) offs.push(sh.off);
+  offs.sort((a, b) => a - b);
+  const nextOff = (o: number) => { let lo = 0, hi = offs.length; while (lo < hi) { const m = (lo + hi) >> 1; if (offs[m] <= o) lo = m + 1; else hi = m; } return lo < offs.length ? offs[lo] : raw.length; };
   for (const ins of instances) {
-    if (!ins.parts.length || ins.parts.some(p => p.shells.some(sh => !sh.line))) continue;
-    if (ins.M.elements.some((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) > 1e-9)) continue;
-    const b = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const p of ins.parts) for (const sh of p.shells)
-      for (let k = 0; k + 2 < sh.verts.length; k += 3) {
-        b[0] = Math.min(b[0], sh.verts[k]); b[1] = Math.min(b[1], sh.verts[k + 1]); b[2] = Math.max(b[2], sh.verts[k]); b[3] = Math.max(b[3], sh.verts[k + 1]);
+    const add: Part[] = [];
+    for (const p of ins.parts) for (const sh of p.shells) {
+      if (sh.line || sh.text || sh.image || !sh.faces.length) continue;
+      const v = sh.verts;
+      let flat = true;
+      for (let k = 5; k < v.length; k += 3) if (Math.abs(v[k] - v[2]) > 1e-9) { flat = false; break; }
+      if (!flat) continue;
+      const lim = Math.min(nextOff(sh.off), sh.end + 4000, raw.length - 30);
+      let q = -1;
+      for (let o = sh.end; o < lim; o++) if (raw[o] === 0x04 && raw[o + 1] === 0x31 && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && raw[o + 20] === 0xc2) { q = o + 5; break; }
+      if (q < 0) continue;
+      const sc = f64(q), n = u32(q + 21);
+      if (!(sc > 0 && sc < 1e5) || n < 1 || n > 8) continue;
+      // biên: cạnh chỉ thuộc một mặt
+      const cnt = new Map<string, [number, number]>(), f = sh.faces;
+      for (let i = 0; i < f.length;) {
+        const m = Math.abs(f[i]);
+        for (let j = 0; j < m; j++) {
+          const a = f[i + 1 + j], b = f[i + 1 + ((j + 1) % m)], key = a < b ? a + ',' + b : b + ',' + a;
+          if (cnt.has(key)) cnt.delete(key); else cnt.set(key, [a, b]);
+        }
+        i += m + 1;
       }
-    if (!(b[0] > R[2] + rs || b[1] > R[3] + rs || b[2] < R[0] - rs || b[3] < R[1] - rs)) continue;
-    g[0] = Math.min(g[0], b[0]); g[1] = Math.min(g[1], b[1]); g[2] = Math.max(g[2], b[2]); g[3] = Math.max(g[3], b[3]);
-    grid.push(ins);
+      const edges = [...cnt.values()];
+      if (!edges.length) continue;
+      const segs: number[] = [];
+      let o = q + 25, ok = true;
+      for (let l = 0; l < n && ok; l++, o += 44) {
+        const ang = f64(o), ox = f64(o + 8) * sc, oy = f64(o + 16) * sc, dx = f64(o + 24) * sc, dy = f64(o + 32) * sc, dash = u32(o + 40);
+        if (![ang, ox, oy, dx, dy].every(Number.isFinite) || dash > 16) { ok = false; break; }
+        const cx = Math.cos(ang), cy = Math.sin(ang), nx = -cy, ny = cx, step = dx * nx + dy * ny;
+        o += dash * 8;
+        if (Math.abs(step) < 1e-9) continue;
+        let t0 = Infinity, t1 = -Infinity;
+        for (let k = 0; k + 2 < v.length; k += 3) { const t = ((v[k] - ox) * nx + (v[k + 1] - oy) * ny) / step; t0 = Math.min(t0, t); t1 = Math.max(t1, t); }
+        if (Math.floor(t1) - Math.ceil(t0) > 2000) { ok = false; break; }
+        for (let k = Math.ceil(t0); k <= Math.floor(t1); k++) {
+          const px = ox + k * dx, py = oy + k * dy, hits: number[] = [];
+          for (const [a, b] of edges) {
+            const ax = v[a * 3] - px, ay = v[a * 3 + 1] - py, bx = v[b * 3] - px, by = v[b * 3 + 1] - py;
+            const sa = ax * nx + ay * ny, sb = bx * nx + by * ny;
+            if ((sa > 0) === (sb > 0)) continue;
+            const u = sa / (sa - sb);
+            hits.push((ax + (bx - ax) * u) * cx + (ay + (by - ay) * u) * cy);
+          }
+          hits.sort((a, b) => a - b);
+          for (let h = 0; h + 1 < hits.length; h += 2)
+            if (hits[h + 1] - hits[h] > 1e-9) segs.push(px + cx * hits[h], py + cy * hits[h], px + cx * hits[h + 1], py + cy * hits[h + 1]);
+        }
+      }
+      if (!ok || !segs.length) continue;
+      const color = (raw[q + 14] << 16) | (raw[q + 13] << 8) | raw[q + 12], z = v[2], shells: Shell[] = [];
+      for (let k = 0; k < segs.length; k += 4)
+        shells.push({ off: sh.end, end: sh.end, verts: new Float64Array([segs[k], segs[k + 1], z, segs[k + 2], segs[k + 3], z]), faces: new Int32Array(0), faceColors: null, line: true });
+      add.push({ color, shells });
+    }
+    ins.parts.push(...add);
   }
-  if (!grid.length || Math.max(g[2] - g[0], g[3] - g[1]) < 20 * rs || !(g[0] > R[2] || g[1] > R[3] || g[2] < R[0] || g[3] < R[1])) return;
-  // bản ghi view: [cao, rộng, tâm X, tâm Y] với tâm = tâm bbox lưới
-  const cx = (g[0] + g[2]) / 2, cy = (g[1] + g[3]) / 2, { f64 } = views(raw);
-  let H = 0;
-  for (let o = 16; o + 16 <= raw.length; o++) {
-    if (Math.abs(f64(o) - cx) > 1e-3 || Math.abs(f64(o + 8) - cy) > 1e-3) continue;
-    const h = f64(o - 16), w = f64(o - 8);
-    if (h > 0 && w > 0 && h < 1e5 && w < 1e5 && w >= g[2] - g[0] - 1e-6) { H = h; break; }
-  }
-  if (!H) return;
-  const s = 1 / H;
-  const M = new THREE.Matrix4().makeScale(s, s, s).setPosition(R[0] - g[0] * s, R[3] - cy * s, 0);
-  for (const ins of grid) ins.M = M;
 }
 
 /* Chữ có đường dẫn cung tròn (text note Revit + leader; 111_sheet_01: 2 nhãn đỏ): bản ghi chữ không mang màu, chỉ cung dẫn có màu (đỏ). Trong Revit
