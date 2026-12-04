@@ -1094,6 +1094,7 @@ body {
   background: var(--autodesk-blue-active);
   color: #ffffff;
   font-weight: 600;
+  cursor: default;   /* mô hình đang mở: không click lại được */
 }
 
 .view-item-row.selected .item-icon {

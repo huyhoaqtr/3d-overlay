@@ -300,8 +300,10 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                     key={sample}
                     ref={isActive ? activeRowRef : undefined}
                     className={`view-item-row${isActive ? ' selected' : ''}${ready ? '' : ' not-ready'}`}
-                    onClick={ready ? () => onSelectSample(sample) : undefined}
-                    title={ready ? `Click để chuyển sang mô hình: ${sample}` : `${sample} — ${STATUS_HINT[state]}`}
+                    // mô hình đang mở: không click lại (tránh tải lại từ server và xoá công cụ/markup đang dùng)
+                    onClick={ready && !isActive ? () => onSelectSample(sample) : undefined}
+                    aria-current={isActive ? 'true' : undefined}
+                    title={isActive ? `Đang xem: ${sample}` : ready ? `Click để chuyển sang mô hình: ${sample}` : `${sample} — ${STATUS_HINT[state]}`}
                   >
                     <Cube3DIcon size={16} className="item-icon" />
                     <div className="item-text">

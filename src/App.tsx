@@ -78,6 +78,14 @@ function toSampleNames(files: OdaFile[]): {
   return { names, ids, status, info };
 }
 
+/** Tham số URL giữ id file server đang mở, để F5 / chia sẻ link mở lại đúng mô hình */
+const FILE_PARAM = 'file';
+function setFileParam(id: string | null) {
+  const url = new URL(window.location.href);
+  if (id) url.searchParams.set(FILE_PARAM, id); else url.searchParams.delete(FILE_PARAM);
+  if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+}
+
 /** Request danh sách file treo quá lâu thì huỷ (để polling không bị chặn mãi) */
 const FILES_TIMEOUT_MS = 30_000;
 
@@ -246,17 +254,17 @@ export default function App() {
     setLayers(ls => (replace ? [layer] : [...ls, layer]));
     try {
       const buf = await getBuffer(progress => {
-        if (clients.current.get(key) === client) patch(key, { status: { state: 'loading', name, stage: 'download', progress, remote } });
+        if (clients.current.get(key) === client) patch(key, l => ({ status: { state: 'loading', name: l.name, stage: 'download', progress, remote } }));
       });
       if (clients.current.get(key) !== client) return;
-      const summary = await client.load(buf, stage => patch(key, { status: { state: 'loading', name, stage, remote } }));
+      const summary = await client.load(buf, stage => patch(key, l => ({ status: { state: 'loading', name: l.name, stage, remote } })));
       if (clients.current.get(key) !== client) return;
       patch(key, { summary });
       buildLayer(key);
     } catch (e) {
       if (e instanceof AbortedError || clients.current.get(key) !== client) return;
       console.error(e);
-      patch(key, { status: { state: 'error', name, message: errorMessage(e) } });
+      patch(key, l => ({ status: { state: 'error', name: l.name, message: errorMessage(e) } }));
     }
   }, [patch, buildLayer]);
 
@@ -271,11 +279,37 @@ export default function App() {
 
   const openSample = useCallback((name: string | null) => {
     setSource(name);
+    urlRestore.current = null;
+    setFileParam(name ? sampleIdsRef.current.get(name) ?? null : null);
     if (name) addLayer(fetchSample(name), name, true, true);
   }, [addLayer, fetchSample]);
 
+  // F5: mở lại file server ghi trong URL (?file=<id>). Tải NGAY theo id lúc vào trang (không chờ danh sách file — server chậm thì
+  // màn "Chưa mở mô hình nào" hiện cả chục giây); tên tạm cho tới khi danh sách về thì đổi sang tên thật và đánh dấu mục đang xem.
+  const urlRestore = useRef<{ id: string; key: number } | null>(null);
+  const urlRestoreStarted = useRef(false);   // StrictMode chạy effect 2 lần lúc dev: chỉ tải một lần
+  useEffect(() => {
+    if (urlRestoreStarted.current) return;
+    urlRestoreStarted.current = true;
+    const id = new URLSearchParams(window.location.search).get(FILE_PARAM);
+    if (!id) return;
+    addLayer(onProgress => downloadOdaVsfx(id, onProgress), 'Đang mở mô hình…', true, true);
+    urlRestore.current = { id, key: nextKey.current };   // addLayer cấp key đồng bộ trước lần await đầu tiên
+  }, [addLayer]);
+  useEffect(() => {
+    const r = urlRestore.current;
+    if (!r || !remoteFiles.length) return;
+    urlRestore.current = null;
+    const name = [...sampleIds].find(([, v]) => v === r.id)?.[0];
+    if (!name) { setFileParam(null); return; }   // file đã bị xoá khỏi server: bỏ tham số hỏng (lỗi tải vẫn hiện ở viewport)
+    setSource(name);
+    patch(r.key, l => ({ name, status: { ...l.status, name } }));
+  }, [remoteFiles, sampleIds, patch]);
+
   const openFile = useCallback((file: File) => {
     setSource(null);
+    urlRestore.current = null;
+    setFileParam(null);   // file từ máy không mở lại được sau F5
     addLayer(async () => file, file.name, true);   // truyền File: worker đọc dần (không nạp nguyên file vào RAM)
   }, [addLayer]);
 
