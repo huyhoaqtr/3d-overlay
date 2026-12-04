@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { overlayTopLeft, resolveOverlayPosition, type OverlayPosition } from './overlayPosition';
 
 const W = 72;
 const H = 40;
-/** vị trí: góc dưới-phải khung nhìn (px CSS) */
+/** vị trí mặc định: góc dưới-phải khung nhìn (px CSS); khung hẹp (≤ 768 px) sát mép phải hơn */
 const MARGIN_RIGHT = 28;
 const MARGIN_RIGHT_NARROW = 18;
 const MARGIN_BOTTOM = 60;
@@ -21,6 +22,8 @@ export interface FpsMeter {
   /** vẽ chồng lên khung nhìn (gọi sau khi vẽ cảnh chính); `width`/`height` là kích thước khung nhìn (px CSS) */
   render(renderer: THREE.WebGLRenderer, width: number, height: number): void;
   setVisible(visible: boolean): void;
+  /** đổi vị trí (trường bỏ trống -> mặc định: góc dưới-phải, cách phải 28 px (18 px khi khung ≤ 768 px), cách dưới 60 px) */
+  setPosition(pos?: OverlayPosition | null): void;
   readonly visible: boolean;
   dispose(): void;
 }
@@ -37,6 +40,7 @@ export function createFpsMeter(): FpsMeter {
   const ctx = canvas.getContext('2d')!;
   const history: number[] = [];
   let visible = true;
+  let pos: OverlayPosition | null = null;
   let shownFps: number | undefined;
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -123,12 +127,15 @@ export function createFpsMeter(): FpsMeter {
     },
     render(renderer, width, height) {
       if (!visible) return;
-      const right = width <= 768 ? MARGIN_RIGHT_NARROW : MARGIN_RIGHT;
-      const x = width - right - W;
-      if (x < 0 || height < MARGIN_BOTTOM + H) return;
+      const p = resolveOverlayPosition(pos, {
+        corner: 'bottom-right', x: width <= 768 ? MARGIN_RIGHT_NARROW : MARGIN_RIGHT, y: MARGIN_BOTTOM,
+      });
+      const [x, top] = overlayTopLeft(p, width, height, W, H);
+      const y = height - top - H;
+      if (x < 0 || y < 0 || x + W > width || y + H > height) return;   // không đủ chỗ: bỏ qua
       renderer.setScissorTest(true);
-      renderer.setViewport(x, MARGIN_BOTTOM, W, H);
-      renderer.setScissor(x, MARGIN_BOTTOM, W, H);
+      renderer.setViewport(x, y, W, H);
+      renderer.setScissor(x, y, W, H);
       const autoClear = renderer.autoClear;
       renderer.autoClear = false;
       renderer.render(scene, camera);
@@ -137,6 +144,9 @@ export function createFpsMeter(): FpsMeter {
     },
     setVisible(v: boolean) {
       visible = v;
+    },
+    setPosition(p) {
+      pos = p ?? null;
     },
     get visible() {
       return visible;

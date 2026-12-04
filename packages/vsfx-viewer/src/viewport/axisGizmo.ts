@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { overlayTopLeft, resolveOverlayPosition, type OverlayPosition, type ResolvedOverlayPosition } from './overlayPosition';
 
-/** ô vẽ hệ trục (px), góc dưới-trái khung nhìn */
+/** ô vẽ hệ trục (px); vị trí mặc định: góc dưới-trái khung nhìn */
 const SIZE = 156;
 const MARGIN_LEFT = 16;
 const MARGIN_BOTTOM = 10;
+const DEFAULT_POSITION: ResolvedOverlayPosition = { corner: 'bottom-left', x: MARGIN_LEFT, y: MARGIN_BOTTOM };
 const AXIS_LEN = 54;
 const LABEL_DIST = 68;
 const SHAFT_RADIUS = 1.6;
@@ -33,6 +35,8 @@ export interface AxisGizmo {
   /** vẽ chồng lên khung nhìn (gọi sau khi vẽ cảnh chính); `width`/`height` là kích thước khung nhìn (px CSS) */
   render(renderer: THREE.WebGLRenderer, width: number, height: number): void;
   setVisible(visible: boolean): void;
+  /** đổi vị trí ô hệ trục 156×156 px (trường bỏ trống -> mặc định: góc dưới-trái, cách trái 16 px, cách dưới 10 px) */
+  setPosition(pos?: OverlayPosition | null): void;
   readonly visible: boolean;
   dispose(): void;
 }
@@ -64,6 +68,7 @@ export function createAxisGizmo(): AxisGizmo {
   const tmp = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   let visible = true;
+  let pos = DEFAULT_POSITION;
 
   const shaftLen = AXIS_LEN - HEAD_LEN + 1;
   const shaftGeo = new THREE.CylinderGeometry(SHAFT_RADIUS, SHAFT_RADIUS, shaftLen, 12).translate(0, shaftLen / 2, 0);
@@ -104,11 +109,13 @@ export function createAxisGizmo(): AxisGizmo {
         it.label.material.opacity = o;
       }
     },
-    render(renderer, _width, _height) {
+    render(renderer, width, height) {
       if (!visible) return;
+      const [x, top] = overlayTopLeft(pos, width, height, SIZE, SIZE);
+      const y = height - top - SIZE;
       renderer.setScissorTest(true);
-      renderer.setViewport(MARGIN_LEFT, MARGIN_BOTTOM, SIZE, SIZE);
-      renderer.setScissor(MARGIN_LEFT, MARGIN_BOTTOM, SIZE, SIZE);
+      renderer.setViewport(x, y, SIZE, SIZE);
+      renderer.setScissor(x, y, SIZE, SIZE);
       renderer.clearDepth();
       const autoClear = renderer.autoClear;
       renderer.autoClear = false;
@@ -118,6 +125,9 @@ export function createAxisGizmo(): AxisGizmo {
     },
     setVisible(v: boolean) {
       visible = v;
+    },
+    setPosition(p) {
+      pos = resolveOverlayPosition(p, DEFAULT_POSITION);
     },
     get visible() {
       return visible;

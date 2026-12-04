@@ -4,6 +4,7 @@ import type { LoadStage, ModelSummary } from '../vsfx';
 import type { MeasurePrecision, MeasureUnit } from '../measure/measureManager';
 import type { NavCommand, SectionType } from '../types/nav';
 import { CUBE_CONTROLS_THEMES } from '../viewport/viewCubeControls';
+import type { OverlayPosition } from '../viewport/overlayPosition';
 import { createViewerEngine } from './engine';
 import { createViewerHandle } from './handle';
 import { syncLayers } from './layerSync';
@@ -39,6 +40,12 @@ export interface ViewerOptions extends ViewerCallbacks {
   showFps?: boolean;
   /** hiện hệ trục XYZ góc dưới-trái (mặc định true) */
   showAxes?: boolean;
+  /** vị trí ViewCube: góc + khoảng cách px (mặc định `{ corner: 'top-right', x: 12, y: 12 }`) */
+  cubePosition?: OverlayPosition;
+  /** vị trí đồng hồ FPS (mặc định `{ corner: 'bottom-right', x: 28 (18 khi khung ≤ 768 px), y: 60 }`) */
+  fpsPosition?: OverlayPosition;
+  /** vị trí hệ trục XYZ, ô 156×156 px (mặc định `{ corner: 'bottom-left', x: 16, y: 10 }`) */
+  axesPosition?: OverlayPosition;
 }
 
 /** Tuỳ chọn của `VsfxViewer.open`. */
@@ -88,6 +95,12 @@ export interface VsfxViewer extends Required<ViewerHandle> {
   setShowFps(show: boolean): void;
   /** ẩn / hiện hệ trục XYZ */
   setShowAxes(show: boolean): void;
+  /** đổi vị trí ViewCube; trường bỏ trống / `undefined` -> mặc định */
+  setCubePosition(pos?: OverlayPosition | null): void;
+  /** đổi vị trí đồng hồ FPS; trường bỏ trống / `undefined` -> mặc định */
+  setFpsPosition(pos?: OverlayPosition | null): void;
+  /** đổi vị trí hệ trục XYZ; trường bỏ trống / `undefined` -> mặc định */
+  setAxesPosition(pos?: OverlayPosition | null): void;
   setMeasureUnit(unit: MeasureUnit): void;
   setMeasurePrecision(precision: MeasurePrecision): void;
   /** thay các callback sự kiện (onSelect, onMeasureStateChange…) */
@@ -110,6 +123,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     viewCubeTheme = 'light',
     showFps = true,
     showAxes = true,
+    cubePosition,
+    fpsPosition,
+    axesPosition,
     ...rest
   } = options;
   const opts = {
@@ -205,6 +221,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   const applyCubeTheme = (t: 'light' | 'dark') => { c.cubeNav.setControlsTheme(CUBE_CONTROLS_THEMES[t]); c.invalidate(); };
   const applyShowFps = (on: boolean) => { c.fpsMeter.setVisible(on); c.invalidate(); };
   const applyShowAxes = (on: boolean) => { c.axisGizmo.setVisible(on); c.invalidate(); };
+  const applyCubePosition = (p?: OverlayPosition | null) => { c.cubeNav.setPosition(p); c.invalidate(); };
+  const applyFpsPosition = (p?: OverlayPosition | null) => { c.fpsMeter.setPosition(p); c.invalidate(); };
+  const applyAxesPosition = (p?: OverlayPosition | null) => { c.axisGizmo.setPosition(p); c.invalidate(); };
 
   fitSize();
   applyBackground(background);
@@ -222,6 +241,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   applyCubeTheme(viewCubeTheme);
   applyShowFps(showFps);
   applyShowAxes(showAxes);
+  applyCubePosition(cubePosition);
+  applyFpsPosition(fpsPosition);
+  applyAxesPosition(axesPosition);
 
   // --- vòng lặp khung hình: theo dõi kích thước phần tử chứa, engine chỉ dựng khi `state.dirty`
   let raf = 0;
@@ -277,6 +299,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     setViewCubeTheme: applyCubeTheme,
     setShowFps: applyShowFps,
     setShowAxes: applyShowAxes,
+    setCubePosition: applyCubePosition,
+    setFpsPosition: applyFpsPosition,
+    setAxesPosition: applyAxesPosition,
     setCallbacks(cbs) { callbacks = cbs; },
 
     dispose() {

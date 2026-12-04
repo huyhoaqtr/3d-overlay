@@ -30,6 +30,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     viewCubeControls = true,
     showFps = true,
     showAxes = true,
+    cubePosition,
+    fpsPosition,
+    axesPosition,
     measureUnit = 'm',
     measurePrecision = 'Auto',
     onLayerSize,
@@ -106,6 +109,13 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   useEffect(() => { viewer?.setViewCubeControls(viewCubeControls); }, [viewer, viewCubeControls]);
   useEffect(() => { viewer?.setShowFps(showFps); }, [viewer, showFps]);
   useEffect(() => { viewer?.setShowAxes(showAxes); }, [viewer, showAxes]);
+  // so theo giá trị (corner/x/y) để object literal mới mỗi lần render không gây cập nhật thừa
+  useEffect(() => { viewer?.setCubePosition(cubePosition); },
+    [viewer, cubePosition?.corner, cubePosition?.x, cubePosition?.y]);
+  useEffect(() => { viewer?.setFpsPosition(fpsPosition); },
+    [viewer, fpsPosition?.corner, fpsPosition?.x, fpsPosition?.y]);
+  useEffect(() => { viewer?.setAxesPosition(axesPosition); },
+    [viewer, axesPosition?.corner, axesPosition?.x, axesPosition?.y]);
   useEffect(() => { viewer?.setExplode(explode); }, [viewer, explode]);
   useEffect(() => { viewer?.setSectionType(sectionType); }, [viewer, sectionType]);
 

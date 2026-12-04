@@ -55,12 +55,42 @@ viewer.setOrientation('top');
 viewer.setSectionType('x');        // null = tắt
 viewer.setNavCommand('measure');   // 'orbit' | 'pan' | 'zoom' | 'measure' | ...
 viewer.setViewCubeTheme('dark');   // màu nút quanh ViewCube theo nền; setViewCubeControls(false) để tắt
-viewer.setShowFps(false);          // ẩn đồng hồ FPS; 
-viewer.setShowAxes(false)          // ẩn hệ trục XYZ (tuỳ chọn showFps / showAxes khi tạo)
+viewer.setShowFps(false);          // ẩn đồng hồ FPS;
+viewer.setShowAxes(false);         // ẩn hệ trục XYZ (tuỳ chọn showFps / showAxes khi tạo)
+viewer.setCubePosition({ corner: 'top-left', x: 20, y: 80 });   // dời ViewCube; xem "Vị trí lớp phủ" bên dưới
 const vp = viewer.captureViewpoint();
 
 viewer.dispose();                  // giải phóng WebGL + gỡ DOM
 ```
+
+### Vị trí lớp phủ (ViewCube, FPS, hệ trục XYZ)
+
+Ba lớp phủ vẽ bằng WebGL và bám vào một góc khung nhìn. Vị trí là `OverlayPosition`:
+
+```ts
+interface OverlayPosition {
+  corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  x?: number;   // px tới cạnh trái (góc *-left) hoặc cạnh phải (góc *-right)
+  y?: number;   // px tới cạnh trên (góc top-*) hoặc cạnh dưới (góc bottom-*)
+}
+```
+
+Trường nào bỏ trống thì lấy mặc định; truyền `undefined` / `null` để về hẳn mặc định.
+
+| Lớp phủ | Tuỳ chọn khi tạo / prop React | Hàm đổi lúc chạy | Mặc định | Cỡ ô |
+| --- | --- | --- | --- | --- |
+| ViewCube | `cubePosition` | `setCubePosition` | `{ corner: 'top-right', x: 12, y: 12 }` | 130 px (+6 px nút quanh cube) |
+| Đồng hồ FPS | `fpsPosition` | `setFpsPosition` | `{ corner: 'bottom-right', x: 28, y: 60 }` (x = 18 khi khung ≤ 768 px) | 72 × 40 px |
+| Hệ trục XYZ | `axesPosition` | `setAxesPosition` | `{ corner: 'bottom-left', x: 16, y: 10 }` | 156 px |
+
+```ts
+createViewer(el, { fpsPosition: { corner: 'top-left', x: 12, y: 12 } });
+viewer.setAxesPosition({ y: 80 });        // vẫn góc dưới-trái, chỉ nhích lên trên thanh công cụ
+viewer.setCubePosition(undefined);        // về mặc định
+```
+
+Với `<Viewer>` React, prop được so theo giá trị (`corner`, `x`, `y`) nên viết object trực tiếp trong JSX cũng không gây cập nhật thừa:
+`<Viewer cubePosition={{ corner: 'top-left', x: 16, y: 16 }} … />`.
 
 `viewer.open(file, { append: true })` chồng thêm file lên các file đang mở. Muốn tự quản việc tải (nhiều layer, huỷ, dựng lại lưới khi
 đổi tuỳ chọn) thì dùng `VsfxWorkerClient` rồi gọi `viewer.setLayers([...])`:

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { overlayTopLeft, resolveOverlayPosition, type OverlayPosition, type ResolvedOverlayPosition } from './overlayPosition';
 import { CUBE_CONTROLS_MARGIN, CubeControls, type CubeControlHit, type CubeControlsTheme } from './viewCubeControls';
 
 type ZoneKind = 'face' | 'edge' | 'corner';
@@ -29,6 +30,11 @@ export const CUBE_CONFIG = {
   marginRight: 12,
   marginTop: 12,
   size: 130,
+};
+
+/** vị trí mặc định của ô cube: góc trên-phải, cách mép phải / trên `marginRight` / `marginTop` */
+const CUBE_DEFAULT_POSITION: ResolvedOverlayPosition = {
+  corner: 'top-right', x: CUBE_CONFIG.marginRight, y: CUBE_CONFIG.marginTop,
 };
 
 const ZONE = 0.22;
@@ -78,6 +84,8 @@ export class CubeNavigator {
   private height = window.innerHeight;
   /** nút quanh cube (mũi tên sang mặt kề, xoay 90°) — vẽ cùng lớp WebGL */
   private readonly controls = new CubeControls(CUBE_CONFIG.size);
+  /** vị trí ô cube trong khung nhìn (mặc định góc trên-phải) */
+  private pos: ResolvedOverlayPosition = CUBE_DEFAULT_POSITION;
 
   constructor() {
     this.scene.add(this.group);
@@ -91,6 +99,16 @@ export class CubeNavigator {
   setViewportSize(w: number, h: number) {
     this.width = w;
     this.height = h;
+  }
+
+  /** đổi vị trí ô cube (trường bỏ trống / `undefined` -> mặc định: góc trên-phải, cách 12 px) */
+  setPosition(pos?: OverlayPosition | null) {
+    this.pos = resolveOverlayPosition(pos, CUBE_DEFAULT_POSITION);
+  }
+
+  /** góc trên-trái ô cube (px CSS, gốc trên-trái khung nhìn) */
+  private origin(): [number, number] {
+    return overlayTopLeft(this.pos, this.width, this.height, CUBE_CONFIG.size, CUBE_CONFIG.size);
   }
 
   private buildCore() {
@@ -276,8 +294,7 @@ export class CubeNavigator {
 
   private ndcFromClient(clientX: number, clientY: number): THREE.Vector2 | null {
     if (!this.visible) return null;
-    const originX = this.width - CUBE_CONFIG.marginRight - CUBE_CONFIG.size;
-    const originY = CUBE_CONFIG.marginTop;
+    const [originX, originY] = this.origin();
     const lx = clientX - originX;
     const ly = clientY - originY;
     if (lx < 0 || lx > CUBE_CONFIG.size || ly < 0 || ly > CUBE_CONFIG.size) return null;
@@ -286,7 +303,8 @@ export class CubeNavigator {
 
   /** toạ độ px trong ô cube (gốc góc trên-trái) */
   private local(clientX: number, clientY: number): [number, number] {
-    return [clientX - (this.width - CUBE_CONFIG.marginRight - CUBE_CONFIG.size), clientY - CUBE_CONFIG.marginTop];
+    const [ox, oy] = this.origin();
+    return [clientX - ox, clientY - oy];
   }
 
   isOver(clientX: number, clientY: number): boolean {
@@ -444,8 +462,8 @@ export class CubeNavigator {
 
   render(renderer: THREE.WebGLRenderer) {
     if (!this.visible) return;
-    const vpX = this.width - CUBE_CONFIG.marginRight - CUBE_CONFIG.size;
-    const vpY = this.height - CUBE_CONFIG.marginTop - CUBE_CONFIG.size;
+    const [vpX, top] = this.origin();
+    const vpY = this.height - top - CUBE_CONFIG.size;
     renderer.setScissorTest(true);
     renderer.setViewport(vpX, vpY, CUBE_CONFIG.size, CUBE_CONFIG.size);
     renderer.setScissor(vpX, vpY, CUBE_CONFIG.size, CUBE_CONFIG.size);

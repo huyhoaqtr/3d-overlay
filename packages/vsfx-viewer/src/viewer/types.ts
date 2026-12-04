@@ -5,6 +5,7 @@ import type { MeshData, SelectionInfo, Vec3 } from '../vsfx';
 import type { CubeNavigator } from '../viewport/cubeNavigator';
 import type { AxisGizmo } from '../viewport/axisGizmo';
 import type { FpsMeter } from '../viewport/fpsMeter';
+import type { OverlayPosition } from '../viewport/overlayPosition';
 import type { NavCommand, SectionType } from '../types/nav';
 import type { Viewpoint } from '../types/viewpoint';
 import type { MeasureManager, MeasurePrecision, MeasureState, MeasureUnit } from '../measure/measureManager';
@@ -87,6 +88,12 @@ export interface ViewerProps {
   showFps?: boolean;
   /** hiện hệ trục XYZ góc dưới-trái (mặc định true) */
   showAxes?: boolean;
+  /** vị trí ViewCube: góc + khoảng cách px (mặc định `{ corner: 'top-right', x: 12, y: 12 }`) */
+  cubePosition?: OverlayPosition;
+  /** vị trí đồng hồ FPS (mặc định `{ corner: 'bottom-right', x: 28 (18 khi khung ≤ 768 px), y: 60 }`) */
+  fpsPosition?: OverlayPosition;
+  /** vị trí hệ trục XYZ, ô 156×156 px (mặc định `{ corner: 'bottom-left', x: 16, y: 10 }`) */
+  axesPosition?: OverlayPosition;
   measureUnit?: MeasureUnit;
   measurePrecision?: MeasurePrecision;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
