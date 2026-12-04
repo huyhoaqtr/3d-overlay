@@ -1,7 +1,7 @@
 import type { SelectionController } from '../vsfx';
 import type { LayerState, ViewerCallbacks, ViewerContext } from './types';
 
-/** Gom thao tác chọn/ẩn xuyên mọi layer và báo kết quả lên React (dùng ở tương tác chuột, handle, đồng bộ layer). */
+/** Gom thao tác chọn/ẩn xuyên mọi layer và báo kết quả qua callback (dùng ở tương tác chuột, handle, đồng bộ layer). */
 export interface SelectionApi {
   reportHidden(): void;
   reportSelection(): void;

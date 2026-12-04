@@ -2,10 +2,10 @@ import type * as THREE from 'three';
 import { MeasureManager } from '../measure/measureManager';
 import { setActiveCamera } from './cameraUtils';
 import { createRig } from './createRig';
-import { createAxisGizmo } from '../components/viewport/axisGizmo';
+import { createAxisGizmo } from '../viewport/axisGizmo';
 import { createFirstPerson } from './firstPerson/controller';
 import { createFrameTick } from './frameTick';
-import { createFpsMeter } from '../components/viewport/fpsMeter';
+import { createFpsMeter } from '../viewport/fpsMeter';
 import { createInteraction } from './interaction';
 import { createKeyboardShortcuts } from './keyboard';
 import { createSectionCaps } from './section/sectionCaps';
@@ -17,7 +17,7 @@ import { createViewAnimations } from './viewAnimations';
 import { createWheelZoom } from './wheelZoom';
 
 export interface ViewerEngineOptions {
-  /** renderer + scene do React Three Fiber tạo (engine không tự tạo/huỷ renderer) */
+  /** renderer + scene do lớp ngoài tạo (`createViewer`); engine không tự tạo/huỷ renderer */
   gl: THREE.WebGLRenderer;
   scene: THREE.Scene;
   /** phần tử chứa canvas: nơi gắn các lớp phủ DOM (minimap, nhãn tốc độ, khung chọn) */
@@ -27,13 +27,13 @@ export interface ViewerEngineOptions {
   selection: SelectionApi;
   callbacks: () => ViewerCallbacks;
   getHandle: () => ViewerHandle;
-  /** đổi camera mặc định của R3F (state.camera) khi engine chuyển ortho <-> perspective */
+  /** báo lớp ngoài khi engine chuyển camera ortho <-> perspective */
   setCamera: (cam: ViewerCamera) => void;
 }
 
 export interface ViewerEngine {
   ctx: ViewerContext;
-  /** một khung hình (gọi từ `useFrame`) */
+  /** một khung hình (gọi từ vòng lặp requestAnimationFrame của `createViewer`) */
   tick(now: number): void;
   /** kích thước canvas đổi (px CSS) */
   resize(w: number, h: number): void;
@@ -41,7 +41,7 @@ export interface ViewerEngine {
 }
 
 /**
- * Engine của Viewer, chạy BÊN TRONG `<Canvas>` của React Three Fiber (renderer, scene, vòng lặp, kích thước do R3F quản):
+ * Engine của Viewer, chạy trên renderer + scene do `createViewer` cấp (renderer, scene, vòng lặp, kích thước do lớp ngoài quản):
  * camera + controls, nắp mặt cắt, hoạt ảnh góc nhìn, 1st Person, tương tác chuột / bàn phím / con lăn. Mỗi module nhận cùng
  * một `ViewerContext`. Không phụ thuộc React.
  */
@@ -67,8 +67,8 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     size: [1, 1],
     modelRadius: 50,
     cubeNav,
-    axisGizmo: createAxisGizmo(host),
-    fpsMeter: createFpsMeter(host),
+    axisGizmo: createAxisGizmo(),
+    fpsMeter: createFpsMeter(),
     capGroup: rig.capGroup,
   } as unknown as ViewerContext;   // các trường còn lại (invalidate, measure, snapView…) gán ngay bên dưới
 

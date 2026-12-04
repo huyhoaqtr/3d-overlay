@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Viewer, { type ViewLayer, type ViewerHandle } from '../Viewer';
-import { AbortedError, VsfxWorkerClient } from '../../vsfx';
-import type { LoadStage, MeshData, ModelSummary, SelectionInfo, Vec3, ViewOptions } from '../../vsfx';
-import type { CameraSnapshot } from '../../viewer/types';
+import { Viewer, type ViewLayer, type ViewerHandle } from 'vsfx-viewer/react';
+import { AbortedError, VsfxWorkerClient } from 'vsfx-viewer';
+import type { CameraSnapshot, LoadStage, MeshData, ModelSummary, SelectionInfo, Vec3, ViewOptions } from 'vsfx-viewer';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { CloseIcon, HomeIcon, OrbitIcon, PanIcon, UploadIcon, ZoomIcon } from '../ui/Icons';
 import { LoadingOverlay } from './LoadingOverlay';
@@ -433,6 +432,8 @@ export const CompareWorkspace: React.FC<CompareWorkspaceProps> = ({
         {renderPaneHeader('A', paneA, fileInputARef)}
         <Viewer
           ref={viewerARef}
+          viewCubeControls={false}
+          showFps={false}
           layers={layersA}
           highlightKey={null}
           edges={viewOptions.edges}
@@ -461,6 +462,8 @@ export const CompareWorkspace: React.FC<CompareWorkspaceProps> = ({
         {renderPaneHeader('B', paneB, fileInputBRef)}
         <Viewer
           ref={viewerBRef}
+          viewCubeControls={false}
+          showFps={false}
           layers={layersB}
           highlightKey={null}
           edges={viewOptions.edges}

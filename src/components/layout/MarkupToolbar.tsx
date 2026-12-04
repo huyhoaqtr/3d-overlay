@@ -5,7 +5,7 @@ import {
   type MarkupLineType,
   type MarkupStyle,
   type MarkupTool,
-} from '../../types/markup';
+} from 'vsfx-viewer';
 import {
   ChevronDownIcon,
   CloseIcon,

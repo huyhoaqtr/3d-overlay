@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { NavCommand } from '../types/ui';
+import type { NavCommand } from '../types/nav';
 import type { ViewerContext } from './types';
 
 /** Gán nút chuột / cảm ứng của OrbitControls và con trỏ theo công cụ đang chọn (Orbit / Pan / Zoom / Measure…). */

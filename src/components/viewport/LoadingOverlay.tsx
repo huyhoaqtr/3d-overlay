@@ -1,4 +1,4 @@
-import type { LoadStage } from '../../vsfx/types';
+import type { LoadStage } from 'vsfx-viewer';
 import type { LayerView } from '../panels/OverlayPanel';
 
 const ALL_STAGES: { id: LoadStage; label: string; hint: string }[] = [

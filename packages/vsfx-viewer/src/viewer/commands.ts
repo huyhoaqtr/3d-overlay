@@ -1,6 +1,8 @@
-import type { RefObject } from 'react';
 import type { Viewpoint } from '../types/viewpoint';
 import type { CameraSnapshot, ViewerHandle } from './types';
+
+/** ref kiểu React (`useRef`) hoặc bất kỳ đối tượng `{ current }` nào trỏ tới handle — không phụ thuộc React */
+export interface HandleRef { readonly current: ViewerHandle | null }
 
 export type OrientationDir = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso';
 export type StepViewDir = 'up' | 'down' | 'left' | 'right';
@@ -10,7 +12,7 @@ export type RollViewDir = 'ccw' | 'cw';
  * Tạo tập hàm command độc lập gắn với `ref` của `<Viewer />` để dự án khác gọi trực tiếp
  * (thay cho việc truy cập `ref.current?.method()` rải rác).
  */
-export function createViewerCommands(ref: RefObject<ViewerHandle | null>) {
+export function createViewerCommands(ref: HandleRef) {
   const h = () => ref.current;
   return {
     hideSelected: () => h()?.hideSelected(),

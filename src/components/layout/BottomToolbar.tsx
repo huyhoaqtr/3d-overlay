@@ -16,7 +16,7 @@ import {
 } from '../ui/Icons';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import type { NavCommand, SectionType, ViewOrientation } from '../../types/ui';
-import type { MeasurePrecision, MeasureState, MeasureUnit } from '../../measure/measureManager';
+import type { MeasurePrecision, MeasureState, MeasureUnit } from 'vsfx-viewer';
 
 interface BottomToolbarProps {
   navCommand: NavCommand;

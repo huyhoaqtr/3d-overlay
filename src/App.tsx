@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Viewer, { type ViewLayer, type ViewerHandle } from './components/Viewer';
-import { AbortedError, VsfxWorkerClient } from './vsfx';
-import type { MeshData, ModelSummary, SelectionInfo, Vec3, ViewOptions } from './vsfx';
+import { Viewer, type ViewLayer, type ViewerHandle } from 'vsfx-viewer/react';
+import { AbortedError, VsfxWorkerClient } from 'vsfx-viewer';
+import type {
+  MarkupItem,
+  MarkupStyle,
+  MarkupTool,
+  MeasurePrecision,
+  MeasureState,
+  MeasureUnit,
+  MeshData,
+  ModelSummary,
+  SelectionInfo,
+  Vec3,
+  Viewpoint,
+} from 'vsfx-viewer';
 
 import { useIsMobile } from './hooks/useIsMobile';
 import { useResetScrollOnKeyboardClose } from './hooks/useResetScrollOnKeyboardClose';
@@ -9,7 +21,6 @@ import { Header } from './components/layout/Header';
 import { BottomToolbar } from './components/layout/BottomToolbar';
 import { MarkupToolbar } from './components/layout/MarkupToolbar';
 import { MarkupOverlay } from './components/viewport/MarkupOverlay';
-import type { MarkupItem, MarkupStyle, MarkupTool } from './types/markup';
 import { SidePanelContainer } from './components/panels/SidePanelContainer';
 import { ViewsPanel, type SampleInfo } from './components/panels/ViewsPanel';
 import { ViewpointsPanel } from './components/panels/ViewpointsPanel';
@@ -17,15 +28,12 @@ import { PropertiesPanel } from './components/panels/PropertiesPanel';
 import { ModelTreePanel } from './components/panels/ModelTreePanel';
 import { SettingsPanel } from './components/panels/SettingsPanel';
 import { SelectionHUD } from './components/viewport/SelectionHUD';
-import { ViewCubeControls } from './components/viewport/ViewCubeControls';
 import { CompareWorkspace } from './components/viewport/CompareWorkspace';
 import { HelpModal } from './components/modals/HelpModal';
-import type { ActiveTab, NavCommand, SectionType } from './types/ui';
-import type { Viewpoint } from './types/viewpoint';
+import type { ActiveTab, DisplayOptions, NavCommand, SectionType } from './types/ui';
 import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
-import type { MeasurePrecision, MeasureState, MeasureUnit } from './measure/measureManager';
 import { downloadOdaVsfx, listOdaFiles, listOdaViewpoints, startOdaConversion, type OdaFile, type OdaStatus } from './oda/odaApi';
 import { useOdaUploads } from './oda/useOdaUploads';
 
@@ -142,7 +150,9 @@ export default function App() {
   }, [reloadFiles]);
   const [layers, setLayers] = useState<Layer[]>([]);
   const [highlightKey, setHighlightKey] = useState<number | null>(null);
-  const [options, setOptions] = useState<ViewOptions>({ edges: true, light: true, glass: true, debugColors: false, contrast: 1.15 });
+  const [options, setOptions] = useState<DisplayOptions>({
+    edges: true, light: true, glass: true, debugColors: false, contrast: 1.15, showFps: true, showAxes: true,
+  });
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
   const [hasHidden, setHasHidden] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -157,7 +167,6 @@ export default function App() {
   const [explode, setExplode] = useState(0);   // mức bung 0..1 (slider Explode)
   const [activeTreeLayerKey, setActiveTreeLayerKey] = useState<number | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
-  const [alignedFace, setAlignedFace] = useState<string | null>(null);
   const [viewpoints, setViewpoints] = useState<Viewpoint[]>([]);
   const [fillColor, setFillColor] = useState('#ef4444');
   const [measureUnit, setMeasureUnit] = useState<MeasureUnit>('m');
@@ -489,12 +498,13 @@ export default function App() {
           sectionType={sectionType}
           explode={explode}
           hideCube={is2D}
+          showFps={options.showFps}
+          showAxes={options.showAxes}
           measureUnit={measureUnit}
           measurePrecision={measurePrecision}
           onLayerSize={onLayerSize}
           onSelect={setSelection}
           onHiddenChange={setHasHidden}
-          onFaceAlignedChange={setAlignedFace}
           onMeasureStateChange={setMeasureState}
         />
 
@@ -509,14 +519,6 @@ export default function App() {
           onSelectId={setSelectedMarkupId}
           onAddItem={item => setMarkups(prev => [...prev, item])}
           onUpdateItem={(id, updater) => setMarkups(prev => prev.map(m => (m.id === id ? updater(m) : m)))}
-        />
-
-        {/* Autodesk ViewCube Overlay Controls (Home, 4 Step Triangles, 2 Roll Curved Arrows, Context Menu) */}
-        <ViewCubeControls
-          alignedFace={alignedFace}
-          hidden={firstPerson || is2D}
-          onStep={dir => viewerRef.current?.stepView?.(dir)}
-          onRoll={dir => viewerRef.current?.rollView?.(dir)}
         />
 
         {/* Unhide all button when items are hidden */}

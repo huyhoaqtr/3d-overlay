@@ -1,6 +1,7 @@
 node_modules/
 dist/
-dist-lib/
+release/
+*.tgz
 .DS_Store
 .claude
 .env

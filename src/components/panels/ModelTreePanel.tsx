@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { MeshData } from '../../vsfx';
+import type { MeshData } from 'vsfx-viewer';
 import type { LayerView } from './OverlayPanel';
 import { CloseIcon, SearchIcon, TreeIcon, BoxIcon } from '../ui/Icons';
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import type { LoadStage, ModelSummary, Vec3 } from '../../vsfx';
+import type { LoadStage, ModelSummary, Vec3 } from 'vsfx-viewer';
 import { EyeIcon, EyeOffIcon, TrashIcon, UploadIcon, LayersIcon } from '../ui/Icons';
 
 export type LoadStatus =

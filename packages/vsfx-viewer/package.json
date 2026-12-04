@@ -1,0 +1,74 @@
+{
+  "name": "vsfx-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Khung nhìn three.js cho file ODA Visualize (.vsfx): parser trong Web Worker, ViewCube, 1st Person, mặt cắt, đo, viewpoint. Có component React tuỳ chọn.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "keywords": [
+    "vsfx",
+    "oda",
+    "visualize",
+    "three",
+    "threejs",
+    "viewer",
+    "bim",
+    "ifc",
+    "revit",
+    "navisworks",
+    "react"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "vsfx-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./react": {
+      "vsfx-source": "./src/react/index.ts",
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./style.css": {
+      "vsfx-source": "./src/style.css",
+      "default": "./dist/style.css"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && vite build",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "three": ">=0.186.0 <0.187.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "three-mesh-bvh": "^0.9.18"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.32",
+    "@types/three": "^0.186.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "react": "^18.3.1",
+    "three": "^0.186.1",
+    "typescript": "~5.6.3",
+    "vite": "^6.4.6"
+  }
+}

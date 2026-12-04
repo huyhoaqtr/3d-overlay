@@ -694,64 +694,7 @@ body {
 }
 
 
-.viewer {
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-
-.viewer canvas {
-  width: 100% !important;
-  height: 100% !important;
-  display: block;
-}
-
-/* ==================== VIEWER FPS BADGE ==================== */
-/* canvas do fpsMeter.ts vẽ (số + biểu đồ, không hộp nền) */
-.viewer-fps-badge {
-  position: absolute;
-  bottom: max(60px, calc(env(safe-area-inset-bottom) + 60px));
-  right: 28px;
-  pointer-events: none;
-  z-index: 25;
-  user-select: none;
-}
-
-/* `.viewer canvas` ép 100% cho canvas WebGL -> giữ đúng kích thước của đồng hồ FPS */
-.viewer canvas.viewer-fps-badge {
-  width: 72px !important;
-  height: 40px !important;
-}
-
-@media (max-width: 768px) {
-  .viewer-fps-badge {
-    bottom: max(60px, calc(env(safe-area-inset-bottom) + 60px));
-    right: 18px;
-  }
-}
-
-/* ==================== VIEWCUBE OVERLAY CONTROLS ==================== */
-.viewcube-overlay-container {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 130px;
-  height: 130px;
-  pointer-events: none;
-  z-index: 25;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.viewcube-overlay-container button,
-.viewcube-overlay-container svg,
-.viewcube-overlay-container g,
-.viewcube-overlay-container path {
-  -webkit-tap-highlight-color: transparent;
-  outline: none;
-}
-
+/* ==================== VIEWCUBE (nút quanh cube do vsfx-viewer vẽ bằng WebGL) ==================== */
 /* Home Button */
 .viewcube-home-btn {
   position: absolute;
@@ -776,125 +719,6 @@ body {
   color: var(--autodesk-blue-active);
   border-color: var(--autodesk-blue-active);
   transform: scale(1.08);
-}
-
-/* 4 Step Arrow Triangles (outward-pointing, visible ONLY on main orthographic faces) */
-.cube-arrow-btn {
-  position: absolute;
-  background: none;
-  border: none;
-  padding: 5px;
-  touch-action: manipulation;
-  cursor: pointer;
-  pointer-events: none;
-  color: #64748b;
-  opacity: 0;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.12));
-  transition: opacity 0.2s ease, transform 0.15s ease, color 0.15s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cube-arrow-btn.is-visible {
-  opacity: 0.8;
-  pointer-events: auto;
-}
-
-.cube-arrow-btn.is-visible:hover {
-  opacity: 1;
-  color: var(--autodesk-blue-active);
-}
-
-.cube-arrow-btn:focus,
-.cube-arrow-btn:focus-visible,
-.cube-arrow-btn:active {
-  background: none;
-  outline: none;
-}
-
-.cube-arrow-btn.up {
-  top: 22px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.cube-arrow-btn.up.is-visible:hover {
-  transform: translateX(-50%) scale(1.25);
-}
-
-.cube-arrow-btn.down {
-  bottom: 22px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.cube-arrow-btn.down.is-visible:hover {
-  transform: translateX(-50%) scale(1.25);
-}
-
-.cube-arrow-btn.left {
-  left: 22px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.cube-arrow-btn.left.is-visible:hover {
-  transform: translateY(-50%) scale(1.25);
-}
-
-.cube-arrow-btn.right {
-  right: 22px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.cube-arrow-btn.right.is-visible:hover {
-  transform: translateY(-50%) scale(1.25);
-}
-
-/* Curved Roll Arrows (Autodesk style, ôm cung tròn góc trên phải ViewCube) */
-.cube-roll-group {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.cube-roll-group.is-visible {
-  opacity: 1;
-}
-
-.cube-roll-item {
-  pointer-events: none;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.cube-roll-group.is-visible .cube-roll-item {
-  pointer-events: auto;
-}
-
-.cube-roll-hit {
-  fill: none;
-  stroke: transparent;
-  stroke-width: 18;
-  stroke-linecap: round;
-}
-
-.cube-roll-arc {
-  fill: var(--surface-header, #e2e8f0);
-  stroke: var(--border-strong, #94a3b8);
-  stroke-width: 1.25;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.1));
-  transition: fill 0.15s ease, stroke 0.15s ease;
-}
-
-.cube-roll-item:hover .cube-roll-arc {
-  fill: var(--autodesk-blue-active, #0696d7);
-  stroke: var(--autodesk-blue-active, #0696d7);
 }
 
 /* Context Menu Button at bottom-right */
@@ -3136,10 +2960,6 @@ body {
 .compare-splitter.vertical .compare-splitter-grip {
   width: 28px;
   height: 4px;
-}
-
-.compare-pane .viewer-fps-badge {
-  display: none;
 }
 
 .compare-pane .load-overlay {

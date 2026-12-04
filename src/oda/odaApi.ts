@@ -5,7 +5,7 @@
 //   GET  /files/{id}/downloads/{dataId} -> nhị phân của resource (file .vsfx đã convert)
 //   POST /files (multipart "file")      -> upload file gốc, trả về FileData
 //   POST /jobs {fileId, outputFormat, parameters} -> tạo job convert ("geometry" -> .vsfx, "properties")
-import type { Viewpoint } from '../types/viewpoint';
+import type { Viewpoint } from 'vsfx-viewer';
 
 // Cấu hình đọc từ public/oda.config.json (host + token lấy từ .env, xem bên dưới).
 

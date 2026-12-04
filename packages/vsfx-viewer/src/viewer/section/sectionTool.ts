@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { SectionType } from '../../types/ui';
+import type { SectionType } from '../../types/nav';
 import type { ViewerContext } from '../types';
 
 /**

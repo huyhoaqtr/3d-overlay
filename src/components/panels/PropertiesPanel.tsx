@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type { SelectionInfo, Vec3 } from '../../vsfx';
+import { unitLabel, type SelectionInfo, type Vec3 } from 'vsfx-viewer';
 import type { LayerView } from './OverlayPanel';
-import { unitLabel } from '../../vsfx';
 import { getOdaProperties, toOdaHandle, type OdaPropertyGroup } from '../../oda/odaApi';
 import { EyeOffIcon, IsolateIcon, CloseIcon, InfoIcon, BoxIcon, ChevronDownIcon, ChevronRightIcon } from '../ui/Icons';
 

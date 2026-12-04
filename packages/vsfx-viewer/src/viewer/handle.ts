@@ -4,7 +4,7 @@ import { fitView, goHome } from './viewFit';
 import { applyViewpoint, captureViewpoint } from './viewpoint';
 import type { ViewerContext, ViewerHandle } from './types';
 
-/** Các thao tác mà App gọi vào Viewer (chọn/ẩn/cô lập, tô màu, đo, góc nhìn, viewpoint). */
+/** Các lệnh của khung nhìn (chọn/ẩn/cô lập, tô màu, đo, góc nhìn, viewpoint). */
 export function createViewerHandle(getCtx: () => ViewerContext | null, selection: SelectionApi): ViewerHandle {
   return {
     hideSelected: () => {

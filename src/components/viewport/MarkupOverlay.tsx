@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Konva from 'konva';
-import type { MarkupItem, MarkupLineType, MarkupPoint, MarkupStyle, MarkupTool } from '../../types/markup';
+import type { MarkupItem, MarkupLineType, MarkupPoint, MarkupStyle, MarkupTool } from 'vsfx-viewer';
 
 interface MarkupOverlayProps {
   active: boolean;

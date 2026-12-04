@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { CubeNavigator } from '../components/viewport/cubeNavigator';
+import { CubeNavigator } from '../viewport/cubeNavigator';
 import type { ViewerCamera, ViewerLights } from './types';
 
-/** Các đối tượng Three.js nền của khung nhìn, dựng trên renderer + scene do React Three Fiber cấp:
+/** Các đối tượng Three.js nền của khung nhìn, dựng trên renderer + scene do `createViewer` cấp:
  *  hai camera, OrbitControls, đèn gắn camera, môi trường IBL, nhóm `world`, nhóm nắp mặt cắt, ViewCube. */
 export interface ViewerRig {
   perspCamera: THREE.PerspectiveCamera;
@@ -22,7 +22,8 @@ export interface ViewerRig {
 export function createRig(gl: THREE.WebGLRenderer, scene: THREE.Scene, host: HTMLElement): ViewerRig {
   const perspCamera = new THREE.PerspectiveCamera(40, 1, 0.25, 1e6);
   const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e5, 1e5);
-  // R3F không được tự cập nhật khung nhìn camera khi đổi kích thước: engine tự quản (resize trong engine.ts)
+  // khung nhìn camera do engine tự cập nhật khi đổi kích thước (resize trong engine.ts); cờ `manual` giữ cho
+  // trường hợp renderer do React Three Fiber quản (R3F bỏ qua camera có `manual`)
   (perspCamera as { manual?: boolean }).manual = true;
   (orthoCamera as { manual?: boolean }).manual = true;
   const camera: ViewerCamera = orthoCamera; // mặc định orthographic; 1st Person dùng perspective
@@ -31,7 +32,7 @@ export function createRig(gl: THREE.WebGLRenderer, scene: THREE.Scene, host: HTM
   controls.minDistance = 0.01;
   controls.screenSpacePanning = true;
 
-  // Phối sáng: môi trường studio (IBL) cho độ chuyển sắc mềm + đèn bán cầu (JSX trong ViewerScene) + đèn môi trường và
+  // Phối sáng: môi trường studio (IBL) cho độ chuyển sắc mềm + đèn bán cầu (createViewer) + đèn môi trường và
   // đèn định hướng gắn vào camera (~60°), nên mặt đang nhìn luôn được chiếu sáng, không phụ thuộc hướng xoay model.
   // Cường độ hạ so với mặc định của three-gltf-viewer (0.3 / 0.8π): vật liệu IFC/Revit vốn nhạt, giữ nguyên thì trắng bị cháy.
   scene.add(perspCamera);

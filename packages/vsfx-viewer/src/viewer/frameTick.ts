@@ -4,9 +4,9 @@ import { SceneModel } from '../vsfx/buildScene';
 import type { ViewerCallbacks, ViewerContext } from './types';
 
 /**
- * Một bước của vòng lặp vẽ (render-on-demand), được `useFrame` của React Three Fiber gọi mỗi khung: cập nhật FPS, mô phỏng
+ * Một bước của vòng lặp vẽ (render-on-demand), được vòng lặp của `createViewer` gọi mỗi khung: cập nhật FPS, mô phỏng
  * 1st Person, hoạt ảnh góc nhìn / damping của OrbitControls; chỉ dựng lại cảnh khi `state.dirty`. Sau khi dựng: nét viền theo
- * khoảng cách, lớp đo, minimap, ViewCube. (R3F chỉ tắt vẽ tự động khi có `useFrame` ưu tiên > 0, nên dựng cảnh ở đây.)
+ * khoảng cách, lớp đo, minimap, ViewCube, hệ trục XYZ, đồng hồ FPS.
  */
 export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbacks) {
   const { renderer, scene, cubeNav, measure, state } = c;
@@ -21,7 +21,8 @@ export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbac
     const delta = now - lastFpsTime;
     if (delta < 500) return;
     if (delta < 3000) {
-      c.fpsMeter.push(Math.round((frameCount * 1000) / delta));
+      // đang rảnh (không vẽ cảnh) mà số FPS đổi rõ -> vẽ lại một lần để đồng hồ cập nhật
+      if (c.fpsMeter.push(Math.round((frameCount * 1000) / delta)) && c.fpsMeter.visible) c.invalidate();
     }
     frameCount = 0;
     lastFpsTime = now;
@@ -59,6 +60,9 @@ export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbac
     const prevClips = renderer.clippingPlanes;
     if (prevClips.length) renderer.clippingPlanes = [];
     cubeNav.render(renderer);
+    c.axisGizmo.render(renderer, c.size[0], c.size[1]);
+    c.fpsMeter.render(renderer, c.size[0], c.size[1]);
+    renderer.setViewport(0, 0, c.size[0], c.size[1]);
     if (prevClips.length) renderer.clippingPlanes = prevClips;
 
     const currentAligned = cubeNav.alignedFace;

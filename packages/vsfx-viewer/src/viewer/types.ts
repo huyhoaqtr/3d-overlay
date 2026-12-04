@@ -2,10 +2,10 @@ import type * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { SceneModel, SelectionController } from '../vsfx';
 import type { MeshData, SelectionInfo, Vec3 } from '../vsfx';
-import type { CubeNavigator } from '../components/viewport/cubeNavigator';
-import type { AxisGizmo } from '../components/viewport/axisGizmo';
-import type { FpsMeter } from '../components/viewport/fpsMeter';
-import type { NavCommand, SectionType } from '../types/ui';
+import type { CubeNavigator } from '../viewport/cubeNavigator';
+import type { AxisGizmo } from '../viewport/axisGizmo';
+import type { FpsMeter } from '../viewport/fpsMeter';
+import type { NavCommand, SectionType } from '../types/nav';
 import type { Viewpoint } from '../types/viewpoint';
 import type { MeasureManager, MeasurePrecision, MeasureState, MeasureUnit } from '../measure/measureManager';
 import type { FirstPersonController } from './firstPerson/controller';
@@ -33,7 +33,7 @@ export interface CameraSnapshot {
   orthoHalf: number;
 }
 
-/** Thao tác chọn/ẩn/điều hướng mà App gọi vào Viewer. */
+/** Lệnh chọn/ẩn/điều hướng/đo/viewpoint của khung nhìn (`VsfxViewer` và ref của `<Viewer>` React). */
 export interface ViewerHandle {
   hideSelected(): void;
   isolateSelected(): void;
@@ -62,6 +62,7 @@ export interface ViewerHandle {
   resetTools?(): void;
 }
 
+/** Props của component `<Viewer>` (`vsfx-viewer/react`). */
 export interface ViewerProps {
   layers: ViewLayer[];
   /** key của layer đang được tô sáng cả model (chọn tên file); null = không */
@@ -77,6 +78,12 @@ export interface ViewerProps {
   explode?: number;
   /** ẩn ViewCube (bản vẽ 2D) */
   hideCube?: boolean;
+  /** hiện nút quanh ViewCube: mũi tên sang mặt kề + xoay 90° (mặc định true) */
+  viewCubeControls?: boolean;
+  /** hiện đồng hồ FPS góc dưới-phải (mặc định true) */
+  showFps?: boolean;
+  /** hiện hệ trục XYZ góc dưới-trái (mặc định true) */
+  showAxes?: boolean;
   measureUnit?: MeasureUnit;
   measurePrecision?: MeasurePrecision;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
@@ -88,7 +95,7 @@ export interface ViewerProps {
   onCameraSync?: (snap: CameraSnapshot) => void;
 }
 
-/** Các callback React → engine; giữ trong ref để đổi callback không làm dựng lại scene. */
+/** Callback sự kiện của khung nhìn (chọn, ẩn, kích thước layer, đo, đồng bộ camera). */
 export interface ViewerCallbacks {
   onSelect?: ViewerProps['onSelect'];
   onHiddenChange?: ViewerProps['onHiddenChange'];
@@ -181,7 +188,7 @@ export interface ViewerContext {
   orthoCamera: THREE.OrthographicCamera;
   lights: ViewerLights;
   setActiveCamera: (cam: ViewerCamera) => void;
-  /** gọi sau khi đổi camera đang dùng — nối với `state.camera` của React Three Fiber */
+  /** gọi sau khi đổi camera đang dùng (lớp ngoài cần biết camera hiện tại) */
   onCameraChange?: (cam: ViewerCamera) => void;
   controls: OrbitControls;
   invalidate: () => void;

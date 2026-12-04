@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CUBE_CONTROLS_MARGIN, CubeControls, type CubeControlHit, type CubeControlsTheme } from './viewCubeControls';
 
 type ZoneKind = 'face' | 'edge' | 'corner';
 
@@ -31,12 +32,18 @@ export const CUBE_CONFIG = {
 };
 
 const ZONE = 0.22;
+/** vùng góc lớn hơn vùng cạnh (góc nhìn thẳng chỉ ~10px với 0.22 -> khó bấm, nhất là cảm ứng) */
+const CORNER_ZONE = 0.32;
 const ZONE_HOVER_OPACITY = 0.65;
 const HIT_PROUD = 0.02;
 const PATCH_WIDTH = 0.16;
+/** ô tô sáng của góc (rộng hơn dải cạnh, khớp với vùng bấm góc) */
+const CORNER_PATCH = 0.23;
 const PATCH_THICKNESS = 0.005;
 const BACKFACE_PICK_LIMIT = -0.1;
 const ALIGNED_DOT = 0.996;
+/** bán kính bắt góc / cạnh theo màn hình (px): vùng góc khi nhìn thẳng một mặt chỉ ~10px nên khó trúng */
+export const CUBE_PICK_TOLERANCE = { mouse: 7, touch: 16 };
 
 export interface CubePickable extends THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
   userData: {
@@ -44,6 +51,8 @@ export interface CubePickable extends THREE.Mesh<THREE.BufferGeometry, THREE.Mes
     dir: THREE.Vector3;
     label?: string;
     patches: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[];
+    /** góc: điểm đỉnh; cạnh: hai đầu đoạn cạnh — dùng để bắt theo khoảng cách trên màn hình */
+    anchor?: [THREE.Vector3, THREE.Vector3];
   };
 }
 
@@ -61,11 +70,14 @@ export class CubeNavigator {
   private readonly pickables: CubePickable[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly viewDir = new THREE.Vector3();
+  private readonly tmp = new THREE.Vector3();
   private readonly cameraUp = new THREE.Vector3(0, 1, 0);
   private readonly cameraRight = new THREE.Vector3(1, 0, 0);
   private hovered: CubePickable | null = null;
   private width = window.innerWidth;
   private height = window.innerHeight;
+  /** nút quanh cube (mũi tên sang mặt kề, xoay 90°) — vẽ cùng lớp WebGL */
+  private readonly controls = new CubeControls(CUBE_CONFIG.size);
 
   constructor() {
     this.scene.add(this.group);
@@ -98,7 +110,11 @@ export class CubeNavigator {
     ctx.lineWidth = 5;
     ctx.strokeRect(3, 3, 250, 250);
     ctx.fillStyle = '#1e293b';
-    ctx.font = '700 42px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    // chữ to hơn (trước 42px); nhãn dài như BOTTOM thì thu nhỏ cho vừa mặt, chừa viền
+    const font = (px: number) => `700 ${px}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    ctx.font = font(50);
+    const w = ctx.measureText(label).width;
+    if (w > 220) ctx.font = font(Math.floor((58 * 220) / w));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, 128, 130);
@@ -180,13 +196,14 @@ export class CubeNavigator {
     }
   }
 
-  private addZone(kind: 'edge' | 'corner', dir: THREE.Vector3, hitSize: THREE.Vector3, patches: Patch[]) {
+  private addZone(kind: 'edge' | 'corner', dir: THREE.Vector3, hitSize: THREE.Vector3, patches: Patch[], anchor: [THREE.Vector3, THREE.Vector3]) {
+    const zone = kind === 'corner' ? CORNER_ZONE : ZONE;
     const hit = new THREE.Mesh(
       new THREE.BoxGeometry(hitSize.x, hitSize.y, hitSize.z),
       new THREE.MeshBasicMaterial({ visible: false })
     ) as unknown as CubePickable;
-    hit.position.copy(dir).multiplyScalar(0.5 - ZONE / 2 + HIT_PROUD);
-    hit.userData = { kind, dir: dir.clone().normalize(), patches: [] };
+    hit.position.copy(dir).multiplyScalar(0.5 - zone / 2 + HIT_PROUD);
+    hit.userData = { kind, dir: dir.clone().normalize(), patches: [], anchor };
 
     for (const p of patches) {
       const mat = new THREE.MeshBasicMaterial({
@@ -218,14 +235,15 @@ export class CubeNavigator {
         for (const sb of [-1, 1]) {
           const dir = new THREE.Vector3().setComponent(a, sa).setComponent(b, sb);
           const hitSize = new THREE.Vector3()
-            .setComponent(axis, 1 - ZONE)
+            .setComponent(axis, 1 - 2 * CORNER_ZONE)   // cạnh dừng ở mép vùng góc, không chồng lên góc
             .setComponent(a, ZONE)
             .setComponent(b, ZONE);
-          const stripA = new THREE.Vector3().setComponent(axis, 1 - 2 * PATCH_WIDTH).setComponent(b, PATCH_WIDTH);
-          const stripB = new THREE.Vector3().setComponent(axis, 1 - 2 * PATCH_WIDTH).setComponent(a, PATCH_WIDTH);
+          const stripA = new THREE.Vector3().setComponent(axis, 1 - 2 * CORNER_PATCH).setComponent(b, PATCH_WIDTH);
+          const stripB = new THREE.Vector3().setComponent(axis, 1 - 2 * CORNER_PATCH).setComponent(a, PATCH_WIDTH);
           const onA = this.patch(a, sa, new THREE.Vector3().setComponent(b, sb * (0.5 - PATCH_WIDTH / 2)), stripA);
           const onB = this.patch(b, sb, new THREE.Vector3().setComponent(a, sa * (0.5 - PATCH_WIDTH / 2)), stripB);
-          this.addZone('edge', dir, hitSize, [onA, onB]);
+          const end = (s: number) => new THREE.Vector3().setComponent(a, sa * 0.5).setComponent(b, sb * 0.5).setComponent(axis, s * 0.5);
+          this.addZone('edge', dir, hitSize, [onA, onB], [end(-1), end(1)]);
         }
       }
     }
@@ -240,13 +258,14 @@ export class CubeNavigator {
           const patches: Patch[] = [];
           for (let n = 0; n < 3; n++) {
             const centre = new THREE.Vector3(
-              signs[0] * (0.5 - PATCH_WIDTH / 2),
-              signs[1] * (0.5 - PATCH_WIDTH / 2),
-              signs[2] * (0.5 - PATCH_WIDTH / 2)
+              signs[0] * (0.5 - CORNER_PATCH / 2),
+              signs[1] * (0.5 - CORNER_PATCH / 2),
+              signs[2] * (0.5 - CORNER_PATCH / 2)
             );
-            patches.push(this.patch(n, signs[n], centre, new THREE.Vector3(PATCH_WIDTH, PATCH_WIDTH, PATCH_WIDTH)));
+            patches.push(this.patch(n, signs[n], centre, new THREE.Vector3(CORNER_PATCH, CORNER_PATCH, CORNER_PATCH)));
           }
-          this.addZone('corner', dir, new THREE.Vector3(ZONE, ZONE, ZONE), patches);
+          const tip = dir.clone().multiplyScalar(0.5);
+          this.addZone('corner', dir, new THREE.Vector3(CORNER_ZONE, CORNER_ZONE, CORNER_ZONE), patches, [tip, tip]);
         }
       }
     }
@@ -265,23 +284,94 @@ export class CubeNavigator {
     return new THREE.Vector2((lx / CUBE_CONFIG.size) * 2 - 1, -((ly / CUBE_CONFIG.size) * 2 - 1));
   }
 
-  isOver(clientX: number, clientY: number): boolean {
-    return this.ndcFromClient(clientX, clientY) !== null;
+  /** toạ độ px trong ô cube (gốc góc trên-trái) */
+  private local(clientX: number, clientY: number): [number, number] {
+    return [clientX - (this.width - CUBE_CONFIG.marginRight - CUBE_CONFIG.size), clientY - CUBE_CONFIG.marginTop];
   }
 
-  pick(clientX: number, clientY: number): CubePickable | null {
+  isOver(clientX: number, clientY: number): boolean {
+    return this.ndcFromClient(clientX, clientY) !== null || this.pickControl(clientX, clientY) !== null;
+  }
+
+  /** nút quanh cube tại vị trí con trỏ (null nếu không trúng / nút đang ẩn) */
+  pickControl(clientX: number, clientY: number): CubeControlHit | null {
+    if (!this.visible) return null;
+    const [lx, ly] = this.local(clientX, clientY);
+    const m = CUBE_CONTROLS_MARGIN;
+    if (lx < -m || lx > CUBE_CONFIG.size + m || ly < -m || ly > CUBE_CONFIG.size + m) return null;
+    return this.controls.pick(lx, ly);
+  }
+
+  /** rê chuột lên nút quanh cube; true nếu cần vẽ lại */
+  setControlHover(hit: CubeControlHit | null): boolean {
+    return this.controls.setHover(hit);
+  }
+
+  /** bật / tắt nút quanh cube */
+  set controlsEnabled(on: boolean) {
+    this.controls.enabled = on;
+    this.controls.update(on && this.alignedFace !== null);
+  }
+
+  get controlsEnabled(): boolean {
+    return this.controls.enabled;
+  }
+
+  setControlsTheme(theme: CubeControlsTheme) {
+    this.controls.setTheme(theme);
+  }
+
+  /**
+   * Vùng cube dưới con trỏ. `tolerancePx` > 0: con trỏ cách góc / cạnh (đang quay ra phía người nhìn) trong khoảng này
+   * thì chọn góc / cạnh đó dù tia không trúng hộp bắt của nó — vùng góc / cạnh rất mỏng trên màn hình, nhất là khi nhìn
+   * thẳng một mặt và khi dùng cảm ứng. Góc: nới cả trong lẫn ngoài cube. Cạnh: chỉ nới ra ngoài viền cube (con trỏ không
+   * trúng gì) — nới vào trong thì mặt bị các dải cạnh ăn mất, nhất là với bán kính cảm ứng.
+   */
+  pick(clientX: number, clientY: number, tolerancePx = 0): CubePickable | null {
     const ndc = this.ndcFromClient(clientX, clientY);
     if (!ndc) return null;
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects(this.pickables, false);
+    let rayHit: CubePickable | null = null;
     for (const hit of hits) {
       const obj = hit.object as CubePickable;
-      if (obj.userData.dir.dot(this.viewDir) > BACKFACE_PICK_LIMIT) return obj;
+      if (obj.userData.dir.dot(this.viewDir) > BACKFACE_PICK_LIMIT) { rayHit = obj; break; }
     }
-    return null;
+    if (tolerancePx <= 0 || (rayHit && rayHit.userData.kind === 'corner')) return rayHit;
+
+    // khoảng cách (px trong ô cube) từ con trỏ tới góc / đoạn cạnh đã chiếu lên màn hình
+    const px = ((ndc.x + 1) / 2) * CUBE_CONFIG.size;
+    const py = ((1 - ndc.y) / 2) * CUBE_CONFIG.size;
+    const toPx = (v: THREE.Vector3) => {
+      const p = this.tmp.copy(v).project(this.camera);
+      return [((p.x + 1) / 2) * CUBE_CONFIG.size, ((1 - p.y) / 2) * CUBE_CONFIG.size];
+    };
+    const distTo = (obj: CubePickable) => {
+      const [a, b] = obj.userData.anchor!;
+      const [ax, ay] = toPx(a);
+      const [bx, by] = toPx(b);
+      const dx = bx - ax, dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    };
+    for (const kind of ['corner', 'edge'] as const) {
+      if (rayHit && rayHit.userData.kind === kind) return rayHit;
+      if (kind === 'edge' && rayHit) break;
+      let best: CubePickable | null = null;
+      let bestD = tolerancePx;
+      for (const obj of this.pickables) {
+        if (obj.userData.kind !== kind || obj.userData.dir.dot(this.viewDir) <= BACKFACE_PICK_LIMIT) continue;
+        const d = distTo(obj);
+        if (d < bestD) { bestD = d; best = obj; }
+      }
+      if (best) return best;
+    }
+    return rayHit;
   }
 
   setHover(obj: CubePickable | null) {
+    if (obj === null) this.controls.setHover(null);
     if (obj === this.hovered) return;
     this.hovered = obj;
     for (const mesh of this.pickables) {
@@ -290,7 +380,7 @@ export class CubeNavigator {
   }
 
   get isHovering(): boolean {
-    return this.hovered !== null;
+    return this.hovered !== null || this.controls.isHovering;
   }
 
   get alignedFace(): string | null {
@@ -338,6 +428,7 @@ export class CubeNavigator {
       f.material.color.setRGB(shade, shade, shade);
       if (f === this.hovered) f.material.color.multiply(COLORS.faceHover);
     }
+    this.controls.update(this.alignedFace !== null);
   }
 
   dispose() {
@@ -348,6 +439,7 @@ export class CubeNavigator {
       mesh.material.map?.dispose();
       mesh.material.dispose();
     });
+    this.controls.dispose();
   }
 
   render(renderer: THREE.WebGLRenderer) {
@@ -361,6 +453,7 @@ export class CubeNavigator {
     const autoClearColor = renderer.autoClearColor;
     renderer.autoClearColor = false;
     renderer.render(this.scene, this.camera);
+    this.controls.render(renderer, vpX, vpY);
     renderer.autoClearColor = autoClearColor;
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, this.width, this.height);

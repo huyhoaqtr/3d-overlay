@@ -1,40 +1,27 @@
 {
-  "name": "vsfx-viewer",
+  "name": "vsfx-viewer-demo",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Viewer Three.js + React cho file ODA Visualize (.vsfx), parser tự viết không dùng loader",
-  "main": "./dist-lib/index.js",
-  "module": "./dist-lib/index.js",
-  "types": "./dist-lib/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist-lib/index.d.ts",
-      "import": "./dist-lib/index.js"
-    },
-    "./style.css": "./dist-lib/style.css"
-  },
-  "files": [
-    "dist-lib"
+  "description": "Ứng dụng demo cho package vsfx-viewer (packages/vsfx-viewer): Three.js + React, xem file ODA Visualize (.vsfx)",
+  "workspaces": [
+    "packages/*"
   ],
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
-    "build:lib": "tsc -p tsconfig.lib.json && vite build --config vite.lib.config.ts",
-    "preview": "vite preview"
-  },
-  "peerDependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "typecheck": "tsc --noEmit && npm run typecheck -w vsfx-viewer",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "build:package": "npm run build -w vsfx-viewer",
+    "pack:package": "node -e \"require('fs').mkdirSync('release',{recursive:true})\" && npm pack -w vsfx-viewer --pack-destination release",
+    "pack:package:dry": "npm pack -w vsfx-viewer --dry-run"
   },
   "dependencies": {
-    "@react-three/fiber": "^8.18.0",
+    "vsfx-viewer": "0.1.0",
     "konva": "^10.12.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "three": "^0.186.1",
-    "three-mesh-bvh": "^0.9.18"
+    "three": "^0.186.1"
   },
   "devDependencies": {
     "@types/react": "^18.3.32",

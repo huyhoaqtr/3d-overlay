@@ -5,6 +5,8 @@ import {
   resolveOrbitPivot,
   rotateAroundPivot,
 } from './orbitPivot';
+import { CUBE_PICK_TOLERANCE } from '../viewport/cubeNavigator';
+import type { CubeControlHit } from '../viewport/viewCubeControls';
 import type { SelectionApi } from './selectionApi';
 import type { LayerState, ViewerContext } from './types';
 
@@ -99,6 +101,28 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;   // BVH dừng ở giao điểm đầu
   let down: { x: number; y: number; pointerId: number } | null = null;
   let boxSelecting = false;
+  /** bán kính bắt góc / cạnh ViewCube: ngón tay cần vùng rộng hơn chuột */
+  const cubeTolerance = (e: PointerEvent) => (e.pointerType === 'mouse' ? CUBE_PICK_TOLERANCE.mouse : CUBE_PICK_TOLERANCE.touch);
+  /** nút quanh ViewCube đang được nhấn (thực hiện khi nhả trên cùng nút) */
+  let cubeCtlDown: CubeControlHit | null = null;
+  /** cảm ứng không có hover: tô sáng phần cube / nút đang chạm, nhả tay thì giữ thêm chút cho thấy rồi mới tắt */
+  let touchFlashTimer: number | null = null;
+  const touchHighlight = (x: number, y: number) => {
+    if (touchFlashTimer != null) { clearTimeout(touchFlashTimer); touchFlashTimer = null; }
+    const ctl = cubeNav.pickControl(x, y);
+    cubeNav.setHover(ctl ? null : cubeNav.pick(x, y, CUBE_PICK_TOLERANCE.touch));
+    cubeNav.setControlHover(ctl);
+    c.invalidate();
+  };
+  const endTouchHighlight = () => {
+    if (!cubeNav.isHovering) return;
+    if (touchFlashTimer != null) clearTimeout(touchFlashTimer);
+    touchFlashTimer = window.setTimeout(() => {
+      touchFlashTimer = null;
+      cubeNav.setHover(null);
+      c.invalidate();
+    }, 200);
+  };
   const activePointers = new Set<number>();
   let orbitDrag: {
     pointerId: number;
@@ -131,6 +155,22 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       cancelOrbitDrag();
       if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
       return;
+    }
+    if (e.pointerType !== 'mouse') {
+      const rect = dom.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      if (cubeNav.isOver(x, y)) touchHighlight(x, y);
+    }
+    // Nút quanh ViewCube (mũi tên sang mặt kề, xoay 90°): bấm luôn được kể cả đang chạy hoạt ảnh, không orbit / chọn
+    {
+      const rect = dom.getBoundingClientRect();
+      const ctl = (e.pointerType !== 'mouse' || e.button === 0) ? cubeNav.pickControl(e.clientX - rect.left, e.clientY - rect.top) : null;
+      if (ctl) {
+        cubeCtlDown = ctl;
+        down = null;
+        e.stopImmediatePropagation();   // OrbitControls không bắt đầu xoay
+        return;
+      }
     }
     if (performance.now() - c.state.lastUIActionTime < 500) {
       down = null;
@@ -213,7 +253,9 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     }
 
     if (cubeNav.isOver(x, y)) {
-      cubeNav.setHover(cubeNav.pick(x, y));
+      const ctl = cubeNav.pickControl(x, y);
+      cubeNav.setHover(ctl ? null : cubeNav.pick(x, y, cubeTolerance(e)));
+      cubeNav.setControlHover(ctl);
       c.invalidate();
       dom.style.cursor = 'pointer';
       return;
@@ -269,8 +311,19 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
   const onUp = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
+    if (e.pointerType !== 'mouse') endTouchHighlight();
     const wasOrbit = !!orbitDrag?.active;
     cancelOrbitDrag();
+    if (cubeCtlDown) {
+      const pressed = cubeCtlDown;
+      cubeCtlDown = null;
+      const rect = dom.getBoundingClientRect();
+      const ctl = cubeNav.pickControl(e.clientX - rect.left, e.clientY - rect.top);
+      if (ctl && ctl.kind === pressed.kind && ctl.dir === pressed.dir) {
+        if (ctl.kind === 'step') c.stepView(ctl.dir); else c.rollView(ctl.dir);
+      }
+      return;
+    }
     if (performance.now() - c.state.lastUIActionTime < 500 || c.state.anim || c.state.rollAnim) {
       down = null;
       if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
@@ -300,11 +353,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
     // Click vào ViewCube để xoay camera mượt mà
     if (cubeNav.isOver(x, y)) {
-      const elemUnder = document.elementFromPoint(e.clientX, e.clientY);
-      if (elemUnder && elemUnder.closest('.viewcube-overlay-container')) {
-        return;
-      }
-      const hit = cubeNav.pick(x, y);
+      const hit = cubeNav.pick(x, y, cubeTolerance(e));
       if (hit) {
         c.snapView(hit.userData.dir);
       }
@@ -347,6 +396,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   const onCancel = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
     down = null;
+    cubeCtlDown = null;
+    if (e.pointerType !== 'mouse') endTouchHighlight();
     cancelOrbitDrag();
     if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
   };
@@ -362,6 +413,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     begin,
     dispose() {
       if (idleTimer != null) clearTimeout(idleTimer);
+      if (touchFlashTimer != null) clearTimeout(touchFlashTimer);
       clearMeasureResumeTimer();
       cancelOrbitDrag();
       dom.removeEventListener('pointerdown', onDown, { capture: true } as EventListenerOptions);

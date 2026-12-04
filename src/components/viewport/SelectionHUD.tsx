@@ -1,5 +1,5 @@
 import React from 'react';
-import type { SelectionInfo } from '../../vsfx';
+import type { SelectionInfo } from 'vsfx-viewer';
 import { EyeOffIcon, IsolateIcon, InfoIcon, CloseIcon } from '../ui/Icons';
 
 interface SelectionHUDProps {

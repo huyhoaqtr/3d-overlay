@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { Viewpoint } from '../../types/viewpoint';
+import type { Viewpoint } from 'vsfx-viewer';
 import { getOdaViewpointSnapshot } from '../../oda/odaApi';
 import { CloseIcon, EyeIcon } from '../ui/Icons';
 

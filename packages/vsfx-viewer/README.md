@@ -1,0 +1,143 @@
+# vsfx-viewer
+
+Khung nhìn [three.js](https://threejs.org) cho file **ODA Visualize (`.vsfx`)**: parser tự viết chạy trong Web Worker, không cần loader của ODA.
+
+- Orbit / pan / zoom, ViewCube kèm mũi tên sang mặt kề và nút xoay 90° (vẽ bằng WebGL, cùng lớp với cube), Home / Fit, 1st Person (đi bộ, minimap)
+- Hệ trục XYZ và đồng hồ FPS vẽ bằng WebGL (ẩn / hiện được)
+- Mặt phẳng cắt X / Y / Z có tay nắm kéo + nắp mặt cắt, bung mô hình (explode)
+- Đo khoảng cách có bắt điểm, chọn / ẩn / cô lập / tô màu đối tượng, viewpoint (chụp / áp lại góc nhìn)
+- Nhiều file chồng nhau (overlay) trong cùng hệ toạ độ, bản vẽ 2D (sheet / plan)
+- Dùng thuần JavaScript (`createViewer`) hoặc qua component React (`vsfx-viewer/react`)
+
+## Cài đặt
+
+Package dùng nội bộ, **không publish lên npm** (`"private": true` chặn `npm publish`). Bản phát hành là file `.tgz`:
+
+```bash
+# trong repo này: build + đóng gói -> release/vsfx-viewer-<version>.tgz
+npm run pack:package
+```
+
+Ở dự án cần dùng, chép file `.tgz` vào (vd. thư mục `vendor/`, commit kèm dự án) hoặc để ở ổ mạng dùng chung, rồi cài:
+
+```bash
+npm install ./vendor/vsfx-viewer-0.1.0.tgz three@~0.186.0
+npm install -D @types/three@~0.186.0   # dự án TypeScript
+# dùng component React thì cần thêm react >= 18
+```
+
+`package.json` sẽ ghi `"vsfx-viewer": "file:vendor/vsfx-viewer-0.1.0.tgz"`. Lên bản mới: tăng `version` trong
+`packages/vsfx-viewer/package.json`, đóng gói lại, thay file `.tgz` và cài lại.
+
+`three` là peerDependency (package không gộp three để app không có hai bản three).
+
+## Dùng thuần JavaScript
+
+```ts
+import { createViewer } from 'vsfx-viewer';
+import 'vsfx-viewer/style.css';
+
+// container cần có kích thước và position khác static (khung nhìn phủ kín nó)
+const viewer = createViewer(document.getElementById('viewer')!, {
+  background: '#ffffff',
+  onSelect: info => console.log('chọn', info),
+});
+
+input.onchange = async () => {
+  const { summary } = await viewer.open(input.files![0], {
+    onProgress: stage => console.log(stage),   // 'decompress' | 'parse' | 'mesh'
+  });
+  console.log(summary);
+};
+
+viewer.home();
+viewer.setOrientation('top');
+viewer.setSectionType('x');        // null = tắt
+viewer.setNavCommand('measure');   // 'orbit' | 'pan' | 'zoom' | 'measure' | ...
+viewer.setViewCubeTheme('dark');   // màu nút quanh ViewCube theo nền; setViewCubeControls(false) để tắt
+viewer.setShowFps(false);          // ẩn đồng hồ FPS; 
+viewer.setShowAxes(false)          // ẩn hệ trục XYZ (tuỳ chọn showFps / showAxes khi tạo)
+const vp = viewer.captureViewpoint();
+
+viewer.dispose();                  // giải phóng WebGL + gỡ DOM
+```
+
+`viewer.open(file, { append: true })` chồng thêm file lên các file đang mở. Muốn tự quản việc tải (nhiều layer, huỷ, dựng lại lưới khi
+đổi tuỳ chọn) thì dùng `VsfxWorkerClient` rồi gọi `viewer.setLayers([...])`:
+
+```ts
+import { VsfxWorkerClient } from 'vsfx-viewer';
+
+const client = new VsfxWorkerClient();
+const summary = await client.load(arrayBufferOrBlob);
+const data = await client.build({ glass: true, debugColors: false });
+viewer.setLayers([{ key: 1, name: 'model', data, unitMM: summary.unitMM, visible: true }]);
+client.terminate();
+```
+
+## Dùng với React
+
+```tsx
+import { useRef } from 'react';
+import { Viewer, type ViewerHandle, type ViewLayer } from 'vsfx-viewer/react';
+import 'vsfx-viewer/style.css';
+
+export function ModelView({ layers }: { layers: ViewLayer[] }) {
+  const ref = useRef<ViewerHandle>(null);
+  return (
+    <div style={{ position: 'relative', height: 600 }}>
+      <Viewer
+        ref={ref}
+        layers={layers}
+        highlightKey={null}
+        edges
+        light
+        contrast={1}
+        sectionType={null}
+        onSelect={info => console.log(info)}
+      />
+      <button onClick={() => ref.current?.home?.()}>Home</button>
+    </div>
+  );
+}
+```
+
+`createViewerCommands(ref)` gom các lệnh của ref thành một đối tượng hàm (`commands.home()`, `commands.rollView('cw')`…).
+
+## Lưu ý khi triển khai
+
+- **File lớn chạy song song nhiều worker** khi trang được *cross-origin isolated* (có `SharedArrayBuffer`). Trang cần gửi header:
+  ```
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  ```
+  Không có header thì vẫn chạy, chỉ phân tích tuần tự.
+- Worker được nhúng sẵn trong bundle (Blob URL), không cần cấu hình worker ở bundler. Nếu trang có CSP thì cần cho phép
+  `worker-src blob:`.
+- Package là ES module, nhắm trình duyệt hỗ trợ WebGL2 và `DecompressionStream`.
+
+## API
+
+| Export | Mô tả |
+| --- | --- |
+| `createViewer(container, options?)` | tạo khung nhìn → `VsfxViewer` |
+| `VsfxViewer` | lệnh (`home`, `fitToView`, `setOrientation`, `stepView`, `rollView`, `hideSelected`, `isolateSelected`, `showAll`, `selectEntity`, `applyViewpoint`, `captureViewpoint`, `getCameraSnapshot`, `fillSelected`, `finishMeasure`, `clearAllMeasures`, `resetTools`…), `open`, `setLayers`, các `set…` tuỳ chọn, `setCallbacks`, `dispose` |
+| `VsfxWorkerClient` | đọc (`load`) + dựng lưới (`build`) file .vsfx trong worker |
+| `createViewerCommands(ref)` | lệnh gắn với ref `{ current: ViewerHandle \| null }` |
+| `unitLabel`, `AbortedError` | tiện ích |
+| `vsfx-viewer/react` → `Viewer` | component React (props `ViewerProps`, ref `ViewerHandle`) |
+| `vsfx-viewer/style.css` | CSS của khung nhìn |
+
+Kiểu dữ liệu (`MeshData`, `ModelSummary`, `SelectionInfo`, `Viewpoint`, `CameraSnapshot`, `MeasureState`…) được export kèm.
+
+## Phát triển
+
+Mã nguồn ở `packages/vsfx-viewer/src` trong repo demo; app demo dùng thẳng mã nguồn (điều kiện export `vsfx-source`).
+
+```bash
+npm run build:package     # dist/ (JS + .d.ts + style.css)
+npm run pack:package      # build + đóng gói -> release/vsfx-viewer-<version>.tgz
+npm run pack:package:dry  # chỉ xem danh sách file sẽ vào gói
+```
+
+Giấy phép: UNLICENSED.

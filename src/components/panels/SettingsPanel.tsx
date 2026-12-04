@@ -1,14 +1,14 @@
 import React from 'react';
-import type { ViewOptions } from '../../vsfx';
+import type { DisplayOptions } from '../../types/ui';
 import { SettingsIcon, SunIcon, MoonIcon } from '../ui/Icons';
 
 interface SettingsPanelProps {
-  options: ViewOptions;
-  onOptionsChange: (options: ViewOptions) => void;
+  options: DisplayOptions;
+  onOptionsChange: (options: DisplayOptions) => void;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ options, onOptionsChange }) => {
-  const toggle = (key: keyof Omit<ViewOptions, 'contrast'>) => {
+  const toggle = (key: keyof Omit<DisplayOptions, 'contrast'>) => {
     onOptionsChange({ ...options, [key]: !options[key] });
   };
 
@@ -57,6 +57,32 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ options, onOptions
               className="custom-toggle"
               checked={options.debugColors}
               onChange={() => toggle('debugColors')}
+            />
+          </label>
+
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">Đồng hồ FPS</span>
+              <span className="setting-desc">Hiện tốc độ khung hình ở góc dưới-phải khung nhìn</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={options.showFps}
+              onChange={() => toggle('showFps')}
+            />
+          </label>
+
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">Hệ trục toạ độ XYZ</span>
+              <span className="setting-desc">Hiện hệ trục ở góc dưới-trái khung nhìn</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={options.showAxes}
+              onChange={() => toggle('showAxes')}
             />
           </label>
 
