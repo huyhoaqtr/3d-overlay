@@ -30,7 +30,7 @@ import { SettingsPanel } from './components/panels/SettingsPanel';
 import { SelectionHUD } from './components/viewport/SelectionHUD';
 import { CompareWorkspace } from './components/viewport/CompareWorkspace';
 import { HelpModal } from './components/modals/HelpModal';
-import type { ActiveTab, DisplayOptions, NavCommand, SectionType } from './types/ui';
+import { DEFAULT_DEMO_SELECTION_STYLE, type ActiveTab, type DisplayOptions, type NavCommand, type SectionType } from './types/ui';
 import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
@@ -152,6 +152,7 @@ export default function App() {
   const [highlightKey, setHighlightKey] = useState<number | null>(null);
   const [options, setOptions] = useState<DisplayOptions>({
     edges: true, light: true, glass: true, debugColors: false, contrast: 1.15, showFps: true, showAxes: true,
+    cubePosition: {}, fpsPosition: {}, axesPosition: {}, selectionStyle: DEFAULT_DEMO_SELECTION_STYLE,
   });
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
   const [hasHidden, setHasHidden] = useState(false);
@@ -504,6 +505,10 @@ export default function App() {
           hideCube={is2D}
           showFps={options.showFps}
           showAxes={options.showAxes}
+          cubePosition={options.cubePosition}
+          fpsPosition={options.fpsPosition}
+          axesPosition={options.axesPosition}
+          selectionStyle={options.selectionStyle}
           measureUnit={measureUnit}
           measurePrecision={measurePrecision}
           onLayerSize={onLayerSize}
@@ -725,7 +730,14 @@ export default function App() {
 
         {activeTab === 'settings' && (
           <SidePanelContainer activeTab="settings" onClose={() => setActiveTab(null)}>
-            <SettingsPanel options={options} onOptionsChange={setOptions} />
+            <SettingsPanel
+              options={options}
+              onOptionsChange={setOptions}
+              measureUnit={measureUnit}
+              onMeasureUnitChange={setMeasureUnit}
+              measurePrecision={measurePrecision}
+              onMeasurePrecisionChange={setMeasurePrecision}
+            />
           </SidePanelContainer>
         )}
           </>

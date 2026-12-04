@@ -284,7 +284,9 @@ export class MeasureManager {
       previewAppended = true;
     }
 
-    if (displayPoints.length < 2) {
+    // 1 điểm vẫn vẽ chấm điểm đầu: trên cảm ứng không có rê chuột (không có điểm xem trước) nên trước đây phải đặt
+    // điểm thứ 2 mới thấy gì
+    if (displayPoints.length === 0) {
       this.removePathOverlay(path);
       return;
     }

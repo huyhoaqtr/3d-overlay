@@ -2831,6 +2831,44 @@ body {
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 
+/* Cài đặt: vị trí lớp phủ (góc + X/Y) và màu chọn */
+.overlay-pos-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 8px;
+}
+
+.overlay-pos-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.overlay-pos-corner {
+  grid-column: 1 / -1;
+}
+
+.overlay-pos-field .panel-select {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 12px;
+  cursor: auto;
+}
+
+.overlay-color-input {
+  width: 40px;
+  height: 26px;
+  padding: 0 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-drawer);
+  cursor: pointer;
+}
+
 .slider-reset-btn:hover {
   border-color: var(--autodesk-blue-active, #0696d7);
   color: var(--autodesk-blue-active, #0696d7);

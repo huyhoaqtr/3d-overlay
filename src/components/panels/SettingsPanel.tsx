@@ -1,16 +1,67 @@
 import React from 'react';
-import type { DisplayOptions } from '../../types/ui';
+import type { MeasurePrecision, MeasureUnit, OverlayCorner, OverlayPosition } from 'vsfx-viewer';
+import { DEFAULT_DEMO_SELECTION_STYLE, type DisplayOptions } from '../../types/ui';
 import { SettingsIcon, SunIcon, MoonIcon } from '../ui/Icons';
+
+/** các khoá bật / tắt (boolean) của DisplayOptions */
+type BoolKey = { [K in keyof DisplayOptions]-?: DisplayOptions[K] extends boolean | undefined ? K : never }[keyof DisplayOptions];
+type PositionKey = 'cubePosition' | 'fpsPosition' | 'axesPosition';
+
+const CORNERS: { value: OverlayCorner; label: string }[] = [
+  { value: 'top-left', label: 'Trên-trái' },
+  { value: 'top-right', label: 'Trên-phải' },
+  { value: 'bottom-left', label: 'Dưới-trái' },
+  { value: 'bottom-right', label: 'Dưới-phải' },
+];
+
+/** mặc định của package (chỉ để hiện placeholder; ô để trống = dùng mặc định) */
+const POSITION_ROWS: { key: PositionKey; label: string; def: { corner: OverlayCorner; x: string; y: number } }[] = [
+  { key: 'cubePosition', label: 'ViewCube', def: { corner: 'top-right', x: '12', y: 12 } },
+  { key: 'fpsPosition', label: 'Đồng hồ FPS', def: { corner: 'bottom-right', x: '28 / 18', y: 60 } },
+  { key: 'axesPosition', label: 'Hệ trục XYZ', def: { corner: 'bottom-left', x: '16', y: 10 } },
+];
+
+const MEASURE_UNITS: { value: MeasureUnit; label: string }[] = [
+  { value: 'm', label: 'm (mét)' },
+  { value: 'cm', label: 'cm' },
+  { value: 'mm', label: 'mm' },
+  { value: 'ft', label: 'ft (feet)' },
+  { value: 'in', label: 'in (inch)' },
+];
+const MEASURE_PRECISIONS: MeasurePrecision[] = ['Auto', 0, 1, 2, 3, 4];
+
+const cornerLabel = (c: OverlayCorner) => CORNERS.find(o => o.value === c)?.label ?? c;
 
 interface SettingsPanelProps {
   options: DisplayOptions;
   onOptionsChange: (options: DisplayOptions) => void;
+  /** đơn vị / làm tròn của công cụ đo (dùng chung state với thanh phụ Measure) */
+  measureUnit: MeasureUnit;
+  onMeasureUnitChange: (unit: MeasureUnit) => void;
+  measurePrecision: MeasurePrecision;
+  onMeasurePrecisionChange: (p: MeasurePrecision) => void;
 }
 
-export const SettingsPanel: React.FC<SettingsPanelProps> = ({ options, onOptionsChange }) => {
-  const toggle = (key: keyof Omit<DisplayOptions, 'contrast'>) => {
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  options,
+  onOptionsChange,
+  measureUnit,
+  onMeasureUnitChange,
+  measurePrecision,
+  onMeasurePrecisionChange,
+}) => {
+  const toggle = (key: BoolKey) => {
     onOptionsChange({ ...options, [key]: !options[key] });
   };
+  const setPosition = (key: PositionKey, patch: Partial<OverlayPosition>) => {
+    const next: OverlayPosition = { ...options[key], ...patch };
+    // bỏ hẳn trường rỗng để package dùng mặc định
+    (Object.keys(next) as (keyof OverlayPosition)[]).forEach(k => { if (next[k] === undefined) delete next[k]; });
+    onOptionsChange({ ...options, [key]: next });
+  };
+  const numOrUndef = (v: string) => (v.trim() === '' || !Number.isFinite(Number(v)) ? undefined : Number(v));
+  const sel = options.selectionStyle;
+  const setSel = (patch: Partial<typeof sel>) => onOptionsChange({ ...options, selectionStyle: { ...sel, ...patch } });
 
   return (
     <div className="panel-content">
@@ -108,6 +159,143 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ options, onOptions
               </button>
             </div>
           </label>
+        </div>
+      </div>
+
+      <div className="panel-section">
+        <div className="section-title">
+          <span>ĐO ĐẠC (MEASURE)</span>
+        </div>
+
+        <div className="slider-control-group">
+          <div className="overlay-pos-grid">
+            <label className="overlay-pos-field">
+              <span>Đơn vị</span>
+              <select
+                className="panel-select"
+                value={measureUnit}
+                onChange={e => onMeasureUnitChange(e.target.value as MeasureUnit)}
+              >
+                {MEASURE_UNITS.map(u => <option key={u.value} value={u.value}>{u.label}</option>)}
+              </select>
+            </label>
+            <label className="overlay-pos-field">
+              <span>Làm tròn (số lẻ)</span>
+              <select
+                className="panel-select"
+                value={String(measurePrecision)}
+                onChange={e => {
+                  const v = e.target.value;
+                  onMeasurePrecisionChange(v === 'Auto' ? 'Auto' : (Number(v) as MeasurePrecision));
+                }}
+              >
+                {MEASURE_PRECISIONS.map(p => (
+                  <option key={String(p)} value={String(p)}>{p === 'Auto' ? 'Auto' : `${p} chữ số`}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <span className="slider-hint">Áp cho mọi số đo đang có và số đo mới</span>
+        </div>
+      </div>
+
+      <div className="panel-section">
+        <div className="section-title">
+          <span>VỊ TRÍ LỚP PHỦ (CUBE · FPS · TRỤC)</span>
+        </div>
+
+        <div className="setting-rows-group">
+          {POSITION_ROWS.map(row => {
+            const pos = options[row.key];
+            return (
+              <div key={row.key} className="slider-control-group">
+                <div className="slider-header">
+                  <span className="control-label">{row.label}</span>
+                  <button
+                    className="slider-reset-btn"
+                    onClick={() => onOptionsChange({ ...options, [row.key]: {} })}
+                    title="Về vị trí mặc định"
+                  >
+                    Mặc định
+                  </button>
+                </div>
+                <div className="overlay-pos-grid">
+                  <label className="overlay-pos-field overlay-pos-corner">
+                    <span>Góc</span>
+                    <select
+                      className="panel-select"
+                      value={pos.corner ?? ''}
+                      onChange={e => setPosition(row.key, { corner: (e.target.value || undefined) as OverlayCorner | undefined })}
+                    >
+                      <option value="">Mặc định ({cornerLabel(row.def.corner)})</option>
+                      {CORNERS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="overlay-pos-field">
+                    <span>X (px)</span>
+                    <input
+                      type="number"
+                      className="panel-select"
+                      placeholder={row.def.x}
+                      value={pos.x ?? ''}
+                      onChange={e => setPosition(row.key, { x: numOrUndef(e.target.value) })}
+                    />
+                  </label>
+                  <label className="overlay-pos-field">
+                    <span>Y (px)</span>
+                    <input
+                      type="number"
+                      className="panel-select"
+                      placeholder={String(row.def.y)}
+                      value={pos.y ?? ''}
+                      onChange={e => setPosition(row.key, { y: numOrUndef(e.target.value) })}
+                    />
+                  </label>
+                </div>
+              </div>
+            );
+          })}
+          <span className="slider-hint">X: cách cạnh trái/phải, Y: cách cạnh trên/dưới (theo góc). Ô trống = mặc định.</span>
+        </div>
+      </div>
+
+      <div className="panel-section">
+        <div className="section-title">
+          <span>MÀU CHỌN ĐỐI TƯỢNG (SELECTION)</span>
+        </div>
+
+        <div className="slider-control-group">
+          <label className="setting-toggle-row">
+            <span className="control-label">Màu phủ (fill)</span>
+            <input type="color" className="overlay-color-input" value={sel.fillColor} onChange={e => setSel({ fillColor: e.target.value })} />
+          </label>
+          <div className="slider-header">
+            <span className="control-label">Độ đục phủ:</span>
+            <span className="slider-value">{sel.fillOpacity.toFixed(2)}</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={sel.fillOpacity}
+            className="panel-range-slider"
+            onChange={e => setSel({ fillOpacity: Number(e.target.value) })}
+          />
+          <label className="setting-toggle-row">
+            <span className="control-label">Màu viền (edge)</span>
+            <input type="color" className="overlay-color-input" value={sel.edgeColor} onChange={e => setSel({ edgeColor: e.target.value })} />
+          </label>
+          <div className="slider-footer">
+            <span className="slider-hint">Chọn một đối tượng để xem; độ đục 0 = chỉ còn viền</span>
+            <button
+              className="slider-reset-btn"
+              onClick={() => onOptionsChange({ ...options, selectionStyle: DEFAULT_DEMO_SELECTION_STYLE })}
+              title="Về màu cam mặc định"
+            >
+              Mặc định
+            </button>
+          </div>
         </div>
       </div>
 
