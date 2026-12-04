@@ -586,6 +586,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   const base = slice?.base ?? 0;
   const texts: TextItem[] = [];
   const images: ImageItem[] = [];
+  /** model 3D (không phải bản vẽ): chú thích nhỏ (chữ level, ký hiệu lưới) phóng theo tỉ lệ in — xem scaleAnn3D. Bản vẽ (sheet/plan) KHÔNG phóng:
+   *  instance trang giấy (khung tên, nhãn view) cũng không có view nên trước đây bị phóng ×100, camera fit theo chữ -> bản vẽ thu thành một chấm. */
+  const ann3D = !model.sheet && !model.plan;
 
   // Ước tính kích thước mô hình để scale độ lệch dz cho IfcSite và ngưỡng lọc cạnh siêu nhỏ theo tỉ lệ model
   const scale = modelScale(instances, unitMM);
@@ -767,7 +770,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         }
         if (sh.text) {   // chữ: đưa ra danh sách riêng (dựng bằng texture canvas ở main thread)
           const rawM = sh.textM ? (view ? annMatrix(view, sh.textM) : sh.textM) : Mann;
-          const e = (!view && !sh.text.abs && sh.text.h < 0.2 ? scaleAnn3D(rawM) : rawM).elements, [x, y] = sh.verts;
+          const e = (ann3D && !view && !sh.text.abs && sh.text.h < 0.2 ? scaleAnn3D(rawM) : rawM).elements, [x, y] = sh.verts;
           const c = Math.cos(sh.text.rot), sn = Math.sin(sh.text.rot);   // trục chữ local (c, sn) và (−sn, c), rồi qua ma trận instance
           const ax = new THREE.Vector3(e[0] * c + e[4] * sn, e[1] * c + e[5] * sn, e[2] * c + e[6] * sn);
           const ay = new THREE.Vector3(-e[0] * sn + e[4] * c, -e[1] * sn + e[5] * c, -e[2] * sn + e[6] * c);
@@ -791,7 +794,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (sh.line) {   // đường gấp khúc: các đoạn nối tiếp giữa điểm k và k+1, áp ma trận instance
           const w = buckets.wire, vv = sh.verts;
           let Ml = view && isPaperSized(sh) ? Mann : M;
-          if (!view && ins.name === 'Grid' && sh.circle && sh.circle.r < 0.05) Ml = scaleAnn3D(Ml);
+          if (ann3D && !view && ins.name === 'Grid' && sh.circle && sh.circle.r < 0.05) Ml = scaleAnn3D(Ml);
           let gridLine = false, leader = false;
           if (view?.plan && Ml === M && planBounds) {
             // Đường lưới của mặt bằng: toạ độ local đã là toạ độ mô hình tuyệt đối nhưng instance mang ma trận bậy (dời 180.6, −52.2, 7.1 và lật) -> văng ra ngoài
@@ -940,7 +943,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           dz = Math.min(offsetUnit, maxOffset);
         }
         let Ms = M;
-        if (!view && ins.name === 'Grid' && sh.verts.length <= 60) {
+        if (ann3D && !view && ins.name === 'Grid' && sh.verts.length <= 60) {
           let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
           for (let k = 0; k + 2 < sh.verts.length; k += 3) {
             const vx = sh.verts[k], vy = sh.verts[k + 1], vz = sh.verts[k + 2];
