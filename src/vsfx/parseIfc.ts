@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { views, scanTransforms, lastLE, scanExtents, scanSourceRecords } from './scan';
 import { detectUnitMM, inferUnitMM } from './units';
+import { isPanel } from './meshData';
 import type { InsertParams, Instance, Part, Shell, VsfxModel } from './types';
 
 export interface IfcNode {
@@ -117,6 +118,8 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
   // Mỗi header -> một "phần" gồm các shell đứng sau nó (tới header/node kế tiếp).
   const isSub = (n: string) => n === '' || n.endsWith('::IfcShapeRepresentation');
   const top: TopEntity[] = [];
+  /** part có độ đục node gần 0 -> độ đục gốc (để trả lại khi part không có tấm kính nào, xem dưới) */
+  const weakAlpha = new Map<Part, number>();
   let si = 0;
   for (let i = 0; i < ents.length; i++) {
     const e = ents[i], ni = nodeAt(e.p);
@@ -132,7 +135,11 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     if (isGlass) part.opacity = 0.35;
     else {
       const nodeAlpha = ifcNodeOpacity(raw, e.p);
-      if (nodeAlpha !== undefined) part.opacity = nodeAlpha;
+      // Alpha gần 0 (5/255 — gặp ở Snowdon Towers, file_3, file_18, factory): vẽ đúng giá trị thì mặt gần như vô hình, chỉ còn cạnh;
+      // vật liệu áp cho CẢ entity (lan can: tấm kính + trụ + tay vịn) nên cả lan can chỉ còn nét. -> nâng lên độ đục kính thường (0.35):
+      // vẫn trong suốt, các lớp chồng nhau cho màu đậm hơn kính một chút.
+      if (nodeAlpha !== undefined && nodeAlpha > 0 && nodeAlpha < MIN_NODE_ALPHA) { part.opacity = 0.35; weakAlpha.set(part, nodeAlpha); }
+      else if (nodeAlpha !== undefined) part.opacity = nodeAlpha;
     }
     for (let k = si; k < shells.length && shells[k].off < bound; k++) part.shells.push(shells[k]);
     const parent = top[top.length - 1];
@@ -210,6 +217,16 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
   }
   const ext = pre?.ext ?? scanExtents(raw);
   const unitMM = (pre?.unitMM !== undefined ? pre.unitMM : detectUnitMM(raw)) ?? inferUnitMM(ext);
+  // Part alpha gần 0:
+  //  - không có tấm kính nào VÀ màu không phải màu kính (khối mỏng 20 mm trắng/đỏ ở file_3: đèn / miệng gió…): giữ nguyên độ đục gốc như trước;
+  //  - có cả tấm kính lẫn thanh (lan can Snowdon Towers: kính + trụ + tay vịn): đậm hơn kính một chút (0.5);
+  //  - còn lại (IfcPlate, kính mặt dựng, khối kính / dải kính hẹp màu xanh 94b0cd): kính thường 0.35 (đã đặt ở trên).
+  for (const [pt, a] of weakAlpha) {
+    const solid = pt.shells.filter(sh => !sh.line && !sh.text), panels = solid.filter(sh => isPanel(sh, unitMM)).length;
+    const tint = (pt.color & 255) > ((pt.color >> 16) & 255) + 40;   // màu kính: xanh rõ (B > R + 40), như isGlass
+    if (!panels && !tint) pt.opacity = a;
+    else if (panels && panels < solid.length) pt.opacity = WEAK_ALPHA_MIXED;
+  }
   resolveBlockMatrices(ext, instances, blocks, unitMM);
   assignDbHandles(ext, instances, unitMM);
   return {
@@ -217,6 +234,11 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     inserts: defs.size, skipped, unitMM,
   };
 }
+
+/** Dưới mức này (≈ 12/255) độ đục đọc từ node coi như không dùng được để vẽ; ô kính alpha 0x18 (0.094) của mp.vsfx vẫn giữ nguyên. */
+const MIN_NODE_ALPHA = 0.05;
+/** độ đục thay cho alpha gần 0 khi part gồm cả tấm kính lẫn thanh đặc (lan can kính): đậm hơn kính thường (0.35) một chút */
+const WEAK_ALPHA_MIXED = 0.5;
 
 /** Đọc AcCmTransparency (`0c 02 00 00 00 ?? ... 00 c0 <alpha> 00 00 02 00`) của node đứng ngay trước header entity (`e.p - 148`).
  *  Byte +34 thay đổi theo bản ghi (không phải dấu nhận dạng): trước đây bắt buộc 0x74 nên bỏ sót, vd ô kính trên cửa chớp

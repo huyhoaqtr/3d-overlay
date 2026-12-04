@@ -319,6 +319,38 @@ export function framedPanes(part: { shells: Shell[]; color?: number }, unitMM: n
   return out;
 }
 
+/** Shell dạng TẤM mỏng (lá kính): đo theo hệ trục của mặt lớn nhất — pháp tuyến n, cạnh đầu u, w = n × u — nên tấm đặt nghiêng vẫn đúng,
+ *  còn thanh chéo (tay vịn cầu thang 25×25 mm: hộp AABB phình thành 25×1754×2794) không bị nhận nhầm vì một chiều trong mặt chỉ 25 mm.
+ *  Tấm: dày ≤ 30 mm, hai chiều trong mặt ≥ 200 mm (hoặc hệ mét bị fallback unitMM = 1: dày ≤ 0.05, rộng ≥ 0.2 và ≥ 8 × dày). */
+export function isPanel(sh: Shell, unitMM = 1): boolean {
+  const v = sh.verts, f = sh.faces;
+  let best = 0, nx = 0, ny = 0, nz = 0, ux = 0, uy = 0, uz = 0;
+  for (let k = 0; k < f.length; ) {
+    const n = Math.abs(f[k]);
+    if (f[k] > 0 && n >= 3) {
+      const i0 = f[k + 1] * 3, i1 = f[k + 2] * 3, i2 = f[k + 3] * 3;
+      const ax = v[i1] - v[i0], ay = v[i1 + 1] - v[i0 + 1], az = v[i1 + 2] - v[i0 + 2];
+      const bx = v[i2] - v[i0], by = v[i2 + 1] - v[i0 + 1], bz = v[i2 + 2] - v[i0 + 2];
+      const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+      const area = cx * cx + cy * cy + cz * cz;
+      if (area > best) { best = area; nx = cx; ny = cy; nz = cz; ux = ax; uy = ay; uz = az; }
+    }
+    k += 1 + n;
+  }
+  if (!best) return false;
+  const ni = 1 / Math.sqrt(best), ul = Math.hypot(ux, uy, uz);
+  if (!ul) return false;
+  nx *= ni; ny *= ni; nz *= ni; ux /= ul; uy /= ul; uz /= ul;
+  const wx = ny * uz - nz * uy, wy = nz * ux - nx * uz, wz = nx * uy - ny * ux;
+  const span = (dx: number, dy: number, dz: number) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < v.length; k += 3) { const d = v[k] * dx + v[k + 1] * dy + v[k + 2] * dz; if (d < lo) lo = d; if (d > hi) hi = d; }
+    return (hi - lo) * unitMM;
+  };
+  const t = span(nx, ny, nz), s = Math.min(span(ux, uy, uz), span(wx, wy, wz));
+  return (t <= 30 && s >= 200) || (unitMM === 1 && t <= 0.05 && s >= 0.2 && s >= t * 8);
+}
+
 export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
   const r = color >> 16 & 255, g = color >> 8 & 255, b = color & 255;
   // xanh rõ (B > R + 40), hoặc kính nhạt ngả cyan (G >= B > R: fbffff của mặt bàn kính #110 trong file_13, dae3e0 — loại xám/trắng lạnh B > G > R như bồn tắm dde1e5 hay khung nhôm e6e9eb ở revit.vsfx)
