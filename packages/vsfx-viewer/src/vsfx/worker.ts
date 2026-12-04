@@ -7,7 +7,7 @@ import { parseRaw, summarize } from './parse';
 import { parseIfc } from './parseIfc';
 import { parseTv } from './parseTv';
 import { looksLikeNwd, parseNwd } from './parseNwd';
-import { scanShells } from './scan';
+import { scanImages, scanShells } from './scan';
 import { isLowMemoryDevice } from './device';
 import { computeModelOrigin, concatMeshData, entityIds, meshDataTransferables } from './meshData';
 import { buildMeshDataInstanced, buildProtos, findPrototypes, sharedBuildOptions } from './instancing';
@@ -80,7 +80,9 @@ async function parseParallel(raw: Uint8Array): Promise<VsfxModel | null> {
   const [tx, xm, rc, mt] = res;
   if (!tx.shells || !xm.xfs || !rc.recs || !mt.materials || !mt.matUse) return null;
   if (mt.nodes && mt.nodes.length) return null;   // có marker IFC ngoài 48 MB đầu mà dò nhanh bỏ sót: để parseRaw tuần tự quyết định nhánh
-  return parseTv(raw, [...shells, ...tx.shells].sort((a, b) => a.off - b.off), {
+  // cùng điều kiện với parseRaw: file không có mặt 3D (sheet chú giải 111_sheet_01) -> vẫn tìm ảnh dù ít chữ (worker phụ chỉ quét ảnh khi ≥ 50 chữ)
+  const extra = !shells.length && !tx.shells.some(s => s.image) ? scanImages(raw) : [];
+  return parseTv(raw, [...shells, ...tx.shells, ...extra].sort((a, b) => a.off - b.off), {
     recs: rc.recs, elements: rc.elements, colors: rc.colors, elementNames: xm.elementNames, xfs: rehydrateXfs(xm.xfs), unitMM: xm.unitMM,
     materials: mt.materials, opacity: mt.opacity, matUse: mt.matUse,
   });

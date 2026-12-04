@@ -505,7 +505,8 @@ export class SceneModel {
       tex.needsUpdate = true;
       const mat = new THREE.MeshBasicMaterial({ map: tex, depthWrite: false, side: THREE.DoubleSide });
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
-      mesh.renderOrder = 1;
+      // vẽ TRƯỚC đường / chữ (ảnh không ghi depth): nét chú thích nằm trên ảnh vẫn hiện, như ODA (111_sheet_01: cung dẫn đỏ đi qua ảnh chú giải)
+      mesh.renderOrder = -1;
       mesh.raycast = () => {};
       const ax = new THREE.Vector3(...im.ax), ay = new THREE.Vector3(...im.ay);
       const az = new THREE.Vector3().crossVectors(ax, ay).normalize();
@@ -545,10 +546,13 @@ export class SceneModel {
       mesh.renderOrder = 2;
       mesh.raycast = () => {};
       // phẳng 1×1, tâm ở giữa -> đổi về góc dưới-trái: rộng w/PX em, cao 1.5 em; đường cơ sở cách đáy 0.35 em (1.5 − 1.15)
-      const W = (w / PX) * em, H = 1.5 * em;
+      const H = 1.5 * em;
+      // đoạn chữ liền sau cùng dòng (fitTextRuns): ép ngang phần chữ (không tính lề 4 px) để không đè lên đoạn kế tiếp
+      const ink = ((w - 8) / PX) * em, sx = t.maxWidth && ink > t.maxWidth ? t.maxWidth / ink : 1;
+      const W = (w / PX) * em * sx;
       const ax = new THREE.Vector3(...t.ax), ay = new THREE.Vector3(...t.ay), az = new THREE.Vector3().crossVectors(ax, ay);
       const o = new THREE.Vector3(...t.origin)
-        .addScaledVector(ax, -4 / PX * em).addScaledVector(ay, -0.35 * em)   // góc dưới-trái của canvas
+        .addScaledVector(ax, -4 / PX * em * sx).addScaledVector(ay, -0.35 * em)   // góc dưới-trái của canvas
         .addScaledVector(ax, W / 2).addScaledVector(ay, H / 2);              // tâm mặt phẳng
       mesh.matrix.makeBasis(ax.multiplyScalar(W), ay.multiplyScalar(H), az).setPosition(o);
       this.textures.push(tex);

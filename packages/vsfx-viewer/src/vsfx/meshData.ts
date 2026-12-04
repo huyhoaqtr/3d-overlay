@@ -1191,6 +1191,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     };
   });
   if (quantEdges) for (const c of chunks) if (c.kind !== 'wire') quantizeChunk(c);
+  if (model.sheet || model.plan) fitTextRuns(texts);
   return { chunks, entities, handles, texts, images, sheet: !!model.sheet, plan: !!model.plan, unselectable, origin: origin ? [ox, oy, oz] : undefined };
 }
 
@@ -1271,4 +1272,27 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
  *  (đỉnh 2 × kích thước lưới) — dùng cho thiết bị ít RAM. Hiển thị giống hệt: mỗi chunk có bảng range riêng, entity trải trên nhiều chunk đã được hỗ trợ. */
 export function concatMeshData(parts: MeshData[], entities: string[], handles: string[], unselectable?: number[], origin?: Vec3): MeshData {
   return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: parts.flatMap(d => d.texts), images: parts.flatMap(d => d.images), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
+}
+
+/* Một dòng chữ Revit bị tách thành nhiều đoạn liền nhau (đổi font giữa dòng, vd 111_sheet_00: "あい設計" + "}" + "枠を追加" + "(A1"…): vị trí đầu mỗi đoạn
+ * là bề rộng THẬT của đoạn trước theo font Revit. Font canvas (Arial/CJK) rộng hơn -> các đoạn chồng lên nhau. Giới hạn bề rộng mỗi đoạn bằng khoảng
+ * tới đoạn kế tiếp trên cùng dòng (cùng entity, cùng hướng, cùng cao, cùng đường cơ sở); buildScene ép ngang khi chữ vẽ ra rộng hơn. */
+function fitTextRuns(texts: TextItem[]) {
+  const byEnt = new Map<number, TextItem[]>();
+  for (const t of texts) { const l = byEnt.get(t.entity); if (l) l.push(t); else byEnt.set(t.entity, [t]); }
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  for (const list of byEnt.values()) {
+    if (list.length < 2) continue;
+    for (const t of list) {
+      let best = Infinity;
+      for (const u of list) {
+        if (u === t || Math.abs(u.height - t.height) > 1e-3 * t.height || dot(u.ax, t.ax) < 0.9999) continue;
+        const d: Vec3 = [u.origin[0] - t.origin[0], u.origin[1] - t.origin[1], u.origin[2] - t.origin[2]];
+        if (Math.abs(dot(d, t.ay)) > 0.1 * t.height) continue;
+        const along = dot(d, t.ax);
+        if (along > 1e-9 && along < best) best = along;
+      }
+      if (best < 60 * t.height) t.maxWidth = best;
+    }
+  }
 }

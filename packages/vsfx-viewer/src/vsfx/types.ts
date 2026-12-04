@@ -188,6 +188,8 @@ export interface TextItem {
   ay: Vec3;
   /** chiều cao chữ theo đơn vị file */
   height: number;
+  /** bề rộng tối đa (đơn vị file): đoạn chữ kế tiếp cùng dòng bắt đầu ở đây — chữ vẽ ra rộng hơn thì ép ngang cho vừa */
+  maxWidth?: number;
 }
 
 /** Ảnh bitmap của file bản vẽ đã quy về toạ độ world của file: gốc (góc dưới-trái) + hai vector bao trọn chiều rộng / chiều cao ảnh. */

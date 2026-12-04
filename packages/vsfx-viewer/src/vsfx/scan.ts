@@ -207,6 +207,52 @@ export function scanCircles(raw: Uint8Array): Shell[] {
   return out;
 }
 
+/* Cung tròn qua 3 điểm (đường dẫn chú thích màu đỏ của sheet 111_sheet_01, 2 cái):
+ *   03 00 00 00 01 00 00 00 00 | 0C 00 00 00 00 01 | điểm đầu, điểm giữa, điểm cuối (9 × f64) | 00×5 | 0C 00 00 00 00 | tâm (3 × f64) | bán kính (f64)
+ * Phần sau là vòng tròn nhỏ (r ≈ 0.00066 ft) đánh dấu điểm đầu cung. Trả về 2 đường gấp khúc (cung 32 đoạn + vòng tròn). Suy luận từ 1 file, chưa có spec. */
+export function scanArcs(raw: Uint8Array): Shell[] {
+  const L = raw.length, { f64 } = views(raw), out: Shell[] = [];
+  const SIG = [3, 0, 0, 0, 1, 0, 0, 0, 0, 0x0c, 0, 0, 0, 0, 1];
+  outer: for (let o = 0; o + 15 + 72 <= L; o++) {
+    for (let k = 0; k < SIG.length; k++) if (raw[o + k] !== SIG[k]) continue outer;
+    const b = o + 15, P = Array.from({ length: 9 }, (_, i) => f64(b + i * 8));
+    if (!P.every(x => Number.isFinite(x) && Math.abs(x) < 1e5) || P[2] !== P[5] || P[2] !== P[8]) continue;
+    // tâm đường tròn ngoại tiếp 3 điểm (mặt phẳng XY)
+    const [ax, ay, bx, by, cx, cy] = [P[0], P[1], P[3], P[4], P[6], P[7]];
+    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    const span = Math.hypot(cx - ax, cy - ay);
+    if (!(Math.abs(d) > 1e-12 * Math.max(1, span * span)) || span < 1e-6) continue;
+    const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d, uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+    const r = Math.hypot(ax - ux, ay - uy);
+    if (!(r > 0 && r < 1e5)) continue;
+    const ang = (x: number, y: number) => Math.atan2(y - uy, x - ux);
+    const t0 = ang(ax, ay), TAU = 2 * Math.PI;
+    const norm = (t: number) => ((t - t0) % TAU + TAU) % TAU;
+    let sweep = norm(ang(cx, cy));
+    if (norm(ang(bx, by)) > sweep) sweep -= TAU;   // điểm giữa không nằm trên chiều dương -> đi chiều âm
+    const SEG = 32, v = new Float64Array((SEG + 1) * 3);
+    for (let i = 0; i <= SEG; i++) {
+      const t = t0 + (sweep * i) / SEG;
+      v[i * 3] = ux + r * Math.cos(t); v[i * 3 + 1] = uy + r * Math.sin(t); v[i * 3 + 2] = P[2];
+    }
+    out.push({ off: b, end: b + 72, verts: v, faces: new Int32Array(0), faceColors: null, line: true });
+    // vòng tròn nhỏ ở điểm đầu
+    const q = b + 72 + 5;
+    if (q + 32 <= L && raw[q] === 0x0c && !raw[q + 1] && !raw[q + 2] && !raw[q + 3] && !raw[q + 4]) {
+      const ccx = f64(q + 5), ccy = f64(q + 13), ccz = f64(q + 21), rr = f64(q + 29);
+      if ([ccx, ccy, ccz, rr].every(Number.isFinite) && rr > 0 && rr < r) {
+        const c = new Float64Array((SEG + 1) * 3);
+        for (let i = 0; i <= SEG; i++) { const t = (i / SEG) * TAU; c[i * 3] = ccx + rr * Math.cos(t); c[i * 3 + 1] = ccy + rr * Math.sin(t); c[i * 3 + 2] = ccz; }
+        out.push({ off: q + 5, end: q + 37, verts: c, faces: new Int32Array(0), faceColors: null, line: true, circle: { c: [ccx, ccy, ccz], r: rr } });
+        o = q + 36; continue;
+      }
+    }
+    o = b + 71;
+  }
+  return out;
+}
+
 /* Ảnh bitmap nhúng (file bản vẽ: logo Autodesk trong khung tên của sheet3.vsfx, 2026-12-01). Suy ra từ dữ liệu, đối chiếu với ảnh gốc:
  *  - DỮ LIỆU ĐIỂM ẢNH: `u32 rộng | u32 cao | u32 4 | u64 N | N byte` — BGR 24-bit KHÔNG nén, mỗi hàng căn 4 byte (stride = (rộng·3 + 3) & ~3,
  *    N = stride · cao), hàng đầu tiên là hàng DƯỚI CÙNG (kiểu BMP). sheet3: 1063 × 206, N = 657 552. Không có chữ ký PNG/JPEG hay zlib.
@@ -217,14 +263,24 @@ export function scanCircles(raw: Uint8Array): Shell[] {
  *    ma trận chéo (0.2909, 0.0563, 0.0162) → ảnh 0.2909 × 0.0563 ft (tỉ lệ 5.17 ≈ 1063/206), nằm gọn trong ô logo của khung tên.
  *    school_sheet_1 có cùng ảnh 1063 × 206 nhưng mục của phần tử không có ma trận (flag 00 rồi sang bản ghi kế) -> `placed = false`, parseTv đặt theo ô logo của khung tên.
  *  world = Σ vᵢ · hàngᵢ + tịnh tiến. Trả về giả-shell: verts = 4 góc đã nhân ma trận riêng; `image` giữ điểm ảnh. Chỉ gọi cho file bản vẽ. */
+/** BGRA (4 byte / điểm) -> BGR hàng căn 4 byte như ảnh 24-bit; bỏ kênh alpha (ảnh mẫu đục hoàn toàn). */
+function bgraToBgr(raw: Uint8Array, data: number, w: number, h: number, stride: number): Uint8Array {
+  const out = new Uint8Array(stride * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0, s = data + y * w * 4, d = y * stride; x < w; x++, s += 4, d += 3) { out[d] = raw[s]; out[d + 1] = raw[s + 1]; out[d + 2] = raw[s + 2]; }
+  return out;
+}
+
 export function scanImages(raw: Uint8Array): Shell[] {
   const L = raw.length, { f64, u32 } = views(raw), out: Shell[] = [];
   for (let q = 0; q + 20 < L; q++) {
     if (raw[q + 8] !== 4 || raw[q + 9] || raw[q + 10] || raw[q + 11]) continue;
     const w = u32(q), h = u32(q + 4);
     if (w < 8 || h < 8 || w > 16384 || h > 16384) continue;
-    const stride = (w * 3 + 3) & ~3, n = stride * h;
-    if (u32(q + 12) !== n || u32(q + 16) !== 0) continue;
+    const stride = (w * 3 + 3) & ~3;
+    // 24-bit BGR (hàng căn 4 byte; sheet3, school_sheet_1) hoặc 32-bit BGRA (111_sheet_01: khung chú giải tường 726×723 xuất thành ảnh)
+    const nb = u32(q + 12), bgra = nb === w * h * 4 && nb !== stride * h, n = bgra ? nb : stride * h;
+    if (nb !== n || u32(q + 16) !== 0) continue;
     const data = q + 20;
     if (data + n > L) continue;
     // thực thể: cặp (rộng, cao) f64 nằm xa khối dữ liệu (cặp thứ nhất nằm ngay trước khối dữ liệu)
@@ -238,16 +294,30 @@ export function scanImages(raw: Uint8Array): Shell[] {
       p = x; break;
     }
     if (p < 0) continue;
-    const O = [f64(p - 72), f64(p - 64), f64(p - 56)], U = [f64(p - 48), f64(p - 40), f64(p - 32)], V = [f64(p - 24), f64(p - 16), f64(p - 8)];
+    let O = [f64(p - 72), f64(p - 64), f64(p - 56)], U = [f64(p - 48), f64(p - 40), f64(p - 32)], V = [f64(p - 24), f64(p - 16), f64(p - 8)];
     if (![...O, ...U, ...V].every(Number.isFinite)) continue;
+    let own = false;   // gốc + 2 cạnh ảnh ghi sẵn toạ độ giấy (không cần ma trận phần tử)
+    if (O.every(x => x === 0) && U[0] === 1 && !U[1] && !U[2] && !V[0] && V[1] === 1 && !V[2]) {
+      // Ảnh 32-bit của view chú giải (111_sheet_01): 3 vector trên chỉ là hình vuông đơn vị (UV); toạ độ giấy thật nằm trước đó ~300 byte:
+      // gốc O, cạnh U (rộng), cạnh V (cao) — 9 f64 liền nhau, |U| / |V| = rộng / cao điểm ảnh, U ⟂ V.
+      const len = (a: number[]) => Math.hypot(a[0], a[1], a[2]);
+      for (let x = p - 80; x > p - 700 && x >= 0; x--) {
+        const o = [f64(x), f64(x + 8), f64(x + 16)], u = [f64(x + 24), f64(x + 32), f64(x + 40)], v = [f64(x + 48), f64(x + 56), f64(x + 64)];
+        if (![...o, ...u, ...v].every(n => Number.isFinite(n) && Math.abs(n) < 1e6)) continue;
+        const lu = len(u), lv = len(v);
+        if (!(lu > 1e-6 && lv > 1e-6) || Math.abs(lu - 1) < 1e-9 || Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) > 1e-6 * lu * lv) continue;
+        if (Math.abs((lu / lv) / (w / h) - 1) > 0.01) continue;
+        O = o; U = u; V = v; own = true; break;
+      }
+    }
     // phần tử chứa thực thể: bản ghi (40|50 00 11) gần nhất phía trước, handle = u32 sau `0C 02 00 00 00`
     let rec = -1;
     for (let x = p - 4; x > p - 700 && x > 0; x--) if ((raw[x] === 0x40 || raw[x] === 0x50) && !raw[x + 1] && raw[x + 2] === 0x11) { rec = x; break; }
     let H = -1;
     if (rec >= 0) for (let x = rec; x < p; x++) if (raw[x] === 0x0c && raw[x + 1] === 2 && !raw[x + 2] && !raw[x + 3] && !raw[x + 4]) { H = u32(x + 5); break; }
     // ma trận riêng của phần tử H trong danh sách con của cha
-    let T = [0, 0, 0], R = [1, 0, 0, 0, 1, 0, 0, 0, 1], placed = false;
-    if (H >= 0) {
+    let T = [0, 0, 0], R = [1, 0, 0, 0, 1, 0, 0, 0, 1], placed = own;
+    if (H >= 0 && !own) {
       for (let x = 0; x + 40 < L; x++) {
         if (raw[x] !== 0x12 || raw[x + 5] !== 8 || raw[x + 1] || raw[x + 2] || raw[x + 3] || raw[x + 4] || raw[x + 6] || raw[x + 7] || raw[x + 8] || raw[x + 9]) continue;
         if (u32(x + 10) !== H || u32(x + 14) !== 0) continue;
@@ -266,7 +336,7 @@ export function scanImages(raw: Uint8Array): Shell[] {
       return [0, 1, 2].map(j => v[0] * R[j] + v[1] * R[3 + j] + v[2] * R[6 + j] + T[j]);
     };
     const verts = new Float64Array([...at(0, 0), ...at(1, 0), ...at(1, 1), ...at(0, 1)]);
-    out.push({ off: p, end: p + 16, verts, faces: new Int32Array(0), faceColors: null, image: { w, h, placed, stride, bgr: raw.slice(data, data + n) } });
+    out.push({ off: p, end: p + 16, verts, faces: new Int32Array(0), faceColors: null, image: { w, h, placed, stride, bgr: bgra ? bgraToBgr(raw, data, w, h, stride) : raw.slice(data, data + n) } });
     q = data + n - 1;
   }
   return out;

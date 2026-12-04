@@ -189,6 +189,10 @@ export function scanColors(raw: Uint8Array): { o: number; c: number }[] {
       // Header kế thừa / màu 0: không đổi màu hiện tại. (Màu diffuse vật liệu làm dự phòng
       // khiến cây bị tô be, khác ảnh tham chiếu -> không dùng.)
       if (!(raw[q + 4] & 0x40) && c !== 0) colors.push({ o: q, c });
+    } else if (raw[q] === 0x0d && raw[q + 1] === 0x06 && !raw[q + 2] && !raw[q + 3] && raw[q + 4] === 0x4b && raw[q + 5] === 0x04 && !raw[q + 6] && raw[q + 10] === 0xc2) {
+      // Biến thể 0D 06 … 4B 04 00 | B G R C2 (chữ + đường dẫn chú thích màu đỏ của 111_sheet_01)
+      const c = (raw[q + 9] << 16) | (raw[q + 8] << 8) | raw[q + 7];
+      if (c !== 0) colors.push({ o: q, c });
     } else if (raw[q] === 0xff && raw[q + 1] === 0xff && raw[q + 2] === 0xff && raw[q + 3] === 0xff &&
                raw[q + 7] === 0xc2 && raw[q + 8] === 0xff) {
       const c = (raw[q + 6] << 16) | (raw[q + 5] << 8) | raw[q + 4];
@@ -498,7 +502,9 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   let built = build(tryArray);
   if (tryArray && built.sheet) built = build(false);
   const { live, sheet } = built;
-  const plan = !sheet && hasTitleBlock(live);
+  if (!sheet) fitViewOverlay(raw, live);
+  colorLeaderTexts(live);
+  const plan = !sheet && (hasTitleBlock(live) || isFlatDrawing(live));
   if (sheet || plan) placeLooseImages(live);   // plan: bản vẽ không có khung giấy riêng nhưng có khung tên (school_sheet_1)
   let views = sheet ? markViews(live) : undefined;
   // Sheet không có view mặt đứng đã hiệu chỉnh: chỉ ép viewport mặt bằng khi có view mặt bằng đã hiệu chỉnh (school_sheet_1: '01 - Entry Level').
@@ -839,6 +845,26 @@ function inheritLostMatrices(instances: Instance[]) {
 
 /* Nhận file BẢN VẼ khi không có khung giấy: có một instance chứa ≥ 15 dòng chữ, trong đó có chữ của khung tên Revit ("Scale", "Drawn by", "Checked by",
  * "Consultan"…). school_sheet_1.vsfx: 57 chữ khung tên trong một instance, 233 chữ cả file, khung giấy/khung tên không có đường nào (chỉ 100 đường toàn file). */
+/* Nhận file BẢN VẼ 2D thuần (không khung giấy, không khung tên): chỉ có đường / chữ / ảnh — không một mặt (shell) 3D nào — và mọi điểm
+ * (sau ma trận) nằm trên cùng một mặt phẳng Z. 111_sheet_00.vsfx: sheet "#00 リリースノート" chỉ gồm 2 bảng (44 đường + 136 chữ), bảng rộng/cao ≈ 3.8
+ * nên không qua được markPaperSpace -> trước đây hiển thị như mô hình 3D. */
+function isFlatDrawing(instances: Instance[]): boolean {
+  let z0 = Infinity, z1 = -Infinity, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, n = 0;
+  for (const ins of instances) {
+    const e = ins.M.elements;
+    for (const p of ins.parts) for (const sh of p.shells) {
+      if (!sh.line && !sh.text && !sh.image) return false;
+      for (let k = 0; k + 2 < sh.verts.length; k += 3) {
+        const vx = sh.verts[k], vy = sh.verts[k + 1], vz = sh.verts[k + 2];
+        const x = e[0] * vx + e[4] * vy + e[8] * vz + e[12], y = e[1] * vx + e[5] * vy + e[9] * vz + e[13], z = e[2] * vx + e[6] * vy + e[10] * vz + e[14];
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+        n++;
+      }
+    }
+  }
+  return n > 0 && z1 - z0 <= 1e-6 * Math.max(1, x1 - x0, y1 - y0);
+}
+
 function hasTitleBlock(instances: Instance[]): boolean {
   const WORDS = /^(Scale|Drawn by|Checked by|Consultan|Project|number|Issue Date|e-mail)$/;
   for (const ins of instances) {
@@ -847,4 +873,72 @@ function hasTitleBlock(instances: Instance[]): boolean {
     if (texts >= 15 && words >= 3) return true;
   }
   return false;
+}
+
+/* View chú giải đặt trên sheet (111_sheet_01: view "05_壁凡例", xuất thành 3 khối "_Back" / chính / "_Front"):
+ *  - khối chính = ảnh của view, đã ở toạ độ GIẤY (feet, x 0.613–0.736);
+ *  - khối "_Front" = lưới ô (12 đường, x 8.99–38.13, y 5.45–24.74) ở toạ độ CAMERA của view, không qua ma trận nào -> lệch ~20 lần, chú giải thành một chấm.
+ * Bản ghi view lưu 4 f64 liền nhau: cao, rộng, tâm X, tâm Y của cửa sổ camera (19.677, 34.982, 23.559, 15.093 — tâm = tâm bbox lưới).
+ * Đưa lưới về giấy giống ODA Viewer (hiệu chỉnh theo ảnh chụp ODA người dùng gửi, chưa có spec): tỉ lệ 1 / cao; mép trái lưới trùng mép trái
+ * ảnh, đường ngang qua tâm Y trùng mép trên ảnh. */
+function fitViewOverlay(raw: Uint8Array, instances: Instance[]) {
+  const rects: number[][] = [];
+  for (const ins of instances) for (const p of ins.parts) for (const sh of p.shells) {
+    if (!sh.image?.placed) continue;
+    const v = sh.verts, e = ins.M.elements, b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let k = 0; k + 2 < v.length; k += 3) {
+      const x = e[0] * v[k] + e[4] * v[k + 1] + e[12], y = e[1] * v[k] + e[5] * v[k + 1] + e[13];
+      b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+    }
+    rects.push(b);
+  }
+  if (rects.length !== 1) return;
+  const R = rects[0], rs = Math.max(R[2] - R[0], R[3] - R[1]);
+  // các instance chỉ gồm đường (identity), nằm XA ảnh (> 1 cỡ ảnh) — bỏ chú thích trên giấy cạnh ảnh (cung dẫn đỏ của scanArcs); cả nhóm phải lớn hơn hẳn ảnh
+  const grid: Instance[] = [], g = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const ins of instances) {
+    if (!ins.parts.length || ins.parts.some(p => p.shells.some(sh => !sh.line))) continue;
+    if (ins.M.elements.some((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) > 1e-9)) continue;
+    const b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of ins.parts) for (const sh of p.shells)
+      for (let k = 0; k + 2 < sh.verts.length; k += 3) {
+        b[0] = Math.min(b[0], sh.verts[k]); b[1] = Math.min(b[1], sh.verts[k + 1]); b[2] = Math.max(b[2], sh.verts[k]); b[3] = Math.max(b[3], sh.verts[k + 1]);
+      }
+    if (!(b[0] > R[2] + rs || b[1] > R[3] + rs || b[2] < R[0] - rs || b[3] < R[1] - rs)) continue;
+    g[0] = Math.min(g[0], b[0]); g[1] = Math.min(g[1], b[1]); g[2] = Math.max(g[2], b[2]); g[3] = Math.max(g[3], b[3]);
+    grid.push(ins);
+  }
+  if (!grid.length || Math.max(g[2] - g[0], g[3] - g[1]) < 20 * rs || !(g[0] > R[2] || g[1] > R[3] || g[2] < R[0] || g[3] < R[1])) return;
+  // bản ghi view: [cao, rộng, tâm X, tâm Y] với tâm = tâm bbox lưới
+  const cx = (g[0] + g[2]) / 2, cy = (g[1] + g[3]) / 2, { f64 } = views(raw);
+  let H = 0;
+  for (let o = 16; o + 16 <= raw.length; o++) {
+    if (Math.abs(f64(o) - cx) > 1e-3 || Math.abs(f64(o + 8) - cy) > 1e-3) continue;
+    const h = f64(o - 16), w = f64(o - 8);
+    if (h > 0 && w > 0 && h < 1e5 && w < 1e5 && w >= g[2] - g[0] - 1e-6) { H = h; break; }
+  }
+  if (!H) return;
+  const s = 1 / H;
+  const M = new THREE.Matrix4().makeScale(s, s, s).setPosition(R[0] - g[0] * s, R[3] - cy * s, 0);
+  for (const ins of grid) ins.M = M;
+}
+
+/* Chữ có đường dẫn cung tròn (text note Revit + leader; 111_sheet_01: 2 nhãn đỏ): bản ghi chữ không mang màu, chỉ cung dẫn có màu (đỏ). Trong Revit
+ * leader luôn cùng màu với chữ của nó -> instance chỉ gồm chữ nhận màu của instance cung (scanArcs) đứng NGAY TRƯỚC, nếu điểm cuối cung nằm trong
+ * khung dòng chữ (rộng ước lượng ≈ 1 chiều cao / ký tự, nới 2 chiều cao mỗi phía). */
+function colorLeaderTexts(instances: Instance[]) {
+  for (let i = 1; i < instances.length; i++) {
+    const ins = instances[i], prev = instances[i - 1];
+    const texts = ins.parts.flatMap(p => p.shells);
+    if (!texts.length || !texts.every(sh => sh.text)) continue;
+    const arcs = prev.parts.filter(p => p.shells.length && p.shells.every(sh => sh.line) && p.shells.some(sh => !sh.circle && sh.verts.length === 99));
+    if (arcs.length !== 1 || ins.M.elements.some((x, k) => Math.abs(x - prev.M.elements[k]) > 1e-9)) continue;
+    const arc = arcs[0].shells.find(sh => !sh.circle && sh.verts.length === 99)!, v = arc.verts;
+    const ends = [[v[0], v[1]], [v[v.length - 3], v[v.length - 2]]];
+    const hit = texts.some(sh => {
+      const t = sh.text!, x = sh.verts[0], y = sh.verts[1], h = t.h, w = t.s.length * h;
+      return ends.some(([ex, ey]) => ex >= x - 2 * h && ex <= x + w + 2 * h && ey >= y - 2 * h && ey <= y + 3 * h);
+    });
+    if (hit) for (const p of ins.parts) p.color = arcs[0].color;
+  }
 }
