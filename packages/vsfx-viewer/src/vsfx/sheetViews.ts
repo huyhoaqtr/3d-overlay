@@ -26,6 +26,8 @@ export interface ViewRecord {
   s: number;
   /** khung viewport trên giấy [x0, y0, x1, y1] */
   rect: [number, number, number, number];
+  /** khung cắt thật của viewport trên giấy (hình chữ nhật khép kín 5 điểm nằm sau khung `rect`), nếu có */
+  clip?: [number, number, number, number];
 }
 
 const ok = (x: number, m: number) => Number.isFinite(x) && Math.abs(x) < m;
@@ -57,10 +59,22 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
       rect = r; s = 1 / n;
     }
     if (!rect) continue;
+    // KHUNG CẮT thật (ĐO ĐƯỢC trên 11 - 展開図(1): 12 view, mỗi view 1 cái): ngay sau khung cửa sổ có vòng chữ nhật khép kín `x1 y0 | x1 y1 | x0 y1 | x0 y0 | x1 y0` (5 cặp f64 liền nhau, trục thẳng)
+    // nằm trọn trong khung cửa sổ và nhỏ hơn nó — chính là vùng viewport hiển thị trên giấy (cửa sổ là cả khung nhìn 16:9 của camera, rộng hơn nhiều).
+    let clip: [number, number, number, number] | undefined;
+    for (let q = o + 48; q + 80 <= Math.min(raw.length, o + 900) && !clip; q++) {
+      if (raw[q + 7] !== 0x3f && raw[q + 7] !== 0x40) continue;
+      const x1 = f64(q), y0 = f64(q + 8);
+      if (!ok(x1, 50) || !ok(y0, 50) || f64(q + 16) !== x1 || f64(q + 72) !== y0 || f64(q + 64) !== x1) continue;
+      const y1 = f64(q + 24), x0 = f64(q + 32);
+      if (f64(q + 40) !== y1 || f64(q + 48) !== x0 || f64(q + 56) !== y0 || !(x1 > x0 && y1 > y0)) continue;
+      if (x0 < rect[0] - 1e-6 || x1 > rect[2] + 1e-6 || y0 < rect[1] - 1e-6 || y1 > rect[3] + 1e-6) continue;
+      clip = [x0, y0, x1, y1];
+    }
     const key = [h, w, cx, cy, ...p, ...d, ...rect].join();
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ o, h, w, cx, cy, p, d, s, rect });
+    out.push({ o, h, w, cx, cy, p, d, s, rect, clip });
   }
   return out;
 }
@@ -153,12 +167,52 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
     if (best < 0) return null;
     starts.splice(0, starts.length, first, best);
   }
+  // Nhiều view mặt đứng DÙNG CHUNG một bản sao mô hình (11 - 展開図(1): 12 view nội thất, file chỉ lưu 1 bản sao): nhân bản các instance mô hình (dùng chung hình học) cho từng view
+  // để mỗi view có dải instance riêng; mỗi view còn bị cắt ở mặt phẳng camera (`nearClip`: bỏ hình học nằm sau camera — nếu không, tường của phòng bên cạnh che hết view).
+  let shared = false, perViewAnn = false, annPlanes: number[] = [], sharedLen: number[] = [];
+  if (plans.length > 1 && starts.length !== plans.length && plans.every(r => Math.abs(r.d[2]) <= 0.999)) {
+    const lo = model[0], hi = model[model.length - 1];
+    if (model.length === hi - lo + 1 && live.slice(lo, hi + 1).every(i => !i.paper)) {
+      const copy = live.slice(lo, hi + 1);
+      // CHÚ THÍCH RIÊNG TỪNG VIEW (ĐO ĐƯỢC): mỗi view có một dải instance LIỀN NHAU chỉ gồm nét/chữ/vòng (không có mặt): "1FL", dây kích thước, thẻ ①③, ghi chú vật liệu.
+      // Khi số dải (≥ 4 instance) đúng bằng số view, dải thứ k thuộc view thứ k (thứ tự 1FL khớp thứ tự bản ghi view: A,B,C,D của từng phòng); phần còn lại (mặt, nét hình học của họ cửa…) dùng chung.
+      const noFace = (ins: Instance) => ins.parts.every(pp => pp.shells.every(q => q.line || q.text || q.circle || q.image));
+      const runs: [number, number][] = [];
+      for (let i = 0; i < copy.length;) {
+        if (!noFace(copy[i])) { i++; continue; }
+        let j = i; while (j + 1 < copy.length && noFace(copy[j + 1])) j++;
+        if (j - i + 1 >= 4 && copy.slice(i, j + 1).some(ins => ins.parts.some(pp => pp.shells.some(q => q.text)))) runs.push([i, j]);   // dải chú thích có chữ (dải chỉ toàn nét = thanh mullion của mô hình)
+        i = j + 1;
+      }
+      const perView = runs.length === plans.length;
+      const inRun = (i: number) => runs.findIndex(([a, b]) => i >= a && i <= b);
+      perViewAnn = perView;
+      if (perView) annPlanes = runs.map(([a, b], k) => {   // mặt phẳng chú thích của dải k = độ sâu phổ biến nhất của các nét toạ độ tuyệt đối trong dải
+        const ax = Math.abs(plans[k].d[0]) > 0.999 ? 0 : 1, cnt = new Map<number, number>();
+        for (const ins of copy.slice(a, b + 1)) for (const pp of ins.parts) for (const q of pp.shells) {
+          if (!q.line || !q.verts.some(x => Math.abs(x) > 0.5)) continue;
+          for (let t = ax; t < q.verts.length; t += 3) { const v = Math.round(q.verts[t] * 20) / 20; cnt.set(v, (cnt.get(v) ?? 0) + 1); }
+        }
+        let best = NaN, bc = 0; for (const [v, c] of cnt) if (c > bc) { bc = c; best = v; }
+        return best;
+      });
+      starts.splice(0, starts.length);
+      sharedLen = [];
+      for (let k = 0; k < plans.length; k++) {
+        starts.push(live.length);
+        let n = 0;
+        copy.forEach((ins, i) => { const r = perView ? inRun(i) : -1; if (r < 0 || r === k) { live.push(r === k ? { ...ins, viewAnn: true } : { ...ins }); n++; } });
+        sharedLen.push(n);
+      }
+      shared = true;
+    }
+  }
   if (plans.length > 1 && starts.length !== plans.length) return null;
   if (plans.length === 1) starts.splice(0, starts.length, first);
   const end = legendFrom >= 0 ? legendFrom - 1 : live.length - 1;
   return plans.map((r, k): SheetView => {
     const cxp = (r.rect[0] + r.rect[2]) / 2, cyp = (r.rect[1] + r.rect[3]) / 2;
-    const base = { from: starts[k], to: k + 1 < starts.length ? starts[k + 1] - 1 : end, s: r.s, depth: 0, crop: [r.rect[0], r.rect[1], r.rect[2], r.rect[3]] as [number, number, number, number], fromRecords: true as const };
+    const base = { from: starts[k], to: shared ? starts[k] + sharedLen[k] - 1 : k + 1 < starts.length ? starts[k + 1] - 1 : end, s: r.s, depth: 0, crop: [...(r.clip ?? r.rect)] as [number, number, number, number], fromRecords: true as const };
     if (Math.abs(r.d[2]) <= 0.999) {
       // mặt đứng: nhìn dọc Y; dir = +1 nhìn theo +Y (X sang phải), −1 nhìn theo −Y (X sang trái). Giấy x = cxp + dir·s·(X − Xc), y = cyp + s·(Z − Zc), Xc = Px + dir·cx, Zc = Pz + cy. Không cắt lát độ sâu (slab 'all').
       const axX = Math.abs(r.d[0]) > 0.999, dir = axX ? (r.d[0] > 0 ? 1 : -1) : (r.d[1] > 0 ? -1 : 1), ph = axX ? r.p[1] : r.p[0];   // camera dọc X: giấy-x = ±Y
@@ -180,7 +234,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
         const px = [a + dir * r.s * (x0 - 29), a + dir * r.s * (x1 + 29)].sort((m, n) => m - n);
         crop = [Math.max(base.crop[0], px[0]), Math.max(base.crop[1], b - r.s * 12), Math.min(base.crop[2], px[1]), base.crop[3]];
       }
-      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all' };
+      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', nearClip: shared || undefined, annCrop: shared && perViewAnn ? r.rect : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
     }
     return { ...base, y0: r.p[2] !== -1 ? r.p[2] : 3.9, plan: true, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), slab: 'cut' };
   });

@@ -24,7 +24,7 @@ function annMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
   const lin = M.clone(); lin.setPosition(0, 0, 0);
   if (v.plan) return new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, kz / s, 0, 0, 0, 0, 1).multiply(lin).setPosition(a + s * e[12], b + s * e[13], kz * (e[14] - y0));
   const dr = v.dir ?? 1, ax = v.axis === 'x', hc = ax ? 1 : 0, dc = ax ? 0 : 1, cd = ax ? dr : -dr;
-  const m = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]; m[hc] = 1; m[8 + dc] = cd * kz / s;
+  const m = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]; m[hc] = dr; m[8 + dc] = cd * kz / s;
   const A = new THREE.Matrix4().set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number])).multiply(lin);
   return A.setPosition(a + dr * s * e[12 + hc], b + s * e[14], cd * kz * (e[12 + dc] - y0));
 }
@@ -789,6 +789,12 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (fz !== undefined && lo >= fz - 0.05 && hi < view.y0 - 0.05) return true;   // dưới mặt cắt, trên sàn của view: vẽ nét viền chiếu từ trên xuống
         return (lo <= view.y0 && hi >= view.y0 - 0.05) || (view.hatchZ !== undefined && lo <= view.hatchZ + 0.05 && hi >= view.hatchZ - 0.05) || (view.stripeZ !== undefined && lo <= view.stripeZ + 0.05 && hi >= view.stripeZ - 0.05);   // hoặc chạm mặt sàn (rải chấm)
       }
+      if (view.nearClip && !ins.viewAnn && !sh.text && !sh.circle) {   // chỉ giữ hình học TRƯỚC camera (D hướng từ đích về camera: phía trước = −D); shell nằm trọn sau mặt phẳng camera thì bỏ
+        const ax = view.axis === 'x' ? 0 : 1, sg = view.axis === 'x' ? -(view.dir ?? 1) : (view.dir ?? 1);
+        let any = false;
+        for (let k = 0; k + 2 < vv.length && !any; k += 3) any = sg * (e[ax] * vv[k] + e[4 + ax] * vv[k + 1] + e[8 + ax] * vv[k + 2] + e[12 + ax] - view.y0) >= -0.05;
+        if (!any) return false;
+      }
       if (view.slab === 'all') return true;   // mặt đứng đọc từ bản ghi: vẽ cả bản sao mô hình
       if (view.slab === 'cut') {   // shell cắt qua mặt phẳng view (hoặc nằm trong lát mỏng quanh nó, như chú thích)
         let lo = Infinity, hi = -Infinity;
@@ -861,8 +867,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         const modelText = !!sh.text && !!view?.plan && !sh.text.abs && sh.text.h > 0.05;
         if (sh.text && (sh.text.abs || modelText) && view) {
           // nhãn level thứ cấp: x = X, y = Z (toạ độ mô hình), cao chữ theo đơn vị mô hình -> chiếu có nhân tỉ lệ s, trục chữ = trục giấy
-          const px = view.a + view.s * sh.verts[0], py = view.b + view.s * sh.verts[1];
-          if (px < view.crop[0] || px > view.crop[2] || py < view.crop[1] || py > view.crop[3]) continue;
+          const px = view.a + view.s * sh.verts[0], py = view.b + view.s * sh.verts[1];   // sh.verts[0] đã là toạ độ ngang trên mặt phẳng view (cả mặt bằng lẫn mặt đứng/mặt cắt/triển khai)
+          { const cc = ins.viewAnn && view.annCrop ? view.annCrop : view.crop; if (px < cc[0] || px > cc[2] || py < cc[1] || py > cc[3]) continue; }
           texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, view.fromRecords && !view.plan ? 0.03 : 0], ax: [Math.cos(sh.text.rot), Math.sin(sh.text.rot), 0], ay: [-Math.sin(sh.text.rot), Math.cos(sh.text.rot), 0] });
           continue;
         }
@@ -878,6 +884,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           continue;
         }
         if (sh.text) {   // chữ: đưa ra danh sách riêng (dựng bằng texture canvas ở main thread)
+          if (view && !view.plan && ins.viewAnn && view.annPlane !== undefined && tagHandles.has(ins.handle ?? '') && Math.abs(ins.M.elements[12 + (view.axis === 'x' ? 0 : 1)] - view.annPlane) > 2) continue;   // bỏ chữ của thẻ có vòng tròn lệch annPlane (vd thẻ cửa SD 2 ở mặt sau đè lên bong bóng (3) của 19_A)
           const rawM = sh.textM ? (view ? annMatrix(view, sh.textM) : sh.textM) : Mann;
           const e = (ann3D && !view && !sh.text.abs && sh.text.h < 0.2 ? scaleAnn3D(rawM) : rawM).elements, [x, y] = sh.verts;
           const c = Math.cos(sh.text.rot), sn = Math.sin(sh.text.rot);   // trục chữ local (c, sn) và (−sn, c), rồi qua ma trận instance
@@ -886,7 +893,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           const sy = ay.length() || 1;
           if (view) {   // chữ ngoài khung viewport thì bỏ
             const px = e[0] * x + e[4] * y + e[12], py = e[1] * x + e[5] * y + e[13];
-            if (px < view.crop[0] || px > view.crop[2] || py < view.crop[1] || py > view.crop[3]) continue;
+            { const cc = ins.viewAnn && view.annCrop ? view.annCrop : view.crop; if (px < cc[0] || px > cc[2] || py < cc[1] || py > cc[3]) continue; }
           }
           const dupY = view?.plan ? topShift(view, e[0] * x + e[4] * y + e[12], e[1] * x + e[5] * y + e[13], 2.5, 1.5) : null;
           if (dupY !== null && view) {
@@ -938,6 +945,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             for (let k = 0; k + 2 < vv.length; k += 3) lo = Math.min(lo, e[2] * vv[k] + e[6] * vv[k + 1] + e[10] * vv[k + 2] + e[14]);
             if (lo > view.y0 + 0.05) continue;
           }
+          // vòng thẻ nằm lệch mặt phẳng chú thích của view (annPlane) > 2 ft là vật lẫn trong dải (15_A: 4 vòng r 0.0098 ở y = −1.79 trong khi annPlane = 9.85) -> bỏ (nhánh vòng đi đường riêng nên không qua bộ lọc bên dưới)
+          if (sh.circle && view && !view.plan && ins.viewAnn && view.annPlane !== undefined && Math.abs(ins.M.elements[12 + (view.axis === 'x' ? 0 : 1)] - view.annPlane) > 2) continue;
           if (view && !view.plan && view.fromRecords && Ml === M && (tagHandles.has(ins.handle ?? '') || ins.parts.some(pp => pp.shells.some(q => q.circle && q.circle.r < 0.05)))) Ml = viewMatrix(view, new THREE.Matrix4());   // tay dẫn của thẻ: toạ độ tuyệt đối, ma trận instance chỉ đặt vòng/số
           if (view && !view.plan && Ml === M) {
             // Đường level của view (instance chung với đầu level): toạ độ đã là TOẠ ĐỘ MÔ HÌNH tuyệt đối (x, y0, 0) nhưng ma trận
@@ -956,7 +965,16 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             // ĐO ĐƯỢC (10 - 断面図(2)): instance của dây kích thước chứa chữ tuyệt đối (`text.abs`, số đo "11,000"…) cùng các đường cùng toạ độ MÔ HÌNH tuyệt đối (20.83, 0, −8.1 → 20.83, 36.09, −8.1),
             // còn ma trận instance (T = 20.83, 39.99, −10.64, xoay 90°) chỉ là ma trận của đầu ký hiệu → áp vào làm dây kích thước rơi ra ngoài khung.
             const absInst = ins.parts.some(pp => pp.shells.some(q => q.text?.abs));
-            if (absInst || absStart || ((lo < -30 || hi > 60) && ilo >= -30 && ihi <= 60)) Ml = viewMatrix(view, new THREE.Matrix4());
+            // ĐO ĐƯỢC (11 - 展開図(1)): nét trong dải chú thích RIÊNG của view (`viewAnn`) có toạ độ local = toạ độ MÔ HÌNH tuyệt đối (đường 1FL, dây kích thước, đường dóng: (30.27, 20.01, −1.64)…)
+            // còn ma trận instance chỉ đặt đầu mũi/thẻ -> nét lớn (> 0.5 ft) dùng ma trận đơn vị; nét cỡ giấy (vòng thẻ, vạch đầu dây ~0.02 ft) giữ ma trận.
+            const absNote = !!ins.viewAnn && vv.some(x => Math.abs(x) > 0.5);
+            // ĐO ĐƯỢC (11): chú thích thật của view nằm trên MỘT mặt phẳng độ sâu (`annPlane`: 1FL, dây kích thước, thẻ, đường dóng đều ở y = 20.01 / 9.87…); nét lệch > 2 ft là vật khác lẫn trong dải
+            // (đường dài 57 ft ở y = 0.2, vòng nhỏ không chữ ở y = −1.79 — nằm sau camera / ngoài view) -> bỏ.
+            if (ins.viewAnn && view.annPlane !== undefined) {
+              const ax = view.axis === 'x' ? 0 : 1, dep = absNote ? vv[ax] : ins.M.elements[12 + ax];
+              if ((!absNote || Math.abs(dep) > 1e-3) && Math.abs(dep - view.annPlane) > 2) continue;   // đường leader ghi chú vật liệu lưu toạ độ độ sâu = 0 -> giữ
+            }
+            if (absInst || absStart || absNote || ((lo < -30 || hi > 60) && ilo >= -30 && ihi <= 60)) Ml = viewMatrix(view, new THREE.Matrix4());
           }
           // Nét đứt (hiệu chỉnh theo ảnh gốc): đường lưới và đường level nằm ĐÚNG trên mặt phẳng view (Y = y0) và dài > 5 ft; file không lưu kiểu nét
           // trong bản ghi đường (cờ màu cb/04 hay 80/02 đều giống đường liền) nên chưa đọc được từ dữ liệu.
@@ -995,7 +1013,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             const p0 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz) + zf];
             v.set(vv[k + 3], vv[k + 4], vv[k + 5]).applyMatrix4(Ml);
             const p1 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz) + zf];
-            const seg = view ? clipSeg(p0, p1, view.crop) : [p0, p1];
+            const seg = view ? clipSeg(p0, p1, ins.viewAnn && view.annCrop ? view.annCrop : view.crop) : [p0, p1];
             // Đường mô hình xanh lá trong view 3D (0x80ff80; 0x00ff00 = "Model Lines" của rmeadvancedsampleproject {3D}, viewer gốc vẽ nét đứt): file không lưu kiểu nét -> theo màu
             if (seg) { if (secDash) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && (color === 0x80ff80 || color === 0x00ff00)) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else w.push(...seg[0], ...seg[1]); }
           }

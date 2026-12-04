@@ -77,6 +77,8 @@ export interface Instance {
   viewLabel?: boolean;
   /** thành phần chú thích / trắc đạc (lưới trục, cao độ, bong bóng, khung tên...): không chọn được khi click */
   annotation?: boolean;
+  /** chú thích riêng của một view (dải nét/chữ của view dùng chung bản sao mô hình): cắt theo `SheetView.annCrop` */
+  viewAnn?: boolean;
 }
 
 /** Một viewport của file bản vẽ: nội dung = bản sao mô hình của view (instance [from, to]) chiếu trực giao (nhìn theo +Y từ phía nam,
@@ -103,6 +105,12 @@ export interface SheetView {
   /** mặt đứng đọc từ bản ghi: camera nhìn dọc trục nào ('y' mặc định = bắc/nam, 'x' = đông/tây; khi 'x' giấy-x = Y, độ sâu = X) */
   axis?: 'x' | 'y';
   crop: [number, number, number, number];
+  /** mặt đứng nhiều view dùng chung một bản sao mô hình: bỏ hình học nằm SAU mặt phẳng camera (nội thất: tường phòng bên cạnh) */
+  nearClip?: boolean;
+  /** khung giấy của cả cửa sổ view: chú thích RIÊNG của view (`Instance.viewAnn`) nằm ngoài khung cắt mô hình vẫn hiện */
+  /** độ sâu (Y hoặc X theo `axis`) của mặt phẳng chú thích riêng của view */
+  annPlane?: number;
+  annCrop?: [number, number, number, number];
   /** view mặt bằng đọc từ bản ghi viewport của file (sheetViews.ts), không phải hiệu chỉnh theo ảnh */
   fromRecords?: boolean;
 }

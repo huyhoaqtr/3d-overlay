@@ -475,7 +475,12 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
       const elName = (el && elementNames.get(el.id)) ?? '';
       const isNamedAnnotation = /^(Level|Grid|Levels|Grids|Dimensions|Reference Planes?)(\s*:|$)/i.test(elName);
       const isAnnot = isGridLevel || isNamedAnnotation;
-      if (!isAnnot && last && !last.annotation && last.M === M && last.group === grp && last.parts[0].color === col && (last.parts[0].opacity ?? 1) === alpha) {
+      // Nét liền nhau cùng phần tử + cùng ma trận (đơn vị) nhưng mỗi nét nằm trong một "phạm vi" bản ghi riêng (khung giấy/khung tên của 11 - 展開図(1): 274 nét ở đuôi file,
+      // mỗi nét một scope) -> chỉ khác `group` (dùng cho chọn đối tượng). Vẫn gộp để markPaperSpace thấy đủ khung (trước đây 248 instance 1 nét, file không nhận ra là bản vẽ).
+      const elHandle = isGridLevel ? undefined : (el ? String(el.id) : hexHandle(dbh));
+      const sameLines = sh.line && !!last && !last.annotation && last.M === M && M === ident && last.handle === elHandle && last.handle !== undefined &&
+        last.parts[0].color === col && last.parts[0].shells.every(x => x.line);
+      if (!isAnnot && last && !last.annotation && last.M === M && (last.group === grp || sameLines) && last.parts[0].color === col && (last.parts[0].opacity ?? 1) === alpha) {
         last.parts[0].shells.push(sh);
       } else {
         instances.push({
@@ -539,20 +544,39 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     for (const ins of live) for (const p of ins.parts) p.shells = p.shells.filter(s => !s.recOnly);
     for (const ins of live) ins.parts = ins.parts.filter(p => p.shells.length);
   } else {
-    // Chữ ngắt dòng của Revit: khung chữ hẹp làm "X-X断面" bị tách thành "X-X断" + "面" (dòng sau chỉ 1–2 chữ, cùng x, thấp hơn ~1.5 lần cao chữ). Viewer gốc dùng font hẹp hơn nên vẫn một dòng -> nối lại.
+    // Chữ ngắt dòng của Revit: khung chữ hẹp làm "X-X断面" bị tách thành "X-X断" + "面", hoặc ô bảng tách "GB-Rｔ" + "9.5" / "タイルカーペッ" + "トｔ7.0"
+    // khiến dòng 2 đè lên ô dưới hoặc rơi ra ngoài đáy bảng. Viewer gốc dùng font hẹp hơn nên vẫn một dòng -> nối lại.
     const ts: { ins: Instance; sh: Shell }[] = [];
-    for (const ins of live) for (const p of ins.parts) for (const sh of p.shells) if (sh.text) ts.push({ ins, sh });
+    const lineYBox = new Map<string, [number, number]>();
+    for (const ins of live) for (const p of ins.parts) for (const sh of p.shells) {
+      if (sh.text) ts.push({ ins, sh });
+      else if (sh.line && ins.handle && sh.verts.every(x => Math.abs(x) < 0.5)) {
+        const b = lineYBox.get(ins.handle) ?? [Infinity, -Infinity];
+        for (let i = 1; i < sh.verts.length; i += 3) { if (sh.verts[i] < b[0]) b[0] = sh.verts[i]; if (sh.verts[i] > b[1]) b[1] = sh.verts[i]; }
+        lineYBox.set(ins.handle, b);
+      }
+    }
+    const dropped = new Set<Shell>();
     for (let k = 0; k + 1 < ts.length; k++) {
       const { ins: ia, sh: a } = ts[k], { ins: ib, sh: b } = ts[k + 1];
-      if (!a.text || !b.text || a.text.rot || b.text.rot || a.text.abs || b.text.abs || b.text.s.length > 2 || !/[\u3000-\u9fff]/.test(b.text.s)) continue;
+      if (dropped.has(b)) { ts.splice(k + 1, 1); k--; continue; }
+      if (dropped.has(a) || !a.text || !b.text || a.text.rot || b.text.rot || a.text.abs || b.text.abs) continue;
       const ea = ia.M.elements, eb = ib.M.elements;
       if (ia.handle !== ib.handle || Math.abs(ea[12] - eb[12]) > 1e-6 || Math.abs(ea[13] - eb[13]) > 1e-6) continue;
-      const dy = a.verts[1] - b.verts[1];
-      if (Math.abs(a.verts[0] - b.verts[0]) > 1e-6 || dy <= 0 || dy > 2.5 * a.text.h) continue;
+      const dx = Math.abs(a.verts[0] - b.verts[0]), dy = a.verts[1] - b.verts[1], ah = a.text.h;
+      if (dx >= 0.5 * ah || dy <= 0 || dy > 2.5 * ah) continue;
+      const shortCjk = dx <= 1e-6 && b.text.s.length <= 2 && /[\u3000-\u9fff]/.test(b.text.s);
+      const overlapsNext = ts.some(t => t.ins === ib && !dropped.has(t.sh) && t.sh !== a && t.sh !== b && Math.abs(t.sh.verts[0] - b.verts[0]) < 0.5 * ah && Math.abs(t.sh.verts[1] - b.verts[1]) < 0.3 * ah);
+      const lb = ia.handle ? lineYBox.get(ia.handle) : undefined;
+      const outOfTable = !!lb && a.verts[1] >= lb[0] && a.verts[1] <= lb[1] && (b.verts[1] < lb[0] || b.verts[1] > lb[1]);
+      if (!shortCjk && !overlapsNext && !outOfTable) continue;
       a.text.s += b.text.s;
-      for (const p of ib.parts) p.shells = p.shells.filter(sh => sh !== b);
-      ib.parts = ib.parts.filter(p => p.shells.length);
+      dropped.add(b);
       ts.splice(k + 1, 1); k--;
+    }
+    if (dropped.size) for (const ins of live) {
+      for (const p of ins.parts) p.shells = p.shells.filter(sh => !dropped.has(sh));
+      ins.parts = ins.parts.filter(p => p.shells.length);
     }
   }
   if (views) fixHeadTexts(live, views);
@@ -720,7 +744,8 @@ function markPaperSpace(instances: Instance[]): boolean {
   for (const ins of instances) {
     if (ins.paper) continue;
     const matchPlaced = placed.some(m => m.equals(ins.M));
-    const isPureText = ins.parts.some(p => p.shells.some(sh => sh.text)) && !ins.parts.some(p => p.shells.some(sh => !sh.text && !sh.line));
+    const isPureText = ins.parts.some(p => p.shells.some(sh => sh.text)) && !ins.parts.some(p => p.shells.some(sh => sh.text?.abs)) &&   // chữ toạ độ mô hình tuyệt đối (số đo) không phải chữ giấy dù toạ độ tình cờ rơi trong khổ giấy
+      !ins.parts.some(p => p.shells.some(sh => !sh.text && !sh.line));
     if (!matchPlaced && !isPureText) continue;
     // chỉ nhận khi MỌI toạ độ local nằm trong khổ giấy (instance cùng ma trận nhưng có đường toạ độ mô hình tuyệt đối thì không phải giấy)
     let inside = true, far = false;
