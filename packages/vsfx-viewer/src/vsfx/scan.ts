@@ -376,10 +376,10 @@ export function scanImages(raw: Uint8Array): Shell[] {
 export function scanTexts(raw: Uint8Array): Shell[] {
   const L = raw.length, { f64 } = views(raw), out: Shell[] = [];
   for (let o = 5; o + 54 <= L; o++) {
-    const absVar = o >= 12 && raw[o - 8] === 0x0c && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && f64(o + 42) === -1 && f64(o + 58) > 0 && f64(o + 58) <= 4;   // biến thể tuyệt đối (rộng tỉ lệ 1.0 hoặc 0.8 như số đo kích thước của mặt cắt 09) (8 byte trước x là một f64 = |y0| của view)
+    const absVar = o >= 12 && raw[o - 8] === 0x0c && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && (f64(o + 42) === -1 || f64(o + 34) === -1) && f64(o + 58) > 0 && f64(o + 58) <= 4;   // biến thể tuyệt đối (rộng tỉ lệ 1.0 hoặc 0.8 như số đo kích thước của mặt cắt 09; −1.0 ở o+42 (view dọc Y, 09) hoặc o+34 (view dọc X, 10)) (8 byte trước x là một f64 = |y0| của view)
     const lvlVar = !absVar && raw[o] === 0x0d && !raw[o - 1] && raw[o - 2] === 0x20 && raw[o - 3] === 0x46 && !raw[o - 4] && raw[o - 5] === 0x0c && !raw[o + 33] && f64(o + 50) === -1 && f64(o + 58) === 1;   // biến thể nhãn level 3D (không có f64 |y0|)
     // Biến thể tuyệt đối XOAY (chữ số đo dọc "18,100", "3,200" của mặt cắt 09): cờ 04 thay 0C, sau −1.0 | 0.0 là góc quay (f64) rồi rộng tỉ lệ, cao, u16, UTF-16
-    if (o >= 12 && raw[o - 8] === 0x04 && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && f64(o + 42) === -1 && f64(o + 58) > -7 && f64(o + 58) < 7 && f64(o + 66) > 0 && f64(o + 66) <= 4) {
+    if (o >= 12 && raw[o - 8] === 0x04 && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && (f64(o + 42) === -1 || f64(o + 34) === -1) && f64(o + 58) > -7 && f64(o + 58) < 7 && f64(o + 66) > 0 && f64(o + 66) <= 4) {
       const x = f64(o + 1), y = f64(o + 9), rot = f64(o + 58), h = f64(o + 74), n = raw[o + 82] | (raw[o + 83] << 8), t0 = o + 84;
       if (Math.abs(x) < 1e6 && Math.abs(y) < 1e6 && f64(o + 17) === x && f64(o + 25) === y && h > 0 && h < 1e3 && n >= 1 && n <= 200 && t0 + n * 2 <= L) {
         let s = '', ok = true;

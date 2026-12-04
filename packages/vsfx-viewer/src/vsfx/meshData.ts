@@ -953,7 +953,10 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             // ĐO ĐƯỢC (09 - 断面図(1)): điểm đầu đường level TRÙNG đúng điểm dời của ma trận instance (local (−13.74, 28.32, z) = T) -> toạ độ đã tuyệt đối, ma trận chỉ đặt đầu level.
             // Quy luật chính xác này thay cho ngưỡng dải z (bỏ sót 3 trong 9 level: bị áp ma trận → đường thừa ở Z + 28 ft).
             const me = ins.M.elements, absStart = vv.length >= 6 && Math.abs(vv[0] - me[12]) < 1e-3 && Math.abs(vv[1] - me[13]) < 1e-3 && Math.abs(vv[2] - me[14]) < 1e-3 && !ins.M.equals(new THREE.Matrix4());
-            if (absStart || ((lo < -30 || hi > 60) && ilo >= -30 && ihi <= 60)) Ml = viewMatrix(view, new THREE.Matrix4());
+            // ĐO ĐƯỢC (10 - 断面図(2)): instance của dây kích thước chứa chữ tuyệt đối (`text.abs`, số đo "11,000"…) cùng các đường cùng toạ độ MÔ HÌNH tuyệt đối (20.83, 0, −8.1 → 20.83, 36.09, −8.1),
+            // còn ma trận instance (T = 20.83, 39.99, −10.64, xoay 90°) chỉ là ma trận của đầu ký hiệu → áp vào làm dây kích thước rơi ra ngoài khung.
+            const absInst = ins.parts.some(pp => pp.shells.some(q => q.text?.abs));
+            if (absInst || absStart || ((lo < -30 || hi > 60) && ilo >= -30 && ihi <= 60)) Ml = viewMatrix(view, new THREE.Matrix4());
           }
           // Nét đứt (hiệu chỉnh theo ảnh gốc): đường lưới và đường level nằm ĐÚNG trên mặt phẳng view (Y = y0) và dài > 5 ft; file không lưu kiểu nét
           // trong bản ghi đường (cờ màu cb/04 hay 80/02 đều giống đường liền) nên chưa đọc được từ dữ liệu.
