@@ -561,6 +561,14 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
         }
       });
     }
+    // Khung nhãn view ("2FL 平面図 / S= 1 : 100"): file chỉ lưu 4 đường khung ở nhãn đầu (1FL); nhãn sau cùng cấu trúc (chữ "…平面図" + "S= 1 : 100", không có đường) dùng lại khung đó
+    // (SUY LUẬN: hình học lặp không được lưu lại; khớp ảnh gốc — 2FL có khung hệt 1FL).
+    {
+      const isLabel = (ins: Instance) => ins.paper && ins.viewLabel && ins.parts.some(p => p.shells.some(sh => sh.text && /^S=\s*1\s*:\s*\d+$/.test(sh.text.s)));
+      const lines = (ins: Instance) => ins.parts.flatMap(p => p.shells.filter(sh => sh.line && !sh.circle));
+      const labels = live.filter(isLabel), donor = labels.find(ins => lines(ins).length >= 4);
+      if (donor) for (const ins of labels) if (ins !== donor && !lines(ins).length) ins.parts[0].shells.push(...lines(donor).map(sh => ({ ...sh })));
+    }
     // Chấm tròn ở các đỉnh đường ranh giới (ảnh gốc: vòng nhỏ Ø ≈ 0.5 ft ở mỗi đỉnh của đường mảnh 隣地/道路). Dữ liệu KHÔNG có vòng/chấm nào (đã dò toàn bộ vòng tròn ngoài tòa nhà: chỉ có bong bóng lưới) -> viewer gốc vẽ như đầu mút nét.
     // Nhận ra: instance có ≥ 4 đường 2 điểm nối đuôi nhau (đa tuyến), dài tổng > 60 ft. Đỉnh trùng nhau chỉ vẽ một chấm. (HIỆU CHỈNH THEO ẢNH; đo trên 111_sheet_05, đỉnh (−18.0, 53.6) khớp chấm ở ảnh.)
     for (const ins of live) {

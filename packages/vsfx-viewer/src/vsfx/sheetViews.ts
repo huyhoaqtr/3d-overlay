@@ -79,14 +79,23 @@ const localBox = (ins: Instance): number[] | null => {
  *  Chúng đứng thành MỘT KHỐI ở cuối danh sách (sau các bản sao mô hình, trước trang giấy): đi ngược từ cuối, bỏ qua giấy / nền giấy, nhận các instance nằm trọn trong cửa sổ legend.
  *  Mỗi legend là một nhóm instance liên tiếp; nhóm mới bắt đầu ở instance có hộp bao bằng hộp bao của instance đầu nhóm đầu tiên (khung bảng) — 111_sheet_05: 2 bảng, mỗi bảng
  *  mở đầu bằng instance khung bảng 7.150…7.379 × 5.447…5.644. Trả về chỉ số instance đầu khối (hoặc −1 nếu không nhận được). */
-function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] | null): number {
+function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] | null, atStart = false): number {
   const inWin = (b: number[]) => legends.some(L => {
     const mx = 0.05 * L.w, my = 0.05 * L.h;
     return b[0] >= L.cx - L.w / 2 - mx && b[3] <= L.cx + L.w / 2 + mx && b[1] >= L.cy - L.h / 2 - my && b[4] <= L.cy + L.h / 2 + my && b[5] - b[2] < 1e-6 && Math.abs(b[2]) < 1e-6;
   });
-  let i = live.length - 1;
   const block: number[] = [];
-  for (; i >= 0; i--) {
+  if (atStart) {
+    // 111_sheet_04: khối legend đứng ĐẦU danh sách (sau 2 instance giấy), trước các bản sao mô hình
+    for (let i = 0; i < live.length; i++) {
+      const ins = live[i];
+      if (ins.paper) { if (block.length) break; continue; }
+      const b = localBox(ins);
+      if (!b) continue;
+      if (!inWin(b)) break;
+      block.push(i);
+    }
+  } else for (let i = live.length - 1; i >= 0; i--) {
     const ins = live[i];
     if (ins.paper) { if (block.length) break; continue; }
     const b = localBox(ins);
@@ -111,7 +120,7 @@ function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] |
     const T = new THREE.Matrix4().makeScale(s, s, 1).setPosition(cx - s * (L.p[0] + L.cx), cy - s * (L.p[1] + L.cy), 0);
     for (const k of g) { live[k].M = T.clone(); live[k].paper = true; live[k].annotation = true; }
   });
-  return block[0];
+  return atStart ? block[block.length - 1] : block[0];
 }
 
 /** Dựng các view MẶT BẰNG của sheet từ bản ghi view; null nếu file không có (hoặc không ghép được bản sao mô hình với bản ghi) -> dùng đường hiệu chỉnh cũ.
@@ -121,21 +130,36 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[]): SheetVi
   const plans = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.s <= 0.1);
   if (!plans.length) return null;
   const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s >= 0.9 && r.s <= 1.1);
-  const model = live.map((ins, i) => (ins.paper ? -1 : i)).filter(i => i >= 0);
+  let frame: number[] | null = null;   // khung giấy = instance giấy rộng nhất
+  for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) frame = b; }
+  // legend đứng cuối danh sách (111_sheet_05) hoặc đầu danh sách (111_sheet_04)
+  let legendFrom = legends.length ? placeLegends(live, legends, frame) : -1;
+  if (legends.length && legendFrom < 0) placeLegends(live, legends, frame, true);
+  const model = live.map((ins, i) => (ins.paper ? -1 : i)).filter(i => i >= 0 && (legendFrom < 0 || i < legendFrom));
   if (!model.length) return null;
   const first = model[0], h0 = live[first].handle;
   const starts = h0 ? model.filter(i => live[i].handle === h0) : [first];
+  if (plans.length === 2 && starts.length !== 2) {
+    // Bản sao thứ hai không lặp handle đầu (111_sheet_04): HIỆU CHỈNH — điểm bắt đầu = chỗ handle tụt mạnh (> 5e5) về dải mô hình
+    // (< 6e7, không phải cụm chú thích) gần giữa danh sách nhất; ma trận đơn vị.
+    let best = -1, bd = Infinity;
+    const mid = (first + model[model.length - 1]) / 2;
+    for (let k = 1; k < model.length; k++) {
+      const i = model[k], pi = model[k - 1], hh = Number(live[i].handle), ph = Number(live[pi].handle);
+      if (!(ph - hh > 5e5) || !(hh < 6e7) || i - first < 50 || model[model.length - 1] - i < 50) continue;
+      if (Math.abs(i - mid) < bd) { bd = Math.abs(i - mid); best = i; }
+    }
+    if (best < 0) return null;
+    starts.splice(0, starts.length, first, best);
+  }
   if (plans.length > 1 && starts.length !== plans.length) return null;
   if (plans.length === 1) starts.splice(0, starts.length, first);
-  let frame: number[] | null = null;   // khung giấy = instance giấy rộng nhất
-  for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) frame = b; }
-  const legendFrom = legends.length ? placeLegends(live, legends, frame) : -1;
   const end = legendFrom >= 0 ? legendFrom - 1 : live.length - 1;
   return plans.map((r, k): SheetView => {
     const cxp = (r.rect[0] + r.rect[2]) / 2, cyp = (r.rect[1] + r.rect[3]) / 2;
     return {
       from: starts[k], to: k + 1 < starts.length ? starts[k + 1] - 1 : end,
-      y0: r.p[2] !== -1 ? r.p[2] : 3.9, plan: true, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), s: r.s,
+      y0: r.p[2] !== -1 ? (r.p[2] < 0 ? 3.9 : r.p[2]) : 3.9, plan: true, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), s: r.s,
       depth: 0, slab: 'cut', crop: [r.rect[0], r.rect[1], r.rect[2], r.rect[3]], fromRecords: true,
     };
   });

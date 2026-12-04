@@ -203,16 +203,26 @@ export function scanCircles(raw: Uint8Array): Shell[] {
     // Biến thể có khối màu (111_sheet_05: bong bóng lưới, r = 0.0131 ft nằm trong instance chữ số/chữ cái): `08 00 14 | 00×7 | 01 00 00 00 00 C2 00 | 0C 00 00 00 00 | tâm | bán kính`
     const attr2 = !attr && o >= 18 && raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && !raw[o - 1] && raw[o - 2] === 0xc2 && !raw[o - 3] && !raw[o - 4] && !raw[o - 5] && !raw[o - 6] &&
       raw[o - 7] === 1 && raw[o - 15] === 0x14 && raw[o - 17] === 8 && [8, 9, 10, 11, 12, 13, 14].every(k => !raw[o - k]);
-    if (!attr && !attr2 && (raw[o - 4] !== 1 || raw[o - 3] || raw[o - 2] || raw[o - 1] || raw[o] || raw[o + 1] || raw[o + 2] || raw[o + 3] || raw[o + 4] ||
+    // Biến thể khối thuộc tính 3 (111_sheet_04: vòng la bàn r = 0.0328 / 0.0197 ft): `08 00 14` + 15..22 byte thuộc {00, 01, 20, C2} rồi `0C 00 00 00 00 | tâm | r`
+    let attr3 = false;
+    if (!attr && !attr2 && o >= 24 && raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4]) {
+      for (let k = 15; k <= 24 && !attr3; k++) {
+        if (raw[o - k] !== 8 || raw[o - k + 1] || raw[o - k + 2] !== 0x14) continue;
+        let good = true;
+        for (let q = o - k + 3; q < o; q++) { const bq = raw[q]; if (bq !== 0 && bq !== 1 && bq !== 0x20 && bq !== 0xc2) { good = false; break; } }
+        attr3 = good;
+      }
+    }
+    if (!attr && !attr2 && !attr3 && (raw[o - 4] !== 1 || raw[o - 3] || raw[o - 2] || raw[o - 1] || raw[o] || raw[o + 1] || raw[o + 2] || raw[o + 3] || raw[o + 4] ||
       raw[o + 5] !== 0x0c || raw[o + 6] || raw[o + 7] || raw[o + 8] || raw[o + 9])) continue;
-    const c = attr || attr2 ? o + 5 : o + 10, cx = f64(c), cy = f64(c + 8), cz = f64(c + 16), r = f64(c + 24);
+    const c = attr || attr2 || attr3 ? o + 5 : o + 10, cx = f64(c), cy = f64(c + 8), cz = f64(c + 16), r = f64(c + 24);
     if (![cx, cy, cz, r].every(Number.isFinite) || !(r > 1e-4 && r < 1e3) || Math.abs(cx) > 1e5 || Math.abs(cy) > 1e5 || Math.abs(cz) > 1e5) continue;
     const v = new Float64Array((SEG + 1) * 3);
     for (let i = 0; i <= SEG; i++) {
       const t = (i / SEG) * 2 * Math.PI;
       v[i * 3] = cx + r * Math.cos(t); v[i * 3 + 1] = cy + r * Math.sin(t); v[i * 3 + 2] = cz;
     }
-    out.push({ off: c, end: c + 32, verts: v, faces: new Int32Array(0), faceColors: null, line: true, circle: { c: [cx, cy, cz], r }, recOnly: attr2 || undefined });
+    out.push({ off: c, end: c + 32, verts: v, faces: new Int32Array(0), faceColors: null, line: true, circle: { c: [cx, cy, cz], r }, recOnly: attr2 || attr3 || undefined });
     o = c + 31;
   }
   return out;
@@ -398,17 +408,22 @@ export function scanTexts(raw: Uint8Array): Shell[] {
     if ((raw[o] !== 0x0d && raw[o] !== 0x05) || raw[o - 1] || raw[o - 5] !== 0x0c || raw[o - 4] || raw[o + 33] !== 1) continue;
     const x = f64(o + 1), y = f64(o + 9);
     if (!(Math.abs(x) < 1e6 && Math.abs(y) < 1e6) || f64(o + 17) !== x || f64(o + 25) !== y) continue;
-    const rotated = f64(o + 34) !== 1, rot = rotated ? f64(o + 34) : 0, b = rotated ? o + 50 : o + 42;   // b = vị trí cao chữ
-    if (rotated && !(Math.abs(rot) < 7)) continue;
-    const h = f64(b);
-    if (!(h > 0 && h < 1e3)) continue;
-    const n = raw[b + 8] | (raw[b + 9] << 8), t0 = b + 10;
-    if (n < 1 || n > 200 || t0 + n * 2 > L) continue;
-    let s = '', ok = true;
-    for (let i = 0; i < n; i++) {
-      const c = raw[t0 + i * 2] | (raw[t0 + 1 + i * 2] << 8);
-      if (c < 0x20 || (c >= 0xd800 && c < 0xe000) || c === 0xfffe || c === 0xffff) { ok = false; break; }
-      s += String.fromCharCode(c);
+    // cờ 0D: chữ không xoay, "rộng" f64(o+34) thường = 1 nhưng có thể khác (0.8 ở số đo 111_sheet_04) -> thử không xoay trước khi coi là xoay
+    let rotated = f64(o + 34) !== 1, rot = rotated ? f64(o + 34) : 0, b = rotated ? o + 50 : o + 42;   // b = vị trí cao chữ
+    let h = 0, n = 0, t0 = 0, s = '', ok = false;
+    for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+      if (attempt === 1) { if (!(rotated && raw[o] === 0x0d && f64(o + 34) > 0 && f64(o + 34) <= 4)) break; rotated = false; rot = 0; b = o + 42; }
+      if (rotated && !(Math.abs(rot) < 7)) continue;
+      h = f64(b);
+      if (!(h > 0 && h < 1e3)) continue;
+      n = raw[b + 8] | (raw[b + 9] << 8); t0 = b + 10;
+      if (n < 1 || n > 200 || t0 + n * 2 > L) continue;
+      s = ''; ok = true;
+      for (let i = 0; i < n; i++) {
+        const c = raw[t0 + i * 2] | (raw[t0 + 1 + i * 2] << 8);
+        if (c < 0x20 || (c >= 0xd800 && c < 0xe000) || c === 0xfffe || c === 0xffff) { ok = false; break; }
+        s += String.fromCharCode(c);
+      }
     }
     if (!ok) continue;
     out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, 0]), faces: new Int32Array(0), faceColors: null, text: { h, s, rot } });
