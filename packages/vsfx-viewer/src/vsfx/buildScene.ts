@@ -405,9 +405,10 @@ export class SceneModel {
       if (c.box) {   // nén Int16 chuẩn hoá: ma trận riêng đưa [-1,1] về toạ độ chunk (BVH/raycast đọc qua getX nên tự giải chuẩn hoá, ray đổi về hệ local bằng ma trận này)
         const b = c.box;
         for (const o of c.positionsQ ? [lines, mesh] : [lines]) {   // kính giữ positions Float32 (chỉ cạnh nén) nên mesh không có ma trận
-          o.matrix.makeScale(b[3], b[4], b[5]).setPosition(b[0], b[1], b[2]); o.matrixWorldNeedsUpdate = true; }
+          o.matrix.makeScale(b[3], b[4], b[5]).setPosition(b[0], b[1], b[2]); o.matrixWorldNeedsUpdate = true;
+        }
       }
-      if (!wire) lines.raycast = () => {};        // chỉ chọn theo mặt, không theo cạnh (đường dữ liệu kiểu 05 thì chọn được)
+      if (!wire) lines.raycast = () => { };        // chỉ chọn theo mặt, không theo cạnh (đường dữ liệu kiểu 05 thì chọn được)
 
       const ranges: PartRange[] = [];
       for (let k = 0, rIdx = 0; k < c.ranges.length; k += RANGE_STRIDE, rIdx++)
@@ -452,7 +453,7 @@ export class SceneModel {
             const ln = new THREE.LineSegments(lg, pb.kind === 'glass' ? instGlassEdge : instEdge);
             (ln as unknown as { instanceMatrix: THREE.InstancedBufferAttribute }).instanceMatrix = attr;
             ln.name = 'edges';
-            ln.raycast = () => {};
+            ln.raycast = () => { };
             if (!pb.range!.eCount) ln.visible = false;
             g.meshes.push(im); g.lines.push(ln);
             this.instMeshOf.set(im, g);
@@ -509,7 +510,7 @@ export class SceneModel {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
       // vẽ TRƯỚC đường / chữ (ảnh không ghi depth): nét chú thích nằm trên ảnh vẫn hiện, như ODA (111_sheet_01: cung dẫn đỏ đi qua ảnh chú giải)
       mesh.renderOrder = -1;
-      mesh.raycast = () => {};
+      mesh.raycast = () => { };
       const ax = new THREE.Vector3(...im.ax), ay = new THREE.Vector3(...im.ay);
       const az = new THREE.Vector3().crossVectors(ax, ay).normalize();
       const o = new THREE.Vector3(...im.origin).addScaledVector(ax, 0.5).addScaledVector(ay, 0.5);   // tâm mặt phẳng 1×1
@@ -533,10 +534,13 @@ export class SceneModel {
 
     const drawItem = (t: TextItem, cv: HTMLCanvasElement, g: CanvasRenderingContext2D, mesh: THREE.Mesh) => {
       const em = t.height / CAP;
+      const gExt = g as CanvasRenderingContext2D & { letterSpacing?: string };
       g.font = font;
+      gExt.letterSpacing = '-0.04em';
       const w = Math.max(8, Math.ceil(g.measureText(t.text).width) + 8);
       cv.width = w; cv.height = Math.ceil(PX * 1.5);
       g.font = font;                       // đặt kích thước canvas xoá trạng thái -> đặt lại
+      gExt.letterSpacing = '-0.04em';
       g.fillStyle = '#' + t.color.toString(16).padStart(6, '0');
       g.textBaseline = 'alphabetic';
       g.fillText(t.text, 4, PX * 1.15);
@@ -562,7 +566,7 @@ export class SceneModel {
       const geo = new THREE.PlaneGeometry(1, 1);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = 2;
-      mesh.raycast = () => {};
+      mesh.raycast = () => { };
       drawItem(t, cv, g, mesh);
       this.textures.push(tex);
       this.mats.push(mat);
@@ -587,7 +591,7 @@ export class SceneModel {
         it.tex.needsUpdate = true;
       }
       this.onTextureReady?.();
-    }).catch(() => {});
+    }).catch(() => { });
   }
 
   private mats: THREE.Material[] = [];
