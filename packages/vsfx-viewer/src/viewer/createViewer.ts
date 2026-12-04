@@ -140,8 +140,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   host.className = 'viewer';
   container.appendChild(host);
 
-  // renderer giống `<Canvas flat gl={{ antialias, powerPreference }}>` của React Three Fiber trước đây
-  const gl = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  // stencil: three mặc định tắt — cần cho viền vật được chọn (chỉ vẽ ngoài hình chiếu của vật) và nắp mặt cắt;
+  // thiếu nó thì lượt vẽ viền (không kiểm tra độ sâu) phủ kín cả vật, lộ cả phần bị che
+  const gl = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
   gl.toneMapping = THREE.NoToneMapping;
   gl.outputColorSpace = THREE.SRGBColorSpace;
   gl.setPixelRatio(Math.min(window.devicePixelRatio, maxPixelRatio));

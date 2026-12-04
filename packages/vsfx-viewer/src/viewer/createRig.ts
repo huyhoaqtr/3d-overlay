@@ -16,6 +16,8 @@ export interface ViewerRig {
   world: THREE.Group;
   capGroup: THREE.Group;
   cubeNav: CubeNavigator;
+  /** môi trường studio (PMREM) — chỉ gán cho vật liệu PBR (kính), xem `SceneModel.setEnvironment` */
+  envMap: THREE.Texture;
   dispose(): void;
 }
 
@@ -39,7 +41,8 @@ export function createRig(gl: THREE.WebGLRenderer, scene: THREE.Scene, host: HTM
   scene.add(orthoCamera);
   const pmrem = new THREE.PMREMGenerator(gl);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environment = envTex;
+  // KHÔNG gán scene.environment: từ three r16x nó áp cả cho MeshLambertMaterial (tường, sàn…) -> cộng thêm ánh sáng môi
+  // trường làm cả model sáng bệch. Chỉ vật liệu kính (MeshStandardMaterial) nhận môi trường, như hồi three 0.160.
   const ambient = new THREE.AmbientLight(0xffffff, 1.1);
   const main = new THREE.DirectionalLight(0xffffff, 1.15);
   main.position.set(0.5, 0, 0.866);
@@ -60,11 +63,11 @@ export function createRig(gl: THREE.WebGLRenderer, scene: THREE.Scene, host: HTM
     perspCamera, orthoCamera, camera, controls,
     lights: { ambient, main },
     world, capGroup, cubeNav,
+    envMap: envTex,
     dispose() {
       controls.dispose();
       cubeNav.dispose();
       scene.remove(perspCamera, orthoCamera, world, capGroup);
-      if (scene.environment === envTex) scene.environment = null;
       envTex.dispose();
       pmrem.dispose();
     },

@@ -39,6 +39,7 @@ export function syncLayers(
     if (c.layers.has(l.key)) continue;
     const s = l.unitMM / 1000;               // số mét của 1 đơn vị file
     const model = new SceneModel(l.data);
+    model.setEnvironment(c.envMap);
     const holder = new THREE.Group();
     holder.scale.setScalar(s);
     holder.add(model.group);

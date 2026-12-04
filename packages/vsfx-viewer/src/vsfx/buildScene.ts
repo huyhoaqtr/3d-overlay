@@ -561,6 +561,18 @@ export class SceneModel {
   }
 
   private mats: THREE.Material[] = [];
+
+  /** gán môi trường (phản chiếu / ánh sáng môi trường) cho vật liệu PBR của model — hiện chỉ kính. Không dùng
+   *  scene.environment vì từ three r16x nó áp cả cho MeshLambertMaterial làm tường, sàn sáng bệch. */
+  setEnvironment(env: THREE.Texture | null) {
+    for (const m of this.mats) {
+      if (m instanceof THREE.MeshStandardMaterial && m.envMap !== env) {
+        m.envMap = env;
+        m.needsUpdate = true;
+      }
+    }
+  }
+
   private edgeMat!: THREE.LineBasicMaterial;
   private glassEdgeMat!: THREE.LineBasicMaterial;
   private highlighted = false;

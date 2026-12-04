@@ -526,6 +526,18 @@ export class SelectionController {
     }
   }
 
+  /** Bounding box (toạ độ local của `model.group`, đã cộng offset bung) của một entity, hoặc null nếu không có hình. */
+  getEntityBox(id: number, target = new THREE.Box3()): THREE.Box3 | null {
+    this.ensureEntityBoxes();
+    if (!this.entityBoxValid![id]) return null;
+    const b = this.entityBoxes!, o = id * 6;
+    target.min.set(b[o], b[o + 1], b[o + 2]);
+    target.max.set(b[o + 3], b[o + 4], b[o + 5]);
+    const off = this.model.explodeOffset(id);
+    if (off) target.translate(new THREE.Vector3(off[0], off[1], off[2]));
+    return target;
+  }
+
   /** Bounding box (toạ độ local của `model.group`) của các entity đang chọn, hoặc null nếu rỗng. */
   getSelectionBox(): THREE.Box3 | null {
     if (!this.selected.size) return null;

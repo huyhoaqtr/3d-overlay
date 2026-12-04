@@ -206,6 +206,8 @@ export interface ViewerContext {
   axisGizmo: AxisGizmo;
   fpsMeter: FpsMeter;
   capGroup: THREE.Group;
+  /** môi trường studio cho vật liệu PBR (kính) của các layer */
+  envMap: THREE.Texture;
   /** dựng lại nắp mặt cắt; `interactive` = đang kéo mặt cắt (nắp quá lớn trên máy ít RAM thì tạm ẩn, dựng khi thả) */
   updateSectionCaps: (opts?: { interactive?: boolean }) => void;
   /** mặt phẳng cắt có tay nắm (kéo / xoay) — X, Y, Z theo trục file */

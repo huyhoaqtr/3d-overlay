@@ -10,6 +10,15 @@ import type { CubeControlHit } from '../viewport/viewCubeControls';
 import type { SelectionApi } from './selectionApi';
 import type { LayerState, ViewerContext } from './types';
 
+/** chạm (cảm ứng / bút): bán kính vùng bắt quanh điểm chạm (px CSS) — sai số đầu ngón tay */
+const TOUCH_PICK_RADIUS = 8;
+/** các vòng tia mẫu: cách nhau 1px để vật chỉ rộng 1px (đố kính nhìn nghiêng) cũng không lọt khe */
+const TOUCH_PICK_RINGS: { r: number; n: number }[] = Array.from({ length: TOUCH_PICK_RADIUS }, (_, i) => ({ r: i + 1, n: 16 }));
+/** vật có hộp bao chiếu lên màn hình hẹp hơn chừng này (px, cạnh ngắn) coi là "mảnh": cột, đố cửa, thanh… */
+const TOUCH_THIN_PX = 12;
+/** vật mảnh chỉ thắng vật ở tâm khi không nằm sau nó quá tỉ lệ này (vật ở xa lấp ló sau mép không được chọn) */
+const TOUCH_DEPTH_SLACK = 1.03;
+
 export interface Interaction {
   /** đánh dấu đang tương tác (tạm dừng snap của Measure); `autoEndMs` = tự kết thúc sau ngần ấy ms không có thao tác mới */
   begin(autoEndMs?: number): void;
@@ -98,6 +107,10 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   c.el.appendChild(boxEl);
 
   const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const tmpBox = new THREE.Box3();
+  const tmpMat = new THREE.Matrix4();
+  const tmpV = new THREE.Vector3();
   (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;   // BVH dừng ở giao điểm đầu
   let down: { x: number; y: number; pointerId: number } | null = null;
   let boxSelecting = false;
@@ -350,6 +363,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    const touch = e.pointerType !== 'mouse';
 
     // Click vào ViewCube để xoay camera mượt mà
     if (cubeNav.isOver(x, y)) {
@@ -367,21 +381,74 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     }
     measure.clearSelection();
 
-    raycaster.setFromCamera(new THREE.Vector2(
-      ((x) / rect.width) * 2 - 1, -((y) / rect.height) * 2 + 1), c.camera);
+    const best = touch ? pickTouch(x, y, rect) : pickAt(x, y, rect);
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      if (best) selection.toggleIn(best.l, best.id);
+    } else {
+      selection.selectIn(best?.l ?? null, best?.id ?? null);
+    }
+  };
+
+  /** vật gần nhất (qua mọi layer đang hiện) dưới điểm (x, y) px của khung nhìn */
+  const pickAt = (x: number, y: number, rect: DOMRect): { l: LayerState; id: number; distance: number } | null => {
+    ndc.set((x / rect.width) * 2 - 1, -(y / rect.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, c.camera);
     const clipPlanes = renderer.clippingPlanes;
     (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = !clipPlanes.length;
     let best: { l: LayerState; id: number; distance: number } | null = null;
     for (const l of c.layers.values()) {
       if (!l.holder.visible) continue;
       const h = l.selection.hitTest(raycaster, clipPlanes);
-      if (h && (!best || h.distance < best.distance)) best = { l, ...h };
+      if (h && (!best || h.distance < best.distance)) best = { l, id: h.id, distance: h.distance };
     }
-    if (e.ctrlKey || e.metaKey || e.shiftKey) {
-      if (best) selection.toggleIn(best.l, best.id);
-    } else {
-      selection.selectIn(best?.l ?? null, best?.id ?? null);
+    return best;
+  };
+
+  /** cạnh ngắn (px) của hộp bao một vật chiếu lên màn hình */
+  const screenThickness = (l: LayerState, id: number, rect: DOMRect): number => {
+    const box = l.selection.getEntityBox(id, tmpBox);
+    if (!box) return Infinity;
+    tmpMat.multiplyMatrices(c.camera.projectionMatrix, c.camera.matrixWorldInverse).multiply(l.model.group.matrixWorld);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = 0; k < 8; k++) {
+      tmpV.set(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z).applyMatrix4(tmpMat);
+      const sx = ((tmpV.x + 1) / 2) * rect.width, sy = ((1 - tmpV.y) / 2) * rect.height;
+      if (sx < x0) x0 = sx; if (sx > x1) x1 = sx; if (sy < y0) y0 = sy; if (sy > y1) y1 = sy;
     }
+    return Math.min(x1 - x0, y1 - y0);
+  };
+
+  /**
+   * Chọn khi chạm: đầu ngón tay lệch vài px là tia ở tâm trượt khỏi vật mảnh (cột, đố cửa) và trúng tường phía sau.
+   * Bắn thêm các vòng tia quanh điểm chạm; nếu vật ở tâm không mảnh mà gần đó có vật mảnh (hộp bao trên màn hình hẹp,
+   * không nằm sau vật ở tâm) thì chọn vật mảnh gần điểm chạm nhất. Vật to (tường, tấm kính) chạm vào giữa vẫn chọn như cũ.
+   */
+  const pickTouch = (x: number, y: number, rect: DOMRect): { l: LayerState; id: number; distance: number } | null => {
+    const center = pickAt(x, y, rect);
+    if (center && screenThickness(center.l, center.id, rect) <= TOUCH_THIN_PX) return center;
+    const cand = new Map<string, { hit: { l: LayerState; id: number; distance: number }; r: number }>();
+    for (const { r, n } of TOUCH_PICK_RINGS) {
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const h = pickAt(x + Math.cos(a) * r, y + Math.sin(a) * r, rect);
+        if (!h || (center && h.l === center.l && h.id === center.id)) continue;
+        const k = `${h.l.key}:${h.id}`;
+        const f = cand.get(k);
+        if (!f || r < f.r || (r === f.r && h.distance < f.hit.distance)) cand.set(k, { hit: h, r });
+      }
+    }
+    const maxDist = center ? center.distance * TOUCH_DEPTH_SLACK : Infinity;
+    let best: { hit: { l: LayerState; id: number; distance: number }; r: number } | null = null;
+    for (const f of cand.values()) {
+      if (f.hit.distance > maxDist || screenThickness(f.hit.l, f.hit.id, rect) > TOUCH_THIN_PX) continue;
+      if (!best || f.r < best.r || (f.r === best.r && f.hit.distance < best.hit.distance)) best = f;
+    }
+    if (best) return best.hit;
+    if (center) return center;
+    // chạm vào khoảng trống sát cạnh vật: lấy vật gần điểm chạm nhất
+    let near: { hit: { l: LayerState; id: number; distance: number }; r: number } | null = null;
+    for (const f of cand.values()) if (!near || f.r < near.r) near = f;
+    return near?.hit ?? null;
   };
 
   const onDblClick = (e: MouseEvent) => {
