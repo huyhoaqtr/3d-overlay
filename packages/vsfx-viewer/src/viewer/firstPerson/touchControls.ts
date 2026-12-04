@@ -112,6 +112,7 @@ export function createTouchControls(
     });
     joy.addEventListener('pointerup', e => { if (e.pointerId === joyPointerId) { e.stopPropagation(); resetJoy(); } });
     joy.addEventListener('pointercancel', e => { if (e.pointerId === joyPointerId) resetJoy(); });
+    joy.addEventListener('lostpointercapture', e => { if (e.pointerId === joyPointerId) resetJoy(); });
 
     // ---- Lưới 2×2 đồng bộ 4 nút ở góc dưới phải (cột trái: + / − tốc độ; cột phải: ▲ / ▼ độ cao)
     const pad = document.createElement('div');
@@ -165,6 +166,7 @@ export function createTouchControls(
       btn.addEventListener('pointerdown', start);
       btn.addEventListener('pointerup', end);
       btn.addEventListener('pointercancel', end);
+      btn.addEventListener('lostpointercapture', end);
     };
 
     const bindTap = (btn: HTMLButtonElement, onTap: () => void) => {

@@ -74,33 +74,88 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     c.invalidate();
   };
 
-  // ---- bàn phím
+  // ---- bàn phím (dùng mã phím vật lý `e.code` để không bị kẹt bởi bộ gõ Tiếng Việt Telex/Unikey, CapsLock, Shift+Numpad…)
+  const MOVE_KEY_BY_CODE: Record<string, string> = {
+    KeyW: 'w',
+    KeyA: 'a',
+    KeyS: 's',
+    KeyD: 'd',
+    KeyQ: 'q',
+    KeyE: 'e',
+    ArrowUp: 'arrowup',
+    ArrowDown: 'arrowdown',
+    ArrowLeft: 'arrowleft',
+    ArrowRight: 'arrowright',
+  };
+  const isEditableTarget = (t: EventTarget | null) => {
+    const el = t as HTMLElement | null;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || el.isContentEditable;
+  };
+  const resetInput = () => {
+    fp.keys.clear();
+    fp.dragging = false;
+    fp.lookPointerId = null;
+    wheelDir = 0;
+    wheelUntil = 0;
+  };
   const onKeyDown = (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isEditableTarget(e.target)) return;
+    if (
+      e.ctrlKey || e.metaKey || e.altKey ||
+      e.key === 'Control' || e.key === 'Meta' || e.key === 'Alt' || e.key === 'OS' || e.key === 'Escape'
+    ) {
+      // Đang giữ phím di chuyển mà bấm Ctrl/Alt/Cmd/Win (vd macOS nuốt keyup khi giữ Cmd, Alt mở menu trình duyệt) -> nhả ngay
+      fp.keys.clear();
+      return;
+    }
+    if (e.key === 'Shift') {
+      fp.keys.add('shift');
+      return;
+    }
     const k = e.key.toLowerCase();
-    if (k === '+' || k === '=' || k === 'add' || k === '-' || k === '_' || k === 'subtract') {
+    if (
+      e.code === 'Equal' || e.code === 'NumpadAdd' || k === '+' || k === '=' || k === 'add' ||
+      e.code === 'Minus' || e.code === 'NumpadSubtract' || k === '-' || k === '_' || k === 'subtract'
+    ) {
       // + / - đổi tốc độ di chuyển (nhân 1.25 mỗi lần), hiện nhãn tốc độ tạm thời
-      adjustSpeed(k === '+' || k === '=' || k === 'add');
+      adjustSpeed(e.code === 'Equal' || e.code === 'NumpadAdd' || k === '+' || k === '=' || k === 'add');
       e.preventDefault();
       return;
     }
-    if ('wasdqe'.includes(k) && k.length === 1 || k.startsWith('arrow')) {
-      fp.keys.add(k);
+    // Chỉ nhận sự kiện từ phím vật lý thật (`e.code` hợp lệ); bỏ qua phím ảo `VK_PACKET` (`e.code === ''`) do Unikey/EVKey
+    // phát lại khi gõ tổ hợp Telex (dad -> đa, adw -> ăd, ded -> đe…) vì `keyup` của chúng có `e.key === 'Unidentified'`.
+    const moveKey = MOVE_KEY_BY_CODE[e.code];
+    if (moveKey) {
+      fp.keys.add(moveKey);
       if (e.shiftKey) fp.keys.add('shift'); else fp.keys.delete('shift');
       e.preventDefault();
       c.invalidate();
     }
   };
   const onKeyUp = (e: KeyboardEvent) => {
-    fp.keys.delete(e.key.toLowerCase());
-    if (!e.shiftKey) fp.keys.delete('shift');
+    const moveKey = MOVE_KEY_BY_CODE[e.code];
+    if (moveKey) fp.keys.delete(moveKey);
+    if (e.key) fp.keys.delete(e.key.toLowerCase());
+    if (!e.shiftKey || e.key === 'Shift') fp.keys.delete('shift');
+    if (e.key === 'Meta' || e.key === 'Alt' || e.key === 'OS') fp.keys.clear();
   };
-  const onBlur = () => fp.keys.clear();
+  const onVisibilityChange = () => {
+    if (document.hidden) resetInput();
+  };
+  const onFocusIn = (e: FocusEvent) => {
+    if (isEditableTarget(e.target)) fp.keys.clear();
+  };
+  const onCanvasContextMenu = (e: MouseEvent) => {
+    // OrbitControls tắt khi ở 1st Person nên cần chặn menu chuột phải trên canvas (menu hệ thống chiếm vòng lặp phím làm mất keyup)
+    e.preventDefault();
+    resetInput();
+  };
 
   // ---- chuột / chạm: kéo = quay đầu (theo dõi riêng pointerId để dùng song song với joystick cảm ứng)
   const onPointerDown = (e: PointerEvent) => {
+    if (!e.shiftKey && fp.keys.has('shift')) fp.keys.delete('shift');
     const rect = dom.getBoundingClientRect();
     if ((e.pointerType === 'mouse' && e.button !== 0) || cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top)) return;
     if (fp.lookPointerId !== null) return;
@@ -307,11 +362,17 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     fp.last = performance.now();
     applyView();
     dom.addEventListener('pointerdown', onPointerDown);
+    dom.addEventListener('contextmenu', onCanvasContextMenu);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
+    window.addEventListener('blur', resetInput);
+    window.addEventListener('contextmenu', resetInput, { capture: true });
+    window.addEventListener('dragstart', resetInput);
+    window.addEventListener('focusin', onFocusIn);
+    document.addEventListener('visibilitychange', onVisibilityChange);
   };
 
   const exit = () => {
@@ -321,15 +382,19 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     touch.hide();
     toast.hide();
     cubeNav.visible = true;
-    fp.dragging = false;
-    fp.lookPointerId = null;
-    fp.keys.clear();
+    resetInput();
     dom.removeEventListener('pointerdown', onPointerDown);
+    dom.removeEventListener('contextmenu', onCanvasContextMenu);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerUp);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
-    window.removeEventListener('blur', onBlur);
+    window.removeEventListener('blur', resetInput);
+    window.removeEventListener('contextmenu', resetInput, { capture: true } as EventListenerOptions);
+    window.removeEventListener('dragstart', resetInput);
+    window.removeEventListener('focusin', onFocusIn);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     const sv = fp.saved;
     fp.saved = null;
     if (sv) {
