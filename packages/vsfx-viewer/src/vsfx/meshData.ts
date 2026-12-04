@@ -901,11 +901,14 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             const oy = e[1] * x + e[5] * y + e[13] + view.s * dupY;
             if (oy <= view.crop[3]) texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * sy, origin: [e[0] * x + e[4] * y + e[12], oy, 0], ax: ax.clone().normalize().toArray() as [number, number, number], ay: ay.clone().normalize().toArray() as [number, number, number] });
           }
+          const sx = ax.length() || 1;
           texts.push({
             entity: id, color: redKeep(sh, color) || lineInk || (labelInk && sh.text.s.length > 3 && !sh.text.s.includes(':') ? labelInk : color), text: sh.text.s, height: sh.text.h * sy,
             origin: [e[0] * x + e[4] * y + e[12] - (view ? 0 : ox), e[1] * x + e[5] * y + e[13] - (view ? 0 : oy), e[2] * x + e[6] * y + e[14] - (view ? 0 : oz) + (view && !view.plan && view.fromRecords ? 0.03 : 0)],   // chữ chú thích mặt đứng/mặt cắt luôn nằm trên hình học mô hình (Revit vẽ chú thích đè lên mô hình)
 
             ax: ax.normalize().toArray() as [number, number, number], ay: ay.normalize().toArray() as [number, number, number],
+            ...(sh.text.center ? { center: true } : {}),
+            ...(sh.text.maxWidth ? { maxWidth: sh.text.maxWidth * sx } : {}),
           });
           continue;
         }

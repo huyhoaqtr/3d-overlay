@@ -547,7 +547,7 @@ export class SceneModel {
       const W = (w / PX) * em * sx;
       const ax = new THREE.Vector3(...t.ax), ay = new THREE.Vector3(...t.ay), az = new THREE.Vector3().crossVectors(ax, ay);
       const o = new THREE.Vector3(...t.origin)
-        .addScaledVector(ax, -4 / PX * em * sx).addScaledVector(ay, -0.35 * em)   // góc dưới-trái của canvas
+        .addScaledVector(ax, t.center ? -W / 2 : -4 / PX * em * sx).addScaledVector(ay, -0.35 * em)   // góc dưới-trái của canvas
         .addScaledVector(ax, W / 2).addScaledVector(ay, H / 2);              // tâm mặt phẳng
       mesh.matrix.makeBasis(ax.multiplyScalar(W), ay.multiplyScalar(H), az).setPosition(o);
     };

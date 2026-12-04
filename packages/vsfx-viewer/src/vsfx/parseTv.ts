@@ -462,7 +462,12 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
       if (sh.color) col = sh.color;
       // Chữ: màu trong bản ghi màu; không có -> đen (màu đối tượng ở đây là trắng của khung giấy, từng làm "A103" trắng trên giấy trắng).
       // Màu xanh lá của nhãn view KHÔNG nằm trong bản ghi màu hay vật liệu gần đó (đã dò) -> hiệu chỉnh theo ảnh ở meshData (viewLabel).
-      if (sh.text) { const tc = lineColor(raw, sh.off - 2); col = tc > 0 ? tc : 0x0a0a0a; alpha = 1; }
+      if (sh.text) {
+        let tc = lineColor(raw, sh.off - 2);
+        if (tc < 0 && sh.off >= 13 && raw[sh.off - 13] === 1 && raw[sh.off - 12] === 0 && raw[sh.off - 8] === 0xc2)
+          tc = (raw[sh.off - 9] << 16) | (raw[sh.off - 10] << 8) | raw[sh.off - 11];
+        col = tc > 0 ? tc : 0x0a0a0a; alpha = 1;
+      }
       if (sh.line) {
         const lc = sh.color !== undefined ? sh.color : lineColor(raw, sh.off - 9);   // biến thể có khối thuộc tính: màu nằm ngay trong header
         col = lc >= 0 ? (lc || 0x0a0a0a) : (curColor || 0x0a0a0a);
@@ -580,6 +585,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     }
   }
   if (views) fixHeadTexts(live, views);
+  if (sheet || plan) fixSymbolBoxTexts(live);
   return {
     format: 'OdTv (Revit)', sheet, plan, views, shells, instances: live, records: recs.length, transforms: nxf,
     inserts: 0, skipped: 0, unitMM: (pre?.unitMM !== undefined ? pre.unitMM : detectUnitMM(raw)) ?? 304.8, materials,
@@ -1119,5 +1125,67 @@ function colorLeaderTexts(instances: Instance[]) {
       return ends.some(([ex, ey]) => ex >= x - 2 * h && ex <= x + w + 2 * h && ey >= y - 2 * h && ey <= y + 3 * h);
     });
     if (hit) for (const p of ins.parts) p.color = arcs[0].color;
+  }
+}
+
+/** Ô ký hiệu nhỏ (vd [特1/随煙] trong A025): Revit ngắt dòng thành 3–4 text riêng khiến dòng cuối rơi xuống ngoài đáy ô -> gộp lại thành 2 dòng canh giữa trong ô. */
+function fixSymbolBoxTexts(instances: Instance[]) {
+  const byH = new Map<string, Instance[]>();
+  for (const ins of instances) {
+    if (!ins.handle) continue;
+    let a = byH.get(ins.handle);
+    if (!a) byH.set(ins.handle, a = []);
+    a.push(ins);
+  }
+  for (const list of byH.values()) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, hasLine = false;
+    const ts: { sh: Shell; part: Instance['parts'][number] }[] = [];
+    for (const ins of list) for (const p of ins.parts) for (const sh of p.shells) {
+      if (sh.line) {
+        hasLine = true;
+        for (let i = 0; i + 2 < sh.verts.length; i += 3) {
+          const x = sh.verts[i], y = sh.verts[i + 1];
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+      } else if (sh.text && !sh.text.rot && !sh.text.abs) {
+        ts.push({ sh, part: p });
+      }
+    }
+    const bw = x1 - x0, bh = y1 - y0;
+    if (!hasLine || bw <= 0.01 || bw >= 0.1 || bh <= 0.01 || bh >= 0.1) continue;
+    if (ts.length !== 3 && ts.length !== 4) continue;
+    if (!ts.some(t => t.sh.verts[1] < y0 || t.sh.verts[1] > y1)) continue;
+    ts.sort((a, b) => b.sh.verts[1] - a.sh.verts[1]);
+    const step = (ts[0].sh.verts[1] - ts[ts.length - 1].sh.verts[1]) / (ts.length - 1);
+    if (step <= 0) continue;
+    const drop = new Set<Shell>();
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, maxW = bw * 0.88;
+    const keep: Shell[] = [];
+    const toHalfNum = (s: string) => s.replace(/[\uff10-\uff19]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+    if (ts.length === 3) {
+      ts[0].sh.text!.s = toHalfNum(ts[0].sh.text!.s + ts[1].sh.text!.s);
+      ts[2].sh.text!.s = toHalfNum(ts[2].sh.text!.s);
+      drop.add(ts[1].sh);
+      keep.push(ts[0].sh, ts[2].sh);
+    } else {
+      ts[0].sh.text!.s = toHalfNum(ts[0].sh.text!.s + ts[1].sh.text!.s);
+      ts[2].sh.text!.s = toHalfNum(ts[2].sh.text!.s + ts[3].sh.text!.s);
+      drop.add(ts[1].sh);
+      drop.add(ts[3].sh);
+      keep.push(ts[0].sh, ts[2].sh);
+    }
+    keep[0].verts[1] = cy + 0.08 * bh;
+    keep[1].verts[1] = cy - 0.40 * bh;
+    for (const sh of keep) {
+      sh.verts[0] = cx;
+      sh.text!.h *= 0.86;
+      sh.text!.center = true;
+      sh.text!.maxWidth = maxW;
+    }
+    for (const ins of list) {
+      for (const p of ins.parts) p.shells = p.shells.filter(sh => !drop.has(sh));
+      ins.parts = ins.parts.filter(p => p.shells.length);
+    }
   }
 }

@@ -159,24 +159,27 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
     const extra: Instance[] = [];
     for (const ins of live) {
       if (ins.paper) continue;
+      const e = ins.M.elements;
       const legParts: typeof ins.parts = [], papParts: typeof ins.parts = [];
       for (const p of ins.parts) {
         const ls: typeof p.shells = [], ps: typeof p.shells = [];
         for (const sh of p.shells) {
           const x = sh.verts[0], y = sh.verts[1];
-          if (x !== undefined && inL(x, y)) ls.push(sh);
-          else if (x !== undefined && inPaper(x, y)) ps.push(sh);
+          if (x === undefined) continue;
+          const wx = e[0] * x + e[4] * y + e[12], wy = e[1] * x + e[5] * y + e[13];
+          if (inL(wx, wy)) ls.push(sh);
+          else if (inPaper(wx, wy)) ps.push(sh);
         }
         if (ls.length) legParts.push({ ...p, shells: ls });
         if (ps.length) papParts.push({ ...p, shells: ps });
       }
       if (papParts.length && legParts.length) {
-        extra.push({ ...ins, parts: papParts, M: frameM.clone(), paper: true });
+        extra.push({ ...ins, parts: papParts, M: frameM.clone().multiply(ins.M), paper: true });
         ins.parts = legParts;
       } else if (papParts.length && !legParts.length) {
-        ins.M = frameM.clone(); ins.paper = true; continue;
+        ins.M = frameM.clone().multiply(ins.M); ins.paper = true; continue;
       }
-      if (legParts.length) { ins.M = T.clone(); ins.paper = true; ins.annotation = true; }
+      if (legParts.length) { ins.M = T.clone().multiply(ins.M); ins.paper = true; ins.annotation = true; }
     }
     if (extra.length) live.push(...extra);
     return null;

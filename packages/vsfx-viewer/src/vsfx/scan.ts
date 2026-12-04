@@ -243,21 +243,18 @@ export function scanCircles(raw: Uint8Array): Shell[] {
 export function scanArcs(raw: Uint8Array): Shell[] {
   const L = raw.length, { f64 } = views(raw), out: Shell[] = [];
   const SIG = [3, 0, 0, 0, 1, 0, 0, 0, 0, 0x0c, 0, 0, 0, 0, 1];
-  outer: for (let o = 0; o + 15 + 72 <= L; o++) {
-    // 03 = cung có vòng tròn đánh dấu (111_sheet_01); 01 = cung trơn (111_sheet_05: cung mở cửa r ≈ 2 ft, cung 延焼 r = 9.8 / 24.3 ft)
-    if (raw[o] !== 3 && raw[o] !== 1) continue;
-    for (let k = 1; k < SIG.length; k++) if (raw[o + k] !== SIG[k]) continue outer;
-    const b = o + 15, P = Array.from({ length: 9 }, (_, i) => f64(b + i * 8));
-    if (!P.every(x => Number.isFinite(x) && Math.abs(x) < 1e5) || P[2] !== P[5] || P[2] !== P[8]) continue;
+  const pushArc = (b: number, recOnly?: boolean, color?: number): number | null => {
+    const P = Array.from({ length: 9 }, (_, i) => f64(b + i * 8));
+    if (!P.every(x => Number.isFinite(x) && Math.abs(x) < 1e5) || P[2] !== P[5] || P[2] !== P[8]) return null;
     // tâm đường tròn ngoại tiếp 3 điểm (mặt phẳng XY)
     const [ax, ay, bx, by, cx, cy] = [P[0], P[1], P[3], P[4], P[6], P[7]];
     const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
     const span = Math.hypot(cx - ax, cy - ay);
-    if (!(Math.abs(d) > 1e-12 * Math.max(1, span * span)) || span < 1e-6) continue;
+    if (!(Math.abs(d) > 1e-12 * Math.max(1, span * span)) || span < 1e-6) return null;
     const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
     const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d, uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
     const r = Math.hypot(ax - ux, ay - uy);
-    if (!(r > 0 && r < 1e5)) continue;
+    if (!(r > 0 && r < 1e5)) return null;
     const ang = (x: number, y: number) => Math.atan2(y - uy, x - ux);
     const t0 = ang(ax, ay), TAU = 2 * Math.PI;
     const norm = (t: number) => ((t - t0) % TAU + TAU) % TAU;
@@ -268,9 +265,33 @@ export function scanArcs(raw: Uint8Array): Shell[] {
       const t = t0 + (sweep * i) / SEG;
       v[i * 3] = ux + r * Math.cos(t); v[i * 3 + 1] = uy + r * Math.sin(t); v[i * 3 + 2] = P[2];
     }
-    out.push({ off: b, end: b + 72, verts: v, faces: new Int32Array(0), faceColors: null, line: true, recOnly: raw[o] === 1 || undefined });
+    out.push({ off: b, end: b + 72, verts: v, faces: new Int32Array(0), faceColors: null, line: true, ...(recOnly ? { recOnly: true } : {}), ...(color !== undefined ? { color } : {}) });
+    return r;
+  };
+  for (let o = 0; o + 15 + 72 <= L; o++) {
+    // Biến thể có khối thuộc tính `01 00 00 04 … 08 00 14 … 01 00 [B G R] C2 00 | 0C 00 00 00 00 01 | 9 f64` (4 góc bo tròn của ô ký hiệu A025)
+    if (o >= 34 && raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && raw[o + 5] === 1 && o + 6 + 72 <= L) {
+      const b = o + 6;
+      let attr = false;
+      for (let q = b - 18; q >= b - 34; q--) {
+        if (raw[q] === 0x08 && !raw[q + 1] && raw[q + 2] === 0x14 && q >= 14 && raw[q - 14] === 1 && !raw[q - 13] && !raw[q - 12] && raw[q - 11] === 4) {
+          attr = true; break;
+        }
+      }
+      if (attr) {
+        const col = raw[b - 13] === 1 && !raw[b - 12] && raw[b - 8] === 0xc2 ? ((raw[b - 9] << 16) | (raw[b - 10] << 8) | raw[b - 11]) : undefined;
+        if (pushArc(b, false, col) != null) { o = b + 71; continue; }
+      }
+    }
+    // 03 = cung có vòng tròn đánh dấu (111_sheet_01); 01 = cung trơn (111_sheet_05: cung mở cửa r ≈ 2 ft, cung 延焼 r = 9.8 / 24.3 ft)
+    if (raw[o] !== 3 && raw[o] !== 1) continue;
+    let ok = true;
+    for (let k = 1; k < SIG.length; k++) if (raw[o + k] !== SIG[k]) { ok = false; break; }
+    if (!ok) continue;
+    const b = o + 15, r = pushArc(b, raw[o] === 1);
+    if (r == null) continue;
     // vòng tròn nhỏ ở điểm đầu
-    const q = b + 72 + 5;
+    const q = b + 72 + 5, SEG = 32, TAU = 2 * Math.PI;
     if (q + 32 <= L && raw[q] === 0x0c && !raw[q + 1] && !raw[q + 2] && !raw[q + 3] && !raw[q + 4]) {
       const ccx = f64(q + 5), ccy = f64(q + 13), ccz = f64(q + 21), rr = f64(q + 29);
       if ([ccx, ccy, ccz, rr].every(Number.isFinite) && rr > 0 && rr < r) {
