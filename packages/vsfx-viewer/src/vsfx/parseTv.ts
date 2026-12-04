@@ -673,7 +673,8 @@ function markPaperSpace(instances: Instance[]): boolean {
           if (v > b[d + 3]) b[d + 3] = v;
         }
     }
-    if (has2d && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = true; }
+    // nhãn view (tên view + gạch chân, 1–4 shell: school_sheet_1, sheet3, file_15_sheet_1) tô xanh lá; bảng thống kê (111_sheet_h01: 1939 nét + chữ) giữ màu đen
+    if (has2d && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = ins.parts.reduce((n, p) => n + p.shells.length, 0) <= 20 || undefined; }
   }
   // Các thực thể khác của trang giấy (đầu bảng sửa đổi "Description"/"Date", dòng bảng… mang ma trận đặt tờ giấy; hoặc instance chỉ gồm chữ trong khổ giấy như tiêu đề view)
   for (const ins of instances) {

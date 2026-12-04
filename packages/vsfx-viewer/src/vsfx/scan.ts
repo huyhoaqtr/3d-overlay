@@ -119,6 +119,7 @@ export function scanShellsRange(raw: Uint8Array, lo: number, hi: number): { shel
  * như viewer gốc). Chỉ nhận khi có bản ghi màu đó phía trước, để khỏi nhầm với byte 05 ngẫu nhiên. Suy luận, chưa có spec. */
 export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
   const L = raw.length, { f64, u32 } = views(raw), lines: Shell[] = [];
+  let runEnd = -1, runColor: number | undefined;   // cuối nét vừa nhận (bản ghi có màu) + màu của nó
   const pushLine = (s: number, cnt: number, color?: number): number => {
     const v = new Float64Array(cnt * 3);
     for (let i = 0; i < cnt * 3; i++) {
@@ -151,6 +152,12 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
     const cnt = u32(h + 5), s = h + 9;
     if (cnt < 2 || cnt > 100000 || s + cnt * 24 > L) continue;
     let hasColor = false, lineColorVal: number | undefined;
+    // Loạt nét liền nhau (111_sheet_h01: bảng thống kê, `07 00 00 00` rồi 7 bản ghi 05 nối tiếp, cách nhau 2 byte 0): chỉ nét ĐẦU có bản ghi màu;
+    // các nét sau dùng chung màu đó — trước đây bị bỏ (ngắn, không màu) nên bảng mất viền ô.
+    if (o > runEnd && o <= runEnd + 4 && raw.subarray(runEnd, o).every(b => !b)) { hasColor = true; lineColorVal = runColor; }
+    // Nét kiểu 20 (kiểu nét / độ dày riêng) đứng ngay sau khối thuộc tính `05 00 00 03 80 …` (20 byte, không màu = ByLayer): viền ô của bảng thống kê
+    // (111_sheet_h01: 2849 đoạn ngắn, trước đây bị lọc vì ngắn và không có bản ghi màu). Chỉ với file bản vẽ.
+    if (lenient && raw[o] === 0x20 && o >= 20 && raw[o - 20] === 5 && !raw[o - 19] && !raw[o - 18] && raw[o - 17] === 3 && raw[o - 16] === 0x80) hasColor = true;
     for (let q = h - 1; q >= Math.max(0, h - 60) && !hasColor; q--) {
       // Bản ghi thuộc tính màu của đường: 0D hoặc 0C theo sau là [B G R] C2 (màu riêng) hoặc [0 0 0] C0 (ByLayer).
       // file_5.vsfx dùng prefix 0D 06/04; file_17.vsfx dùng prefix 0C 0C; file_2.vsfx / 123.vsfx dùng 0D 02.
@@ -176,6 +183,7 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
       if (len <= 5) continue;
     }
     lines.push({ off: s, end: s + cnt * 24, verts: v, faces: new Int32Array(0), faceColors: null, line: true, color: lineColorVal });
+    if (hasColor) { runEnd = s + cnt * 24; runColor = lineColorVal; }
     o = s + cnt * 24 - 1;
   }
   return lines;
