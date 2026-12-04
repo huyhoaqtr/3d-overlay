@@ -31,8 +31,8 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
                 <span className="action-desc">Xoay mô hình quanh tâm (Orbit 3D)</span>
               </div>
               <div className="shortcut-item">
-                <span className="key-combo">Chuột phải + Kéo</span>
-                <span className="action-desc">Trượt tịnh tiến khung nhìn (Pan)</span>
+                <span className="key-combo">Lệnh Pan + Chuột trái kéo</span>
+                <span className="action-desc">Trượt tịnh tiến khung nhìn (Pan) — bật lệnh Pan trên thanh công cụ</span>
               </div>
               <div className="shortcut-item">
                 <span className="key-combo">Lăn con trỏ cuộn</span>
