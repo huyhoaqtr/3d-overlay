@@ -86,6 +86,9 @@ function stripes(P: number[][], v: SheetView, out: number[]) {
 }
 
 /** Nét gạch–chấm của đường lưới (mặt bằng; hiệu chỉnh theo ảnh gốc): gạch 0.06, hở 0.012, chấm 0.008, hở 0.012 ft giấy; bắt đầu bằng gạch. */
+/** Hệ số làm tối màu gần trắng của mô hình 3D (xem tone3D trong buildMeshData) */
+const WHITE_TONE = 0.9;
+
 function dashDotSeg(p: number[], q: number[], out: number[]) {
   const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
   if (len < 1e-9) return;
@@ -325,7 +328,7 @@ export function framedPanes(part: { shells: Shell[]; color?: number }, unitMM: n
 export function isPanel(sh: Shell, unitMM = 1): boolean {
   const v = sh.verts, f = sh.faces;
   let best = 0, nx = 0, ny = 0, nz = 0, ux = 0, uy = 0, uz = 0;
-  for (let k = 0; k < f.length; ) {
+  for (let k = 0; k < f.length;) {
     const n = Math.abs(f[k]);
     if (f[k] > 0 && n >= 3) {
       const i0 = f[k + 1] * 3, i1 = f[k + 2] * 3, i2 = f[k + 3] * 3;
@@ -365,7 +368,7 @@ export function isGlass(color: number, sh: Shell, unitMM = 1): boolean {
   // Tấm kính đặt nghiêng (vd lá kính cửa chớp 368201 ở mp.vsfx): AABB bị phình theo góc nghiêng -> đo bề dày theo pháp tuyến của mặt lớn nhất
   const f = sh.faces;
   let bestArea = 0, nx = 0, ny = 0, nz = 0;
-  for (let k = 0; k < f.length; ) {
+  for (let k = 0; k < f.length;) {
     const n = Math.abs(f[k]);
     if (f[k] > 0 && n >= 3) {
       const i0 = f[k + 1] * 3, i1 = f[k + 2] * 3, i2 = f[k + 3] * 3;
@@ -471,7 +474,7 @@ export function isAnnotationInstance(ins: VsfxModel['instances'][number]): boole
   return false;
 }
 
-const GENERIC_NAME = /^(tv|\(block\)|OdIfcRepresentationMap)$/;export function entityIds(instances: VsfxModel['instances']): { idOf: number[]; names: string[]; handles: string[]; unselectable: number[] } {
+const GENERIC_NAME = /^(tv|\(block\)|OdIfcRepresentationMap)$/; export function entityIds(instances: VsfxModel['instances']): { idOf: number[]; names: string[]; handles: string[]; unselectable: number[] } {
   const idOf: number[] = [], names: string[] = [], handles: string[] = [], unselectableIds = new Set<number>(), idByKey = new Map<string, number>();
   instances.forEach((ins, i) => {
     const annot = isAnnotationInstance(ins);
@@ -589,6 +592,15 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   /** model 3D (không phải bản vẽ): chú thích nhỏ (chữ level, ký hiệu lưới) phóng theo tỉ lệ in — xem scaleAnn3D. Bản vẽ (sheet/plan) KHÔNG phóng:
    *  instance trang giấy (khung tên, nhãn view) cũng không có view nên trước đây bị phóng ×100, camera fit theo chữ -> bản vẽ thu thành một chấm. */
   const ann3D = !model.sheet && !model.plan;
+  // Mô hình 3D: màu gần trắng (mọi kênh ≥ E6 — nhiều file Revit/IFC lưu mặt FFFFFF) ánh sáng chiếu vào thành trắng tinh, lẫn với nền sáng ->
+  // hạ nhẹ độ sáng (× 0.9: FFFFFF -> E6E6E6), giữ sắc độ. Chỉ áp ngoài viewport/bản vẽ (giấy trắng như ảnh gốc) và không áp cho màu thật.
+  const tone3D = (c: number) => {
+    if (!ann3D) return c;
+    const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    if (r < 0xe6 || g < 0xe6 || b < 0xe6) return c;
+    const k = WHITE_TONE;
+    return (Math.round(r * k) << 16) | (Math.round(g * k) << 8) | Math.round(b * k);
+  };
 
   // Ước tính kích thước mô hình để scale độ lệch dz cho IfcSite và ngưỡng lọc cạnh siêu nhỏ theo tỉ lệ model
   const scale = modelScale(instances, unitMM);
@@ -739,7 +751,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       // nhãn view trên giấy: ảnh gốc vẽ xanh lá (màu này không có trong bản ghi màu của file — hiệu chỉnh theo ảnh): chữ dài (không phải "1 : 100"/số) và đường
       const labelInk = ins.viewLabel ? 0x008000 : 0;
       const lineInk = view ? 0x0a0a0a : 0;
-      const color = debugColors ? new THREE.Color().setHSL((ii * 0.618) % 1, .55, .6).getHex() : view && part.opacity !== undefined && part.opacity < 1 ? 0xd2e9f6 : (part.color || 0xb0b0b0);   // kính trong viewport: xanh nhạt như ảnh gốc (file lưu trắng)
+      const color = debugColors ? new THREE.Color().setHSL((ii * 0.618) % 1, .55, .6).getHex() : view && part.opacity !== undefined && part.opacity < 1 ? 0xd2e9f6 : tone3D(part.color || 0xb0b0b0);   // kính trong viewport: xanh nhạt như ảnh gốc (file lưu trắng)
       const buckets: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };
       const spans: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };   // vị trí (số float) cuối mỗi shell trong bucket, để lọc cạnh theo từng shell
       const idxOpaque: number[] = [];
@@ -979,7 +991,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             out.push(me[0] * x + me[4] * y + me[8] * z + tx, me[1] * x + me[5] * y + me[9] * z + ty, me[2] * x + me[6] * y + me[10] * z + tz);
             if (faceColors) {
               const fc = faceColors[triFace[(k / 3) | 0]];
-              c3.setHex(fc ?? color, THREE.SRGBColorSpace);
+              c3.setHex(fc !== undefined ? tone3D(fc) : color, THREE.SRGBColorSpace);
               fcol.push(c3.r, c3.g, c3.b);
             }
           });
