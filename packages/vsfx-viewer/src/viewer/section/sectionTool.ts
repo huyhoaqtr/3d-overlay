@@ -162,8 +162,7 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     if (!next) {
       c.renderer.clippingPlanes = [];
       c.updateSectionCaps();
-      dom.style.cursor = prevCursor ?? dom.style.cursor;
-      prevCursor = null;
+      c.cursors.setSectionHandle(null);
       c.invalidate();
       return;
     }
@@ -272,6 +271,7 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     const ref = refValue(h, snap, rayAt(e.clientX, e.clientY));
     if (ref === null) return;
     drag = { handle: h, start: snap, ref, pointerId: e.pointerId };
+    c.cursors.setSectionHandle(h);
     c.controls.enabled = false;
     dom.setPointerCapture(e.pointerId);
     setColors();
@@ -304,8 +304,7 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     const h = pick(e.clientX - r.left, e.clientY - r.top);
     if (h !== hovered) {
       hovered = h;
-      if (h) { if (prevCursor === null) prevCursor = dom.style.cursor; dom.style.cursor = 'pointer'; }
-      else if (prevCursor !== null) { dom.style.cursor = prevCursor; prevCursor = null; }
+      c.cursors.setSectionHandle(h);
       setColors();
       c.invalidate();
     }
@@ -315,12 +314,12 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     if (!drag) return;
     if (e.pointerId === drag.pointerId && dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId);
     drag = null;
+    c.cursors.setSectionHandle(hovered);
     c.controls.enabled = !c.state.fpActive;
     applyPlane(true);
     setColors();
   };
 
-  let prevCursor: string | null = null;
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointermove', onMove, { capture: true });
   dom.addEventListener('pointerup', endDrag);
@@ -380,6 +379,7 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     type = st.type;
     hovered = null;
     drag = null;
+    c.cursors.setSectionHandle(null);
     P.set(...st.point);
     setFrame(...st.normal);
     plane.setFromNormalAndCoplanarPoint(n, P);
@@ -397,6 +397,7 @@ export function createSectionTool(c: ViewerContext): SectionTool {
     clickAt,
     render,
     dispose() {
+      c.cursors.setSectionHandle(null);
       dom.removeEventListener('pointerdown', onDown, { capture: true } as EventListenerOptions);
       dom.removeEventListener('pointermove', onMove, { capture: true } as EventListenerOptions);
       dom.removeEventListener('pointerup', endDrag);

@@ -40,6 +40,7 @@ export type { OverlayCorner, OverlayPosition } from './viewport/overlayPosition'
 export type { MeasurePrecision, MeasureState, MeasureUnit } from './measure/measureManager';
 export { MARKUP_BASIC_COLORS, MARKUP_WIDTH_STEPS } from './types/markup';
 export type { MarkupItem, MarkupLineType, MarkupPoint, MarkupStyle, MarkupTool } from './types/markup';
+export { VIEWER_CURSORS, getMarkupCursor } from './viewer/cursors';
 export type {
   ClippingPlaneData,
   OrthogonalCameraData,

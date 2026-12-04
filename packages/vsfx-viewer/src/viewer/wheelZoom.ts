@@ -11,12 +11,24 @@ export function createWheelZoom(c: ViewerContext, interaction: Interaction) {
   const dom = c.renderer.domElement;
   const raycaster = new THREE.Raycaster();
   (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = true;
+  let wheelCursorTimer: number | null = null;
+  /** cuộn con lăn ở bất kỳ công cụ nào: tạm hiện con trỏ Zoom In / Zoom Out, ngừng cuộn 220 ms thì trả về con trỏ của công cụ */
+  const flashZoomCursor = (zoomIn: boolean) => {
+    c.cursors.setActiveDrag(zoomIn ? 'zoom-in' : 'zoom-out');
+    if (wheelCursorTimer != null) clearTimeout(wheelCursorTimer);
+    wheelCursorTimer = window.setTimeout(() => {
+      wheelCursorTimer = null;
+      c.cursors.setActiveDrag(null);
+    }, 220);
+  };
 
   // Zoom theo con trỏ chuột chuẩn CAD/BIM: raycast tới bề mặt dưới chuột, zoom mượt mà,
   // tự động cập nhật tiêu cự (target) và cho phép đi xuyên qua tường/vỏ ống khi đã vào sát.
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (e.deltaY === 0) return;
+    flashZoomCursor(e.deltaY < 0);
     if (c.state.fpActive) {
       interaction.begin(150);
       c.firstPerson.moveForward(-e.deltaY / 100);
@@ -129,6 +141,7 @@ export function createWheelZoom(c: ViewerContext, interaction: Interaction) {
   dom.addEventListener('wheel', onWheel, { passive: false, capture: true });
   return {
     dispose() {
+      if (wheelCursorTimer != null) clearTimeout(wheelCursorTimer);
       dom.removeEventListener('wheel', onWheel, { capture: true } as EventListenerOptions);
     },
   };

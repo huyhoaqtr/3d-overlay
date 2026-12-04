@@ -78,6 +78,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
   // ---- OrbitControls
   let pendingBegin = false;
+  let controlsDragKind: 'orbit' | 'pan' | 'zoom' | null = null;
+  let controlsLastY = 0;
   const onControlsStart = () => {
     updatePanSpeed(c);
     // Chưa xử lý ngay: click đơn (không kéo) không được reset camera.up hay resize canvas.
@@ -88,11 +90,14 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       pendingBegin = false;
       // KHÔNG chuẩn hoá camera.up về +Y ở đây: orbit (rotateAroundPivot) xoay quanh camera.up hiện tại nên giữ được hướng đã roll bằng ViewCube;
       // reset ở đây làm pan/zoom/orbit sau khi roll nhảy về hướng trước khi roll.
+      if (controlsDragKind && !orbitDrag) c.cursors.setActiveDrag(controlsDragKind);
       begin();
     } else if (interacting) for (const l of c.layers.values()) l.model.updateDetail(c.camera);   // camera đổi -> tính lại phần chi tiết cần ẩn (tự giới hạn tần suất)
     c.invalidate();
   };
   const onControlsEnd = () => {
+    controlsDragKind = null;
+    if (!orbitDrag?.active) c.cursors.setActiveDrag(null);
     if (pendingBegin) { pendingBegin = false; return; }
     if (idleTimer != null) clearTimeout(idleTimer);
     idleTimer = window.setTimeout(endInteraction, 150);
@@ -150,6 +155,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     if (!orbitDrag) return;
     const wasActive = orbitDrag.active;
     orbitDrag = null;
+    if (wasActive) c.cursors.setActiveDrag(null);
     if (restoreRotate) {
       controls.enableRotate = true;
       restoreRotate = false;
@@ -162,12 +168,28 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
   const onDown = (e: PointerEvent) => {
     activePointers.add(e.pointerId);
+    controlsLastY = e.clientY;
     if (activePointers.size > 1) {
       // Multi-touch (zoom/pan 2 ngón trên iPad/mobile): nhường hoàn toàn cho OrbitControls
       down = null;
       cancelOrbitDrag();
-      if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
+      controlsDragKind = 'pan';
+      if (boxSelecting) { boxSelecting = false; c.cursors.setBoxSelecting(false); controls.enabled = true; boxEl.style.display = 'none'; }
       return;
+    }
+    if (!c.state.fpActive && controls.enabled) {
+      if (e.pointerType !== 'mouse') {
+        controlsDragKind = controls.touches.ONE === THREE.TOUCH.PAN
+          ? 'pan'
+          : controls.touches.ONE === THREE.TOUCH.DOLLY_PAN ? 'zoom' : 'orbit';
+      } else {
+        const act = e.button === 0
+          ? controls.mouseButtons.LEFT
+          : e.button === 1 ? controls.mouseButtons.MIDDLE : e.button === 2 ? controls.mouseButtons.RIGHT : null;
+        controlsDragKind = act === THREE.MOUSE.PAN ? 'pan' : act === THREE.MOUSE.DOLLY ? 'zoom' : act === THREE.MOUSE.ROTATE ? 'orbit' : null;
+      }
+    } else {
+      controlsDragKind = null;
     }
     if (e.pointerType !== 'mouse') {
       const rect = dom.getBoundingClientRect();
@@ -203,6 +225,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       const overCube = cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top);
       if (e.shiftKey && !overCube) {
         boxSelecting = true;
+        c.cursors.setBoxSelecting(true);
         controls.enabled = false;
         e.stopPropagation();
       } else if (
@@ -251,6 +274,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       if (!orbitDrag.active) {
         if (Math.hypot(e.clientX - down.x, e.clientY - down.y) <= CLICK_SLOP_PX) return;
         orbitDrag.active = true;
+        c.cursors.setActiveDrag('orbit');
         begin();
       }
       const dx = e.clientX - orbitDrag.lastX;
@@ -265,17 +289,27 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       return;
     }
 
+    if (controlsDragKind === 'zoom' && interacting && e.buttons !== 0) {
+      const dy = e.clientY - controlsLastY;
+      if (Math.abs(dy) > 1.5) {
+        controlsLastY = e.clientY;
+        c.cursors.setActiveDrag(dy < 0 ? 'zoom-in' : 'zoom-out');
+      }
+    }
+
     if (cubeNav.isOver(x, y)) {
       const ctl = cubeNav.pickControl(x, y);
       cubeNav.setHover(ctl ? null : cubeNav.pick(x, y, cubeTolerance(e)));
       cubeNav.setControlHover(ctl);
       c.invalidate();
-      dom.style.cursor = 'pointer';
+      c.cursors.setCubeHover(true);
       return;
-    } else if (cubeNav.isHovering) {
-      cubeNav.setHover(null);
-      c.invalidate();
-      dom.style.cursor = measure.isArmed ? 'crosshair' : '';
+    } else {
+      c.cursors.setCubeHover(false);
+      if (cubeNav.isHovering) {
+        cubeNav.setHover(null);
+        c.invalidate();
+      }
     }
 
     lastHoverPos = { x, y };
@@ -293,6 +327,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
   const onLeave = () => {
     lastHoverPos = null;
+    c.cursors.setCubeHover(false);
     clearMeasureResumeTimer();
     if (measure.isArmed) measure.handleLeave();
   };
@@ -324,6 +359,10 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
   const onUp = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      controlsDragKind = null;
+      if (!orbitDrag?.active) c.cursors.setActiveDrag(null);
+    }
     if (e.pointerType !== 'mouse') endTouchHighlight();
     const wasOrbit = !!orbitDrag?.active;
     cancelOrbitDrag();
@@ -339,7 +378,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     }
     if (performance.now() - c.state.lastUIActionTime < 500 || c.state.anim || c.state.rollAnim) {
       down = null;
-      if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
+      if (boxSelecting) { boxSelecting = false; c.cursors.setBoxSelecting(false); controls.enabled = true; boxEl.style.display = 'none'; }
       return;
     }
     const d = down;
@@ -347,6 +386,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     const wasBox = boxSelecting;
     if (wasBox) {
       boxSelecting = false;
+      c.cursors.setBoxSelecting(false);
       controls.enabled = true;
       boxEl.style.display = 'none';
     }
@@ -467,11 +507,15 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
   const onCancel = (e: PointerEvent) => {
     activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      controlsDragKind = null;
+      c.cursors.setActiveDrag(null);
+    }
     down = null;
     cubeCtlDown = null;
     if (e.pointerType !== 'mouse') endTouchHighlight();
     cancelOrbitDrag();
-    if (boxSelecting) { boxSelecting = false; controls.enabled = true; boxEl.style.display = 'none'; }
+    if (boxSelecting) { boxSelecting = false; c.cursors.setBoxSelecting(false); controls.enabled = true; boxEl.style.display = 'none'; }
   };
 
   dom.addEventListener('pointerdown', onDown, { capture: true });

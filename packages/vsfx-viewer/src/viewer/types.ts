@@ -12,6 +12,7 @@ import type { MeasureManager, MeasurePrecision, MeasureState, MeasureUnit } from
 import type { FirstPersonController } from './firstPerson/controller';
 import type { SectionTool } from './section/sectionTool';
 import type { ExplodeTool } from './explode';
+import type { CursorManager } from './cursors';
 
 /** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
 export interface ViewLayer {
@@ -233,4 +234,5 @@ export interface ViewerContext {
   rollView: (dir: 'ccw' | 'cw') => void;
   measure: MeasureManager;
   firstPerson: FirstPersonController;
+  cursors: CursorManager;
 }

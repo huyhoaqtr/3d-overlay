@@ -11,6 +11,7 @@ import { createKeyboardShortcuts } from './keyboard';
 import { createSectionCaps } from './section/sectionCaps';
 import { createExplode } from './explode';
 import { createSectionTool } from './section/sectionTool';
+import { createCursorManager } from './cursors';
 import type { SelectionApi } from './selectionApi';
 import type { ViewerCallbacks, ViewerCamera, ViewerContext, ViewerHandle } from './types';
 import { createViewAnimations } from './viewAnimations';
@@ -72,6 +73,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     capGroup: rig.capGroup,
     envMap: rig.envMap,
     selectionStyle: {},
+    cursors: createCursorManager(gl.domElement),
   } as unknown as ViewerContext;   // các trường còn lại (invalidate, measure, snapView…) gán ngay bên dưới
 
   c.invalidate = () => { c.state.dirty = true; };

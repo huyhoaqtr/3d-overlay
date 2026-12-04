@@ -99,6 +99,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     fp.lookPointerId = null;
     wheelDir = 0;
     wheelUntil = 0;
+    c.cursors.setFpLooking(false);
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (isEditableTarget(e.target)) return;
@@ -160,6 +161,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     if ((e.pointerType === 'mouse' && e.button !== 0) || cubeNav.isOver(e.clientX - rect.left, e.clientY - rect.top)) return;
     if (fp.lookPointerId !== null) return;
     fp.dragging = true; fp.lookPointerId = e.pointerId; fp.lx = e.clientX; fp.ly = e.clientY;
+    c.cursors.setFpLooking(true);
   };
   const onPointerMove = (e: PointerEvent) => {
     if (!fp.dragging || e.pointerId !== fp.lookPointerId) return;
@@ -170,7 +172,11 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     applyView();
   };
   const onPointerUp = (e: PointerEvent) => {
-    if (e.pointerId === fp.lookPointerId) { fp.dragging = false; fp.lookPointerId = null; }
+    if (e.pointerId === fp.lookPointerId) {
+      fp.dragging = false;
+      fp.lookPointerId = null;
+      c.cursors.setFpLooking(false);
+    }
   };
 
   // ---- bám sàn: bắn tia xuống từ (chân + step) — bậc cao tới FP_STEP thì leo lên được (cầu thang), sàn thấp hơn thì
@@ -353,12 +359,14 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     setActiveCamera(c, perspCamera);
     controls.enabled = false;
     c.state.fpActive = true;
+    c.cursors.setFirstPerson(true);
     minimap.show();
     touch.show();
     targetY = perspCamera.position.y;
     vy = 0; air = false; pending = false; sunk = false; popping = false;
     cubeNav.visible = false;
     if (cubeNav.isHovering) cubeNav.setHover(null);
+    c.cursors.setCubeHover(false);
     fp.last = performance.now();
     applyView();
     dom.addEventListener('pointerdown', onPointerDown);
@@ -378,6 +386,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
   const exit = () => {
     if (!c.state.fpActive) return;
     c.state.fpActive = false;
+    c.cursors.setFirstPerson(false);
     minimap.hide();
     touch.hide();
     toast.hide();

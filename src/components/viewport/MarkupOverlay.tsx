@@ -1,6 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Konva from 'konva';
-import type { MarkupItem, MarkupLineType, MarkupPoint, MarkupStyle, MarkupTool } from 'vsfx-viewer';
+import {
+  VIEWER_CURSORS,
+  getMarkupCursor,
+  type MarkupItem,
+  type MarkupLineType,
+  type MarkupPoint,
+  type MarkupStyle,
+  type MarkupTool,
+} from 'vsfx-viewer';
 
 interface MarkupOverlayProps {
   active: boolean;
@@ -80,6 +88,10 @@ export const MarkupOverlay: React.FC<MarkupOverlayProps> = ({
   useEffect(() => {
     if (textDraft) textInputRef.current?.focus();
   }, [textDraft]);
+
+  useEffect(() => {
+    if (hostRef.current) hostRef.current.style.cursor = '';
+  }, [active, tool]);
 
   // Khởi tạo Konva Stage, Layer, Transformer & ResizeObserver
   useEffect(() => {
@@ -259,7 +271,10 @@ export const MarkupOverlay: React.FC<MarkupOverlayProps> = ({
           return prev;
         });
       };
-      node.on('dragend transformend', commitTransform);
+      node.on('dragend transformend', () => {
+        if (hostRef.current && propsRef.current.tool === 'select') hostRef.current.style.cursor = VIEWER_CURSORS.pan;
+        commitTransform();
+      });
     };
 
     for (const item of items) {
@@ -322,10 +337,22 @@ export const MarkupOverlay: React.FC<MarkupOverlayProps> = ({
       }
 
       if (node) {
+        if (canDrag) {
+          node.on('mouseenter', () => {
+            if (propsRef.current.tool === 'select' && hostRef.current) hostRef.current.style.cursor = VIEWER_CURSORS.pan;
+          });
+          node.on('mouseleave', () => {
+            if (hostRef.current) hostRef.current.style.cursor = '';
+          });
+          node.on('dragstart', () => {
+            if (hostRef.current) hostRef.current.style.cursor = VIEWER_CURSORS.panActive;
+          });
+        }
         // Với Rect/Ellipse/Text/Image đã dùng x/y riêng, cần cộng delta từ x/y gốc khi drag/transform
         if (item.kind === 'rect' || item.kind === 'ellipse' || item.kind === 'image') {
           const origX = node.x(), origY = node.y();
           node.on('dragend transformend', () => {
+            if (hostRef.current && propsRef.current.tool === 'select') hostRef.current.style.cursor = VIEWER_CURSORS.pan;
             const dx = node!.x() - origX, dy = node!.y() - origY;
             const sx = node!.scaleX(), sy = node!.scaleY();
             const nw = (node as Konva.Rect).width?.() ? (node as Konva.Rect).width() * sx : 0;
@@ -353,6 +380,7 @@ export const MarkupOverlay: React.FC<MarkupOverlayProps> = ({
 
     tr.nodes(selectedNode ? [selectedNode] : []);
     tr.moveToTop();
+    if (!canDrag && hostRef.current) hostRef.current.style.cursor = '';
     layer.batchDraw();
   }, [items, size, active, tool, selectedId]);
 
@@ -365,7 +393,7 @@ export const MarkupOverlay: React.FC<MarkupOverlayProps> = ({
         zIndex: 15,
         pointerEvents: interactive ? 'auto' : 'none',
         touchAction: interactive ? 'none' : 'auto',
-        cursor: interactive ? (tool === 'select' ? 'default' : tool === 'text' ? 'text' : 'crosshair') : undefined,
+        cursor: interactive ? getMarkupCursor(tool, style.color) : undefined,
       }}
     >
       <div ref={hostRef} style={{ width: '100%', height: '100%' }} />

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { isLowMemoryDevice } from '../../vsfx/device';
 import type { ViewerContext } from '../types';
+import { VIEWER_CURSORS } from '../cursors';
 import { FP_EYE } from './constants';
 
 // Minimap 2D (chỉ ở 1st Person): chụp MẶT BẰNG một lần (nhìn từ trên xuống, cắt bỏ phần cao hơn đầu) vào ảnh 2D,
@@ -60,7 +61,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     Object.assign(miniEl.style, {
       position: 'absolute', top: `${MINI_MARGIN}px`, right: `${MINI_MARGIN}px`, width: `${miniSize}px`, height: `${miniSize}px`,
       border: '2px solid var(--border-strong)', borderRadius: '6px', boxShadow: 'var(--shadow-subbar)',
-      pointerEvents: 'auto', cursor: 'grab', touchAction: 'none', zIndex: '20', boxSizing: 'border-box', overflow: 'hidden',
+      pointerEvents: 'auto', cursor: VIEWER_CURSORS.pan, touchAction: 'none', zIndex: '20', boxSizing: 'border-box', overflow: 'hidden',
       background: MINI_BG,
     } as Partial<CSSStyleDeclaration>);
     miniCanvas = document.createElement('canvas');
@@ -109,7 +110,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
       e.stopPropagation();
       drag = { x: e.clientX, y: e.clientY };
       miniEl!.setPointerCapture(e.pointerId);
-      miniEl!.style.cursor = 'grabbing';
+      miniEl!.style.cursor = VIEWER_CURSORS.panActive;
     });
     miniEl.addEventListener('pointermove', e => {
       if (!drag) return;
@@ -122,7 +123,7 @@ export function createMinimap(c: ViewerContext, getYaw: () => number): Minimap {
     const endDrag = (e: PointerEvent) => {
       if (!drag) return;
       drag = null;
-      miniEl!.style.cursor = 'grab';
+      miniEl!.style.cursor = VIEWER_CURSORS.pan;
       if (miniEl!.hasPointerCapture(e.pointerId)) miniEl!.releasePointerCapture(e.pointerId);
     };
     miniEl.addEventListener('pointerup', endDrag);
