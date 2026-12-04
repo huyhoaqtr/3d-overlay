@@ -3,6 +3,10 @@ dist/
 release/
 *.tgz
 .DS_Store
-.claude
+# .claude được commit (CLAUDE.md, memory/, tools/); chỉ bỏ rác/cache của agent:
+.claude/tmp/
+.claude/settings.local.json
+.claude/**/__pycache__/
 .env
 .env.local
+files/

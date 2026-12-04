@@ -1,0 +1,142 @@
+/* Viewport của file bản vẽ (sheet) ĐỌC TỪ FILE — thay cho hiệu chỉnh theo ảnh (parseTv.markViews/PLAN_VIEW) với view MẶT BẰNG.
+ *
+ * Bản ghi view (suy luận từ 111_sheet_05, school_sheet_1, file_1_sheet_10, sheet3; mọi số f64 little-endian, o = vị trí của `cx`):
+ *   o−16 h | o−8 w | o cx | o+8 cy | o+16 P(3 f64) | o+40 D(3 f64) | o+64 0 | o+72 50
+ *   h × w = cửa sổ nhìn của view (đơn vị mô hình, ft), (cx, cy) = tâm cửa sổ tính từ vị trí camera P (mặt bằng: P = (0,0,z) -> tâm cửa sổ = (cx, cy) toạ độ mô hình),
+ *   D = vector đơn vị hướng camera: (0,0,±1) = nhìn thẳng xuống (mặt bằng), nằm ngang = mặt đứng, view chú giải (legend) cũng (0,0,1) nhưng P.z = −1 và tỉ lệ 1:1.
+ *   Cách nhận ra: trong khoảng ~700 byte quanh bản ghi có KHUNG viewport trên giấy [x0, y0, x1, y1] (4 f64 liền nhau, feet giấy), nằm SAU bản ghi (111_sheet_05: +409…+433),
+ *   rộng/cao xấp xỉ cửa sổ × tỉ lệ 1:n (n nguyên: 100 ở 111_sheet_05, 96 = 1/8" ở file_1_sheet_10). Bản ghi lặp lại vài lần trong file — bỏ trùng.
+ *   Kiểm chứng: school_sheet_1 — tâm khung (1.623, 1.4105) khớp hiệu chỉnh tay (a = 1.016, b = 1.32 ⇒ tâm cửa sổ (60.434, 9.226) rơi vào (1.620, 1.412)), sai lệch 0.003 ft.
+ *   Chiếu: giấy = tâm khung + s·(toạ độ mô hình − tâm cửa sổ), s = 1/n.
+ *   CHƯA đọc được: khung cắt thật (crop region — khung viewport lớn hơn vùng có nội dung, vd school_sheet_1 hiệu chỉnh crop nhỏ hơn khung) và cao độ mặt phẳng cắt (P.z của 111_sheet_05 =
+ *   25.25 / 38.37 ft trong khi sàn 3FL / 4FL ở 21.65 / 32.48 ft: chưa chắc là mặt phẳng cắt). */
+import * as THREE from 'three';
+import type { Instance, SheetView } from './types';
+
+export interface ViewRecord {
+  /** vị trí `cx` trong luồng */
+  o: number;
+  h: number;
+  w: number;
+  cx: number;
+  cy: number;
+  p: [number, number, number];
+  d: [number, number, number];
+  /** tỉ lệ 1/n */
+  s: number;
+  /** khung viewport trên giấy [x0, y0, x1, y1] */
+  rect: [number, number, number, number];
+}
+
+const ok = (x: number, m: number) => Number.isFinite(x) && Math.abs(x) < m;
+
+/** Mọi bản ghi view có khung giấy đi kèm, theo thứ tự trong file (bỏ bản lặp). Chỉ gọi cho file bản vẽ (quét từng byte). */
+export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength), f64 = (o: number) => dv.getFloat64(o, true);
+  const out: ViewRecord[] = [], seen = new Set<string>();
+  for (let o = 640; o + 80 <= raw.length; o++) {
+    const hi = raw[o - 1];
+    if (hi !== 0x3f && hi !== 0x40) continue;   // w ∈ (1e-3, 1e5): byte cao của f64 là 0x3f hoặc 0x40
+    const w = f64(o - 8);
+    if (!(w > 1e-3 && w < 1e5)) continue;
+    const h = f64(o - 16);
+    if (!(h > 1e-3 && h < 1e5) || !(w / h > 0.3 && w / h < 4)) continue;
+    const cx = f64(o), cy = f64(o + 8), p: [number, number, number] = [f64(o + 16), f64(o + 24), f64(o + 32)], d: [number, number, number] = [f64(o + 40), f64(o + 48), f64(o + 56)];
+    if (!ok(cx, 1e6) || !ok(cy, 1e6) || !p.every(x => ok(x, 1e6)) || !d.every(x => ok(x, 2)) || Math.abs(Math.hypot(d[0], d[1], d[2]) - 1) > 1e-6) continue;
+    if (f64(o + 72) !== 50) continue;   // khoảng cắt xa (50) đứng cuối bản ghi — loại các bộ 4 số trùng hợp
+    let rect: [number, number, number, number] | null = null, s = 0;
+    for (let k = 0; k < 1206 && !rect; k++) {
+      const q = k < 653 ? o + 48 + k : o - 600 + (k - 653);   // sau bản ghi trước, rồi tới trước
+      if (q < 0 || q + 32 > raw.length) continue;
+      const r: [number, number, number, number] = [f64(q), f64(q + 8), f64(q + 16), f64(q + 24)];
+      if (!r.every(x => ok(x, 50))) continue;
+      const dw = r[2] - r[0], dh = r[3] - r[1];
+      if (!(dw > 1e-3 && dh > 1e-3 && dw < 20)) continue;
+      const sx = dw / w, sy = dh / h, n = Math.round(1 / sx);
+      if (Math.abs(sx / sy - 1) > 0.03 || n < 1 || n > 1e4 || Math.abs(n * sx - 1) > 0.01) continue;
+      rect = r; s = 1 / n;
+    }
+    if (!rect) continue;
+    const key = [h, w, cx, cy, ...p, ...d, ...rect].join();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ o, h, w, cx, cy, p, d, s, rect });
+  }
+  return out;
+}
+
+const localBox = (ins: Instance): number[] | null => {
+  const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const p of ins.parts) for (const sh of p.shells) for (let k = 0; k + 2 < sh.verts.length; k += 3) for (let d = 0; d < 3; d++) {
+    const x = sh.verts[k + d];
+    if (x < b[d]) b[d] = x;
+    if (x > b[d + 3]) b[d + 3] = x;
+  }
+  return b[0] <= b[3] ? b : null;
+};
+
+/** View chú giải (legend) trên sheet: hình học xuất ở toạ độ camera của view (tỉ lệ 1:1), có khi mang ma trận cũ của view trước (bậy) -> bỏ ma trận, dời tâm cửa sổ về tâm khung giấy.
+ *  Chúng đứng thành MỘT KHỐI ở cuối danh sách (sau các bản sao mô hình, trước trang giấy): đi ngược từ cuối, bỏ qua giấy / nền giấy, nhận các instance nằm trọn trong cửa sổ legend.
+ *  Mỗi legend là một nhóm instance liên tiếp; nhóm mới bắt đầu ở instance có hộp bao bằng hộp bao của instance đầu nhóm đầu tiên (khung bảng) — 111_sheet_05: 2 bảng, mỗi bảng
+ *  mở đầu bằng instance khung bảng 7.150…7.379 × 5.447…5.644. Trả về chỉ số instance đầu khối (hoặc −1 nếu không nhận được). */
+function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] | null): number {
+  const inWin = (b: number[]) => legends.some(L => {
+    const mx = 0.05 * L.w, my = 0.05 * L.h;
+    return b[0] >= L.cx - L.w / 2 - mx && b[3] <= L.cx + L.w / 2 + mx && b[1] >= L.cy - L.h / 2 - my && b[4] <= L.cy + L.h / 2 + my && b[5] - b[2] < 1e-6 && Math.abs(b[2]) < 1e-6;
+  });
+  let i = live.length - 1;
+  const block: number[] = [];
+  for (; i >= 0; i--) {
+    const ins = live[i];
+    if (ins.paper) { if (block.length) break; continue; }
+    const b = localBox(ins);
+    if (!b) continue;
+    // nền giấy (tờ giấy tô màu, lớn bằng cả khung): bỏ qua khi đang ở cuối danh sách
+    if (!block.length && frame && b[3] - b[0] > 0.5 * (frame[3] - frame[0])) continue;
+    if (!inWin(b)) break;
+    block.unshift(i);
+  }
+  if (!block.length) return -1;
+  // chia nhóm theo hộp bao của instance đầu
+  const head = localBox(live[block[0]])!, same = (b: number[]) => b.every((x, k) => Math.abs(x - head[k]) < 1e-4);
+  const groups: number[][] = [];
+  for (const k of block) {
+    const b = localBox(live[k])!;
+    if (!groups.length || same(b)) groups.push([]);
+    groups[groups.length - 1].push(k);
+  }
+  if (groups.length !== legends.length) return -1;
+  groups.forEach((g, gi) => {
+    const L = legends[gi], s = L.s, cx = (L.rect[0] + L.rect[2]) / 2, cy = (L.rect[1] + L.rect[3]) / 2;
+    const T = new THREE.Matrix4().makeScale(s, s, 1).setPosition(cx - s * (L.p[0] + L.cx), cy - s * (L.p[1] + L.cy), 0);
+    for (const k of g) { live[k].M = T.clone(); live[k].paper = true; live[k].annotation = true; }
+  });
+  return block[0];
+}
+
+/** Dựng các view MẶT BẰNG của sheet từ bản ghi view; null nếu file không có (hoặc không ghép được bản sao mô hình với bản ghi) -> dùng đường hiệu chỉnh cũ.
+ *  Mỗi view mặt bằng là một BẢN SAO cả mô hình (instance liên tiếp, thứ tự bằng thứ tự bản ghi); bản sao mới bắt đầu ở instance đầu tiên có cùng handle với instance mô hình đầu tiên. */
+export function planViewsFromRecords(raw: Uint8Array, live: Instance[]): SheetView[] | null {
+  const recs = scanViewRecords(raw);
+  const plans = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.s <= 0.1);
+  if (!plans.length) return null;
+  const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s >= 0.9 && r.s <= 1.1);
+  const model = live.map((ins, i) => (ins.paper ? -1 : i)).filter(i => i >= 0);
+  if (!model.length) return null;
+  const first = model[0], h0 = live[first].handle;
+  const starts = h0 ? model.filter(i => live[i].handle === h0) : [first];
+  if (plans.length > 1 && starts.length !== plans.length) return null;
+  if (plans.length === 1) starts.splice(0, starts.length, first);
+  let frame: number[] | null = null;   // khung giấy = instance giấy rộng nhất
+  for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) frame = b; }
+  const legendFrom = legends.length ? placeLegends(live, legends, frame) : -1;
+  const end = legendFrom >= 0 ? legendFrom - 1 : live.length - 1;
+  return plans.map((r, k): SheetView => {
+    const cxp = (r.rect[0] + r.rect[2]) / 2, cyp = (r.rect[1] + r.rect[3]) / 2;
+    return {
+      from: starts[k], to: k + 1 < starts.length ? starts[k + 1] - 1 : end,
+      y0: r.p[2] !== -1 ? r.p[2] : 3.9, plan: true, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), s: r.s,
+      depth: 0, slab: 'cut', crop: [r.rect[0], r.rect[1], r.rect[2], r.rect[3]], fromRecords: true,
+    };
+  });
+}

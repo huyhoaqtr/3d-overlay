@@ -24,6 +24,8 @@ export interface Shell {
   circle?: { c: Vec3; r: number };
   /** ma trận RIÊNG của dòng chữ (khi ma trận instance sai, vd số lưới 1 ở view South bị rơi về gốc toạ độ) */
   textM?: Matrix4;
+  /** nét gạch của vùng tô (hatch) do addHatches sinh ra: độ cao Z (local) của mặt tô mà nó thuộc về */
+  hatchZ?: number;
   /** true = đường gấp khúc (hình học kiểu 05: ống/đường Revit), không có face; verts là các điểm nối tiếp */
   line?: boolean;
   /** ảnh bitmap nhúng trong file bản vẽ (logo khung tên): verts = 4 góc (dưới-trái, dưới-phải, trên-phải, trên-trái) trong hệ local của instance */
@@ -95,6 +97,8 @@ export interface SheetView {
   /** 'inside' = shell phải nằm HẲN trong lát; 'touch' = chỉ cần có đỉnh trong lát; 'cut' = shell CẮT QUA mặt phẳng view (kính/tường bị mặt cắt đi qua) */
   slab: 'inside' | 'touch' | 'cut';
   crop: [number, number, number, number];
+  /** view mặt bằng đọc từ bản ghi viewport của file (sheetViews.ts), không phải hiệu chỉnh theo ảnh */
+  fromRecords?: boolean;
 }
 
 export type VsfxFormat = 'IFC' | 'OdTv (Revit)' | 'OdTv (Navisworks)';

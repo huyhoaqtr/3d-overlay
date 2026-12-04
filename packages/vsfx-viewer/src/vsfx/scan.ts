@@ -373,6 +373,23 @@ export function scanTexts(raw: Uint8Array): Shell[] {
       o = t0 + n * 2 - 1;
       continue;
     }
+    // Biến thể TUYỆT ĐỐI của view MẶT BẰNG (số đo dây kích thước "8,100", "16,200"… 111_sheet_05): `0C 00 46 20 00 (0C|04) [f64 = Z mặt phẳng view] x y x y 01 [góc nếu 04] [rộng 0.8] [cao] u16 UTF-16`;
+    // x, y là toạ độ MÔ HÌNH (cao chữ 0.984 ft = 3 mm × 100), 04 = chữ xoay (dây kích thước dọc, góc π/2).
+    if (o >= 13 && (raw[o - 8] === 0x0c || raw[o - 8] === 0x04) && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && raw[o - 13] === 0x0c && raw[o + 33] === 1) {
+      const x = f64(o + 1), y = f64(o + 9), rotated = raw[o - 8] === 0x04, rot = rotated ? f64(o + 34) : 0, b = rotated ? o + 50 : o + 42, h = f64(b);
+      if (Math.abs(x) < 1e6 && Math.abs(y) < 1e6 && f64(o + 17) === x && f64(o + 25) === y && f64(b - 8) > 0 && f64(b - 8) <= 4 && h > 0 && h < 1e3 && (!rotated || Math.abs(rot) < 7)) {
+        const n = raw[b + 8] | (raw[b + 9] << 8), t0 = b + 10;
+        if (n >= 1 && n <= 200 && t0 + n * 2 <= L) {
+          let s = '', ok = true;
+          for (let i = 0; i < n; i++) { const c = raw[t0 + i * 2] | (raw[t0 + 1 + i * 2] << 8); if (c < 0x20 || (c >= 0xd800 && c < 0xe000)) { ok = false; break; } s += String.fromCharCode(c); }
+          if (ok) {
+            out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, 0]), faces: new Int32Array(0), faceColors: null, text: { h, s, rot, abs: true } });
+            o = t0 + n * 2 - 1;
+            continue;
+          }
+        }
+      }
+    }
     if ((raw[o] !== 0x0d && raw[o] !== 0x05) || raw[o - 1] || raw[o - 5] !== 0x0c || raw[o - 4] || raw[o + 33] !== 1) continue;
     const x = f64(o + 1), y = f64(o + 9);
     if (!(Math.abs(x) < 1e6 && Math.abs(y) < 1e6) || f64(o + 17) !== x || f64(o + 25) !== y) continue;

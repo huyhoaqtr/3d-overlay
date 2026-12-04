@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { views, scanTransforms, lastLE, identity } from './scan';
 import { detectUnitMM } from './units';
+import { planViewsFromRecords } from './sheetViews';
 import type { Instance, Part, SheetView, Shell, VsfxModel } from './types';
 
 export interface TvRecord {
@@ -514,6 +515,10 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   if (views && !views.length && isSchoolPlan) addDoorSwings(live);
   if (views && !views.length && isSchoolPlan) {
     views = [{ from: 0, to: live.length - 1, y0: PLAN_VIEW.z0, plan: true, hatchZ: PLAN_VIEW.hatchZ, stripeZ: PLAN_VIEW.stripeZ, a: PLAN_VIEW.a, b: PLAN_VIEW.b, s: 0.01, depth: 0, slab: 'cut', crop: PLAN_VIEW.crop }];
+  } else if (sheet && !isSchoolPlan) {
+    // view mặt bằng đọc từ bản ghi viewport của file (xem sheetViews.ts); thay cả view mặt đứng hiệu chỉnh khi file không phải sheet3 (sheet có mặt bằng không khớp preset mặt đứng nào, vd 111_sheet_05)
+    const pv = planViewsFromRecords(raw, live);
+    if (pv) views = pv;
   }
   if (views) fixHeadTexts(live, views);
   return {
@@ -1012,7 +1017,7 @@ function addHatches(raw: Uint8Array, instances: Instance[]) {
       if (!ok || !segs.length) continue;
       const color = (raw[q + 14] << 16) | (raw[q + 13] << 8) | raw[q + 12], z = v[2], shells: Shell[] = [];
       for (let k = 0; k < segs.length; k += 4)
-        shells.push({ off: sh.end, end: sh.end, verts: new Float64Array([segs[k], segs[k + 1], z, segs[k + 2], segs[k + 3], z]), faces: new Int32Array(0), faceColors: null, line: true });
+        shells.push({ off: sh.end, end: sh.end, verts: new Float64Array([segs[k], segs[k + 1], z, segs[k + 2], segs[k + 3], z]), faces: new Int32Array(0), faceColors: null, line: true, hatchZ: z });
       add.push({ color, shells });
     }
     ins.parts.push(...add);

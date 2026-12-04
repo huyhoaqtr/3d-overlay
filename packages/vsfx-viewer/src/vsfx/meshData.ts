@@ -680,6 +680,40 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     });
   }
 
+  // Mặt bằng đọc từ file: cao độ sàn của view = mặt phẳng nằm ngang (dưới mặt cắt) có tổng diện tích lớn nhất trong bản sao mô hình của view (111_sheet_05: 21.65 / 32.48 ft).
+  // Vật nằm giữa sàn và mặt cắt (bàn ghế…) hiện trong mặt bằng bằng nét viền chiếu từ trên xuống; vật ở sàn khác / trên mặt cắt (đèn trần) thì không.
+  const handleCount = new Map<SheetView, Map<string, number>>();
+    for (const v of model.views ?? []) if (v.fromRecords) {
+      const m = new Map<string, number>();
+      for (let k = v.from; k <= v.to && k < model.instances.length; k++) { const h = model.instances[k].handle; if (h) m.set(h, (m.get(h) ?? 0) + 1); }
+      handleCount.set(v, m);
+    }
+    const planFloor = new Map<SheetView, number>();
+  if (model.sheet) for (const vw of model.views ?? []) {
+    if (!vw.plan || !vw.fromRecords) continue;
+    const area = new Map<number, number>();
+    for (let k = vw.from; k <= vw.to && k < model.instances.length; k++) {
+      const ins = model.instances[k];
+      if (ins.paper) continue;
+      const e = ins.M.elements;
+      for (const p of ins.parts) for (const sh of p.shells) {
+        if (sh.line || sh.text || sh.image || !sh.faces.length) continue;
+        const v = sh.verts;
+        let z0 = Infinity, z1 = -Infinity, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let q = 0; q + 2 < v.length; q += 3) {
+          const z = e[2] * v[q] + e[6] * v[q + 1] + e[10] * v[q + 2] + e[14], x = e[0] * v[q] + e[4] * v[q + 1] + e[8] * v[q + 2] + e[12], y = e[1] * v[q] + e[5] * v[q + 1] + e[9] * v[q + 2] + e[13];
+          if (z < z0) z0 = z; if (z > z1) z1 = z; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+        if (z1 - z0 > 1e-4 || z0 > vw.y0) continue;
+        const key = Math.round(z0 * 100) / 100;
+        area.set(key, (area.get(key) ?? 0) + (x1 - x0) * (y1 - y0));
+      }
+    }
+    let best = -Infinity, bestA = 0;
+    for (const [z, a] of area) if (a > bestA) { bestA = a; best = z; }
+    if (bestA > 0) planFloor.set(vw, best);
+  }
+
   instances.forEach((ins, li) => {
     const ii = slice?.indices ? slice.indices[li] : li + base;
     // file bản vẽ: trang giấy vẽ nguyên; nội dung viewport = bản sao mô hình của view chiếu lên giấy; còn lại bỏ
@@ -701,6 +735,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           if (z > hi) hi = z;
         }
         if ((stairs.get(ii) ?? Infinity) <= view.y0) return true;   // cầu thang bắt đầu dưới mặt cắt: vẽ cả đoạn thang (bậc nằm trên mặt cắt cũng có, như ảnh gốc)
+        const fz = planFloor.get(view);
+        if (fz !== undefined && lo >= fz - 0.05 && hi < view.y0 - 0.05) return true;   // dưới mặt cắt, trên sàn của view: vẽ nét viền chiếu từ trên xuống
         return (lo <= view.y0 && hi >= view.y0 - 0.05) || (view.hatchZ !== undefined && lo <= view.hatchZ + 0.05 && hi >= view.hatchZ - 0.05) || (view.stripeZ !== undefined && lo <= view.stripeZ + 0.05 && hi >= view.stripeZ - 0.05);   // hoặc chạm mặt sàn (rải chấm)
       }
       if (view.slab === 'cut') {   // shell cắt qua mặt phẳng view (hoặc nằm trong lát mỏng quanh nó, như chú thích)
@@ -721,7 +757,13 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     };
     const Mann = view ? annMatrix(view, ins.M) : M;
     // Mặt bằng: shell nhỏ (< 0.5 ft) chỉ là chú thích tính theo tỉ lệ in khi instance có chữ/đường; vật nhỏ thật của mô hình (0.49 ft) thì cắt như mọi thứ
-    const annot = !view?.plan || ins.parts.some(p => p.shells.some(s => s.text || s.line));
+    // Cả instance phải nhỏ: ký hiệu đồ đạc (ghế: nhiều nét 0.06–1 ft) là hình học mô hình thật, không phải chú thích cỡ giấy — nếu coi từng nét < 0.5 ft là chú thích thì chúng bị phóng 100 lần (đường chéo rác).
+    let annot = !view?.plan || ins.parts.some(p => p.shells.some(s => s.text || s.line));
+    if (annot && view?.plan && view.fromRecords) {
+      const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      for (const p of ins.parts) for (const sh of p.shells) for (let k = 0; k + 2 < sh.verts.length; k += 3) for (let d = 0; d < 3; d++) { const x = sh.verts[k + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
+      if (Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) >= 0.5) annot = false;
+    }
     const isPaperSized = (sh: Shell) => annot && isPaperSizedShell(sh);
     const id = idOf[ii];
 
@@ -829,8 +871,16 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             if (inside(new THREE.Matrix4()) && (!inside(ins.M) || len > 20 || absolute)) {
               Ml = viewMatrix(view, new THREE.Matrix4());
               gridLine = len > 20 && ins.M.elements.some((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) > 1e-9);
+              // view đọc từ bản ghi: đường lưới là nhiều instance CÙNG handle (111_sheet_05: 59813958), dây kích thước mỗi cái một handle -> liền nét
+              if (gridLine && view.fromRecords && (!ins.handle || (handleCount.get(view)?.get(ins.handle) ?? 0) < 4)) gridLine = false;
               leader = !gridLine && absolute && vv.length === 9;   // đường lưới mang ma trận bậy; dây kích thước (ma trận đơn vị) thì liền nét
             }
+          }
+          if (view?.plan && view.fromRecords && Ml === M && !sh.circle) {   // nét mô hình nằm trên mặt cắt (đèn trần, thiết bị treo trần) không hiện trong mặt bằng
+            const e = ins.M.elements;
+            let lo = Infinity;
+            for (let k = 0; k + 2 < vv.length; k += 3) lo = Math.min(lo, e[2] * vv[k] + e[6] * vv[k + 1] + e[10] * vv[k + 2] + e[14]);
+            if (lo > view.y0 + 0.05) continue;
           }
           if (view && !view.plan && Ml === M) {
             // Đường level của view (instance chung với đầu level): toạ độ đã là TOẠ ĐỘ MÔ HÌNH tuyệt đối (x, y0, 0) nhưng ma trận
@@ -904,6 +954,23 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (view?.plan && !isPaperSized(sh)) {
           // Mặt bằng: không chiếu mặt đứng (suy biến thành vệt) mà lấy GIAO của từng tam giác với mặt phẳng cắt Z = y0 -> các đoạn thẳng (đường cắt tường/cột…)
           const w = buckets.wire, e = ins.M.elements, z0 = view.y0;
+          if (view.fromRecords) {
+            let zh = -Infinity;
+            for (let q = 0; q + 2 < sh.verts.length; q += 3) zh = Math.max(zh, e[2] * sh.verts[q] + e[6] * sh.verts[q + 1] + e[10] * sh.verts[q + 2] + e[14]);
+            if (zh < z0 - 0.05) {   // hoàn toàn dưới mặt cắt: nét viền chiếu từ trên xuống
+              const pos = new Float32Array(tri.length * 3);
+              for (let k = 0; k < tri.length; k++) {
+                const x = sh.verts[tri[k] * 3], y = sh.verts[tri[k] * 3 + 1], z = sh.verts[tri[k] * 3 + 2];
+                pos[k * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]; pos[k * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; pos[k * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+              }
+              const ed = edgesFromTriangles(pos, 25).all;
+              for (let k = 0; k + 5 < ed.length; k += 6) {
+                const sg = clipSeg([view.a + view.s * ed[k], view.b + view.s * ed[k + 1], 0], [view.a + view.s * ed[k + 3], view.b + view.s * ed[k + 4], 0], view.crop);
+                if (sg) w.push(...sg[0], ...sg[1]);
+              }
+              continue;
+            }
+          }
           const W = (vi: number) => {
             const x = sh.verts[vi * 3], y = sh.verts[vi * 3 + 1], z = sh.verts[vi * 3 + 2];
             return [e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]];
