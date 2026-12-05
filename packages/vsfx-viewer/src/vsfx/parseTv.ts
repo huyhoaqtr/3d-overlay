@@ -547,7 +547,10 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     views = [{ from: 0, to: live.length - 1, y0: PLAN_VIEW.z0, plan: true, hatchZ: PLAN_VIEW.hatchZ, stripeZ: PLAN_VIEW.stripeZ, a: PLAN_VIEW.a, b: PLAN_VIEW.b, s: 0.01, depth: 0, slab: 'cut', crop: PLAN_VIEW.crop }];
   } else if (sheet && !isSchoolPlan) {
     // view mặt bằng đọc từ bản ghi viewport của file (xem sheetViews.ts); thay cả view mặt đứng hiệu chỉnh khi file không phải sheet3 (sheet có mặt bằng không khớp preset mặt đứng nào, vd 111_sheet_05)
-    const pv = planViewsFromRecords(raw, live, !views?.length);
+    // view mặt đứng/mặt cắt hiệu chỉnh (VIEW_PRESETS) chỉ là dự phòng: nếu bản ghi viewport của file cho cùng số view thì dùng bản ghi (A103 trong demo.rvt)
+    const presetN = views?.length ?? 0;
+    let pv = planViewsFromRecords(raw, live, !presetN);
+    if (!pv && presetN) { const alt = planViewsFromRecords(raw, live, true); if (alt && alt.length === presetN) pv = alt; }
     if (pv) views = pv;
   }
   if (!views?.some(v => v.fromRecords)) {   // cung trơn + bong bóng (recOnly) chỉ nhận ở file có viewport mặt bằng đọc từ bản ghi — các sheet khác giữ nguyên

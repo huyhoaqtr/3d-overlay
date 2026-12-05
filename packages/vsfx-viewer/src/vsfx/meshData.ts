@@ -863,7 +863,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       }
       if (x1 - x0 > (view.crop[2] - view.crop[0]) / view.s && y1 - y0 > (view.crop[3] - view.crop[1]) / view.s) lineAnnCrop = false;
     }
-    let annot = (!view?.plan && !view?.cam) || ins.parts.some(p => p.shells.some(s => s.text || s.line));
+    let annot = (!view?.plan && !view?.cam && !view?.fromRecords) || ins.parts.some(p => p.shells.some(s => s.text || s.line || (view?.fromRecords && s.circle)));
     if (annot && view?.fromRecords) {
       const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
       for (const p of ins.parts) for (const sh of p.shells) for (let k = 0; k + 2 < sh.verts.length; k += 3) for (let d = 0; d < 3; d++) { const x = sh.verts[k + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
