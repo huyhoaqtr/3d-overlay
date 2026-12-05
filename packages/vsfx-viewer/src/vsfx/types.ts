@@ -19,7 +19,7 @@ export interface Shell {
   /** handle vật liệu ghi ngay trong header shell (cùng biến thể trên) */
   mat?: number;
   /** thực thể chữ (file bản vẽ): vị trí gốc chữ (verts = [x, y, 0] trong hệ local), chiều cao và nội dung; không có mặt/cạnh */
-  text?: { h: number; s: string; /** góc quay trong mặt phẳng chữ (rad) */ rot: number; /** chữ toạ độ MÔ HÌNH tuyệt đối (x = X, y = Z, cao tính theo đơn vị mô hình): nhãn level thứ cấp của view */ abs?: boolean; center?: boolean; maxWidth?: number };
+  text?: { h: number; s: string; /** góc quay trong mặt phẳng chữ (rad) */ rot: number; /** chữ toạ độ MÔ HÌNH tuyệt đối (x = X, y = Z, cao tính theo đơn vị mô hình): nhãn level thứ cấp của view */ abs?: boolean; /** chữ 3D: verts = (x, y, z) toạ độ mô hình, hướng về camera (nhãn giờ đường mặt trời) */ p3?: boolean; center?: boolean; maxWidth?: number };
   /** vòng tròn (kiểu 00) đã đổi thành đường gấp khúc kín: tâm local + bán kính */
   circle?: { c: Vec3; r: number };
   /** ma trận RIÊNG của dòng chữ (khi ma trận instance sai, vd số lưới 1 ở view South bị rơi về gốc toạ độ) */

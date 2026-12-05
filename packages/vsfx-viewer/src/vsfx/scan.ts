@@ -117,6 +117,12 @@ export function scanShellsRange(raw: Uint8Array, lo: number, hi: number): { shel
  * kiểu = 05 thay vì 08:  05 00 00 00 00 0C 00 [cờ] [cờ2] 00 | u32 cnt | cnt × (x,y,z f64), KHÔNG có face list (hết là sang bản ghi
  * kế). Màu nằm trong bản ghi `0D 04|06 00 00 [f1 f2] 00 [B G R] C2` ngay trước (file_5.vsfx: 1 759 đường 2 điểm, xanh/cam/olive
  * như viewer gốc). Chỉ nhận khi có bản ghi màu đó phía trước, để khỏi nhầm với byte 05 ngẫu nhiên. Suy luận, chưa có spec. */
+/** AutoCAD Color Index (bản ghi màu `[idx 00 00] C7`): 1 đỏ, 2 vàng, 3 lục, 4 cyan, 5 xanh dương, 6 tím; còn lại đen */
+export function aciColor(i: number): number {
+  if (i >= 250 && i <= 255) return [0x333333, 0x505050, 0x696969, 0x828282, 0xbebebe, 0xffffff][i - 250];
+  return [0, 0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff][i] ?? 0x000000;
+}
+
 export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
   const L = raw.length, { f64, u32 } = views(raw), lines: Shell[] = [];
   let runEnd = -1, runColor: number | undefined, chainEnd = -1;   // cuối nét vừa nhận (bản ghi có màu / chuỗi ô bảng nối tiếp)
@@ -143,6 +149,15 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
       if (hit >= 0) {
         const cnt = u32(hit + 5), color = (raw[hit - 3] << 16) | (raw[hit - 4] << 8) | raw[hit - 5];
         const e = pushLine(hit + 9, cnt, color);
+        if (e >= 0) { o = e; continue; }
+      }
+    }
+    // Biến thể màu ACI (A101: đường mặt trời xanh dương, 366 điểm 3D): `05 00 00 02 20 00 00 00 01 00 [idx 00 00] C7 00 | 0C 00 00 00 00 | cnt`
+    if (raw[o] === 5 && !raw[o + 1] && !raw[o + 2] && raw[o + 3] === 2 && raw[o + 4] === 0x20 && o + 30 <= L && raw[o + 8] === 1 && !raw[o + 9] && !raw[o + 11] && !raw[o + 12] && raw[o + 13] === 0xc7 && !raw[o + 14] &&
+        raw[o + 15] === 0x0c && !raw[o + 16] && !raw[o + 17] && !raw[o + 18] && !raw[o + 19]) {
+      const cnt = u32(o + 20);
+      if (cnt >= 2 && cnt <= 100000 && o + 24 + cnt * 24 <= L) {
+        const e = pushLine(o + 24, cnt, aciColor(raw[o + 10]));
         if (e >= 0) { o = e; continue; }
       }
     }
@@ -186,6 +201,9 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
       v[i] = x;
     }
     if (!ok) continue;
+    // đường ngắn không màu xuất phát đúng GỐC LOCAL (0,0,0) của instance nhãn view (A101: gạch chân dưới "Solar Analysis" 0.75 ft): hình học của chính instance, không phải nét lẫn vào khung giấy
+    const fromOrigin = cnt === 2 && f64(s) === 0 && f64(s + 8) === 0 && f64(s + 16) === 0 && f64(s + 40) === 0 && Math.abs(f64(s + 24)) > 0.05 && f64(s + 32) === 0;
+    if (!hasColor && fromOrigin) hasColor = true;
     if (!hasColor) {   // chỉ giữ đường dài (> 5 ft: đường lưới / dây kích thước theo toạ độ mô hình); đường ngắn không màu hay rơi vào khổ giấy và bị coi là trang giấy
       let len = 0;
       for (let i = 0; i + 5 < v.length; i += 3) len += Math.hypot(v[i + 3] - v[i], v[i + 4] - v[i + 1], v[i + 5] - v[i + 2]);
@@ -268,7 +286,35 @@ export function scanArcs(raw: Uint8Array): Shell[] {
     out.push({ off: b, end: b + 72, verts: v, faces: new Int32Array(0), faceColors: null, line: true, ...(recOnly ? { recOnly: true } : {}), ...(color !== undefined ? { color } : {}) });
     return r;
   };
+  // Cung 3 điểm trong KHÔNG GIAN 3D (A101: đường đi mặt trời trong ngày, màu ACI xanh dương): `01 00 00 02 20 00 00 00 01 00 [idx 00 00] C7 00 | 0C 00 00 00 00 01 | 9 f64`
+  const pushArc3D = (b: number, color: number): boolean => {
+    const P = Array.from({ length: 9 }, (_, i) => f64(b + i * 8));
+    if (!P.every(x => Number.isFinite(x) && Math.abs(x) < 1e5)) return false;
+    const A = P.slice(0, 3), ab = [P[3] - A[0], P[4] - A[1], P[5] - A[2]], ac = [P[6] - A[0], P[7] - A[1], P[8] - A[2]];
+    const cross = (u: number[], v: number[]) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const dot = (u: number[], v: number[]) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const n = cross(ab, ac), nn = dot(n, n);
+    if (nn < 1e-9) return false;
+    const w = cross([dot(ab, ab) * ac[0] - dot(ac, ac) * ab[0], dot(ab, ab) * ac[1] - dot(ac, ac) * ab[1], dot(ab, ab) * ac[2] - dot(ac, ac) * ab[2]], n);
+    const cen = [A[0] + w[0] / (2 * nn), A[1] + w[1] / (2 * nn), A[2] + w[2] / (2 * nn)];
+    const ra = [A[0] - cen[0], A[1] - cen[1], A[2] - cen[2]], r = Math.hypot(ra[0], ra[1], ra[2]);
+    if (!(r > 0 && r < 1e5)) return false;
+    const e1 = ra.map(x => x / r), nl = Math.sqrt(nn), e2 = cross(n, e1).map(x => x / nl);
+    const ang = (x: number, y: number, z: number) => { const q = [x - cen[0], y - cen[1], z - cen[2]]; return Math.atan2(dot(q, e2), dot(q, e1)); };
+    const TAU = 2 * Math.PI, norm = (t: number) => ((t % TAU) + TAU) % TAU;
+    let sweep = norm(ang(P[6], P[7], P[8]));
+    if (norm(ang(P[3], P[4], P[5])) > sweep) sweep -= TAU;
+    const SEG = 96, v = new Float64Array((SEG + 1) * 3);
+    for (let i = 0; i <= SEG; i++) {
+      const t = (sweep * i) / SEG, c = Math.cos(t) * r, sn = Math.sin(t) * r;
+      for (let k = 0; k < 3; k++) v[i * 3 + k] = cen[k] + c * e1[k] + sn * e2[k];
+    }
+    out.push({ off: b, end: b + 72, verts: v, faces: new Int32Array(0), faceColors: null, line: true, color });
+    return true;
+  };
   for (let o = 0; o + 15 + 72 <= L; o++) {
+    if (raw[o] === 1 && !raw[o + 1] && !raw[o + 2] && raw[o + 3] === 2 && raw[o + 4] === 0x20 && o + 21 + 72 <= L && raw[o + 8] === 1 && !raw[o + 9] && !raw[o + 11] && !raw[o + 12] && raw[o + 13] === 0xc7 && !raw[o + 14] &&
+        raw[o + 15] === 0x0c && !raw[o + 16] && !raw[o + 17] && !raw[o + 18] && !raw[o + 19] && raw[o + 20] === 1 && pushArc3D(o + 21, aciColor(raw[o + 10]))) { o += 21 + 71; continue; }
     // Biến thể có khối thuộc tính `01 00 00 04 … 08 00 14 … 01 00 [B G R] C2 00 | 0C 00 00 00 00 01 | 9 f64` (4 góc bo tròn của ô ký hiệu A025)
     if (o >= 34 && raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && raw[o + 5] === 1 && o + 6 + 72 <= L) {
       const b = o + 6;
@@ -282,6 +328,10 @@ export function scanArcs(raw: Uint8Array): Shell[] {
         const col = raw[b - 13] === 1 && !raw[b - 12] && raw[b - 8] === 0xc2 ? ((raw[b - 9] << 16) | (raw[b - 10] << 8) | raw[b - 11]) : undefined;
         if (pushArc(b, false, col) != null) { o = b + 71; continue; }
       }
+    }
+    // Biến thể khối thuộc tính ngắn `01 08 00 14 | 00×8 | 0C 00 00 00 00 01 | 9 f64` (A101: vòng tròn số view "2" = 2 cung nửa đường tròn, cùng dạng bong bóng lưới của scanCircles `attr`)
+    if (o >= 12 && raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && raw[o + 5] === 1 && o + 6 + 72 <= L && raw[o - 12] === 1 && raw[o - 11] === 8 && !raw[o - 10] && raw[o - 9] === 0x14 && [1, 2, 3, 4, 5, 6, 7, 8].every(k => !raw[o - k])) {
+      if (pushArc(o + 6, true) != null) { o = o + 6 + 71; continue; }
     }
     // 03 = cung có vòng tròn đánh dấu (111_sheet_01); 01 = cung trơn (111_sheet_05: cung mở cửa r ≈ 2 ft, cung 延焼 r = 9.8 / 24.3 ft)
     if (raw[o] !== 3 && raw[o] !== 1) continue;
@@ -413,6 +463,7 @@ export function scanImages(raw: Uint8Array): Shell[] {
  * dưới trái khổ giấy (A1 ≈ 2.76 × 1.95 ft). Trả về giả-shell: verts = [x, y, 0] ở hệ local, `text` giữ cao + chuỗi. */
 export function scanTexts(raw: Uint8Array): Shell[] {
   const L = raw.length, { f64 } = views(raw), out: Shell[] = [];
+  let p3Color: number | undefined;
   for (let o = 5; o + 54 <= L; o++) {
     const absVar = o >= 12 && raw[o - 8] === 0x0c && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && (Math.abs(f64(o + 42)) === 1 || Math.abs(f64(o + 34)) === 1)   /* ±1: view nhìn ngược (C, D của 11 - 展開図) lưu +1.0 */ && f64(o + 58) > 0 && f64(o + 58) <= 4;   // biến thể tuyệt đối (rộng tỉ lệ 1.0 hoặc 0.8 như số đo kích thước của mặt cắt 09; −1.0 ở o+42 (view dọc Y, 09) hoặc o+34 (view dọc X, 10)) (8 byte trước x là một f64 = |y0| của view)
     const lvlVar = !absVar && raw[o] === 0x0d && !raw[o - 1] && raw[o - 2] === 0x20 && raw[o - 3] === 0x46 && !raw[o - 4] && raw[o - 5] === 0x0c && !raw[o + 33] && f64(o + 50) === -1 && f64(o + 58) === 1;   // biến thể nhãn level 3D (không có f64 |y0|)
@@ -424,6 +475,23 @@ export function scanTexts(raw: Uint8Array): Shell[] {
         for (let i = 0; i < n; i++) { const c = raw[t0 + i * 2] | (raw[t0 + 1 + i * 2] << 8); if (c < 0x20 || (c >= 0xd800 && c < 0xe000)) { ok = false; break; } s += String.fromCharCode(c); }
         if (ok) {
           out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, 0]), faces: new Int32Array(0), faceColors: null, text: { h, s, rot, abs: true } });
+          o = t0 + n * 2 - 1;
+          continue;
+        }
+      }
+    }
+    // Chữ 3D hướng theo mặt phẳng view (A101: nhãn giờ của đường mặt trời "13:31"): `0C 00 46 20 00 0C [z f64] x y x y 00 | pháp tuyến đơn vị (3 f64) | rộng 1.0 | cao | u16 | UTF-16`; x, y, z = toạ độ mô hình 3D
+    if (!absVar && !lvlVar && o >= 12 && raw[o - 8] === 0x0c && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && Math.abs(f64(o + 58) - 1) < 1e-9 &&
+        Math.abs(Math.hypot(f64(o + 34), f64(o + 42), f64(o + 50)) - 1) < 1e-6 && Math.abs(f64(o + 34)) < 0.999999 + 1 && Math.abs(f64(o + 42)) !== 1) {
+      const x = f64(o + 1), y = f64(o + 9), z = f64(o - 7), h = f64(o + 66), n = raw[o + 74] | (raw[o + 75] << 8), t0 = o + 76;
+      if (Math.abs(x) < 1e6 && Math.abs(y) < 1e6 && Math.abs(z) < 1e6 && Math.abs(f64(o + 17) - x) < 1e-9 && Math.abs(f64(o + 25) - y) < 1e-9 && h > 0 && h < 1e3 && n >= 1 && n <= 200 && t0 + n * 2 <= L) {
+        let s = '', ok = true;
+        for (let i = 0; i < n; i++) { const c = raw[t0 + i * 2] | (raw[t0 + 1 + i * 2] << 8); if (c < 0x20 || (c >= 0xd800 && c < 0xe000)) { ok = false; break; } s += String.fromCharCode(c); }
+        if (ok) {
+          let color: number | undefined;   // không có bản ghi màu riêng (05:18, 18:13) → dính màu chữ kế trước
+          for (let q = o - 13; q >= Math.max(3, o - 32); q--) if (raw[q] === 0xc7 && !raw[q - 1] && !raw[q - 2] && (raw[q - 3] <= 7 || raw[q - 3] >= 250)) { color = aciColor(raw[q - 3]); break; }
+          if (color === undefined) color = p3Color; else p3Color = color;
+          out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, z]), faces: new Int32Array(0), faceColors: null, color, text: { h, s, rot: 0, abs: true, p3: true } });
           o = t0 + n * 2 - 1;
           continue;
         }

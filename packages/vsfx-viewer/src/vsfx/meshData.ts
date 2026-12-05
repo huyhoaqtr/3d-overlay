@@ -898,6 +898,14 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (!(sh.text?.abs) && !yIn(sh)) continue;
         if (collect && (sh.text || sh.line || sh.image)) continue;
         if (sh.text?.abs && !view) continue;   // chữ toạ độ mô hình chỉ có nghĩa trong viewport
+        if (sh.text?.p3 && view?.cam) {   // chữ nhãn đường mặt trời / la bàn: ĐO ĐƯỢC (so với ảnh tool ODA: pix = 3.97·(x, −y) + gốc) (x, y) là toạ độ TRONG MẶT PHẲNG camera (u, v), gốc = p của view, KHÔNG phải X, Y mô hình; số f64 đầu (A) chỉ là độ sâu
+          const { u, v: vv, p } = view.cam;
+          const px = view.a + view.s * (sh.verts[0] - (p[0] * u[0] + p[1] * u[1] + p[2] * u[2])), py = view.b + view.s * (sh.verts[1] - (p[0] * vv[0] + p[1] * vv[1] + p[2] * vv[2]));
+          const cc = view.annCrop ?? view.crop;
+          if (px < cc[0] || px > cc[2] || py < cc[1] || py > cc[3]) continue;
+          texts.push({ entity: id, color: sh.color ?? color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, 0.03], ax: [1, 0, 0], ay: [0, 1, 0] });
+          continue;
+        }
         // mặt bằng: chữ cao > 0.05 ft là chữ TÍNH THEO ĐƠN VỊ MÔ HÌNH (số đo của dây kích thước "7315", ghi chú "Exterior overhead canopy…": cao 0.82 ft = 2.5 mm × 100) — chiếu có nhân tỉ lệ s
         const modelText = !!sh.text && !!view?.plan && !sh.text.abs && sh.text.h > 0.05;
         if (sh.text && (sh.text.abs || modelText) && view) {
@@ -1209,7 +1217,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           // file bản vẽ đọc từ bản ghi: nét nhạt (c3dcf0 của logo/khung tên: sáng, gần xám) trên giấy trắng ra xanh nhợt — ảnh gốc vẽ đen
           const lightInk = !view && model.views?.some(v => v.fromRecords) && ((color >> 16) & 255) >= 0xa0 && ((color >> 8) & 255) >= 0xa0 && (color & 255) >= 0xa0 && Math.max(color >> 16 & 255, color >> 8 & 255, color & 255) - Math.min(color >> 16 & 255, color >> 8 & 255, color & 255) < 0x40 && color !== 0xb0b0b0;
           const paperLeak = !view && !!ins.paper && model.sheet && part.byLayer && Math.max(color >> 16 & 255, color >> 8 & 255, color & 255) - Math.min(color >> 16 & 255, color >> 8 & 255, color & 255) >= 0x40;   // chỉ màu bão hòa (xám/trắng giữ nguyên)   // đường ByLayer trên giấy mang màu rò (vd ffff70 của chấm mặt trời) → đen
-          const wc = (view?.fromRecords && color === 0xff0000 ? color : 0) || lineInk || labelInk || (lightInk || paperLeak ? 0x0a0a0a : color), seg = new Float32Array(arr);
+          const wc = (view?.fromRecords && (color === 0xff0000 || (view.cam && color === 0x0000ff)) ? color : 0) || lineInk || labelInk || (lightInk || paperLeak ? 0x0a0a0a : color), seg = new Float32Array(arr);
           const useVertexCol = !view && !model.sheet && !model.plan;
           const key = useVertexCol
             ? (cellKey ? `${cellKey}:wireV` : 'wireV')

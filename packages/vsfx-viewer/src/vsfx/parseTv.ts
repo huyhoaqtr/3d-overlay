@@ -254,6 +254,9 @@ export interface TvPre {
 }
 
 export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxModel {
+  // Vòng tròn đơn vị (r = 1, tâm gốc) nằm NGAY TRƯỚC khối ảnh trong cùng bản ghi (≤ 100 byte): đi kèm thực thể ảnh (logo khung tên) ở A101/A102/A104/A105,
+  // toạ độ local chưa qua ma trận riêng của ảnh nên vẽ ra vòng r = 1 ft ở gốc tờ giấy. Không phải nét vẽ (ảnh gốc không có) → không dựng.
+  { const imgOffs = shells.filter(q => q.image).map(q => q.off); if (imgOffs.length) shells = shells.filter(q => !(q.circle && q.circle.r === 1 && imgOffs.some(o => o - q.off >= 0 && o - q.off <= 100))); }
   const recs = pre?.recs ?? scanRecords(raw);
   const cnt = new Map<number, number>();
   for (const r of recs) if (r.h != null) cnt.set(r.h, (cnt.get(r.h) ?? 0) + 1);
@@ -1127,7 +1130,7 @@ function colorLeaderTexts(instances: Instance[]) {
       const t = sh.text!, x = sh.verts[0], y = sh.verts[1], h = t.h, w = t.s.length * h;
       return ends.some(([ex, ey]) => ex >= x - 2 * h && ex <= x + w + 2 * h && ey >= y - 2 * h && ey <= y + 3 * h);
     });
-    if (hit) for (const p of ins.parts) p.color = arcs[0].color;
+    if (hit && !arcs[0].byLayer) for (const p of ins.parts) p.color = arcs[0].color;   // cung ByLayer mang màu rò (ffff70 chấm mặt trời) → không phải màu chữ
   }
 }
 
