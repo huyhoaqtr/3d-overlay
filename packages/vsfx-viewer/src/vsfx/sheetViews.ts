@@ -106,7 +106,7 @@ const localBox = (ins: Instance): number[] | null => {
  *  Chúng đứng thành MỘT KHỐI ở cuối danh sách (sau các bản sao mô hình, trước trang giấy): đi ngược từ cuối, bỏ qua giấy / nền giấy, nhận các instance nằm trọn trong cửa sổ legend.
  *  Mỗi legend là một nhóm instance liên tiếp; nhóm mới bắt đầu ở instance có hộp bao bằng hộp bao của instance đầu nhóm đầu tiên (khung bảng) — 111_sheet_05: 2 bảng, mỗi bảng
  *  mở đầu bằng instance khung bảng 7.150…7.379 × 5.447…5.644. Trả về chỉ số instance đầu khối (hoặc −1 nếu không nhận được). */
-function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] | null, atStart = false): number {
+function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] | null, atStart = false, mid = false): number {
   const inWin = (b: number[]) => legends.some(L => {
     const mx = 0.05 * L.w, my = 0.05 * L.h;
     return b[0] >= L.cx - L.w / 2 - mx && b[3] <= L.cx + L.w / 2 + mx && b[1] >= L.cy - L.h / 2 - my && b[4] <= L.cy + L.h / 2 + my && b[5] - b[2] < 1e-6 && Math.abs(b[2]) < 1e-6;
@@ -122,6 +122,18 @@ function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] |
       if (!inWin(b)) break;
       block.push(i);
     }
+  } else if (mid) {
+    // 111_sheet_06: khối legend nằm GIỮA danh sách (sau bản sao mô hình thứ nhất, trước bản sao thứ hai): lấy đoạn instance liên tiếp dài nhất nằm trọn trong cửa sổ legend
+    let best: number[] = [], cur: number[] = [];
+    for (let i = 0; i < live.length; i++) {
+      const ins = live[i];
+      const b = ins.paper ? null : localBox(ins);
+      if (b && inWin(b)) cur.push(i);
+      else if (!b && !ins.paper && cur.length) continue;
+      else { if (cur.length > best.length) best = cur; cur = []; }
+    }
+    if (cur.length > best.length) best = cur;
+    block.push(...best.filter(i => !live[i].paper && localBox(live[i])));
   } else for (let i = live.length - 1; i >= 0; i--) {
     const ins = live[i];
     if (ins.paper) { if (block.length) break; continue; }
@@ -222,7 +234,8 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   }
   // legend đứng cuối danh sách (111_sheet_05) hoặc đầu danh sách (111_sheet_04)
   let legendFrom = legends.length ? placeLegends(live, legends, frame) : -1;
-  if (legends.length && legendFrom < 0) placeLegends(live, legends, frame, true);
+  const atStartFrom = legends.length && legendFrom < 0 ? placeLegends(live, legends, frame, true) : -1;
+  if (legends.length && legendFrom < 0 && atStartFrom < 0) placeLegends(live, legends, frame, false, true);   // khối legend ở giữa danh sách (06): không cắt danh sách mô hình, chỉ đặt lại ma trận + đánh dấu giấy
   const model = live.map((ins, i) => (ins.paper ? -1 : i)).filter(i => i >= 0 && (legendFrom < 0 || i < legendFrom));
   if (!model.length) return null;
   const first = model[0], h0 = live[first].handle;
@@ -363,7 +376,9 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
     const th = r.rot * (r.d[2] < 0 ? -1 : 1), rc = Math.cos(th), rs = Math.sin(th), qx = r.p[0] + r.cx, qy = r.p[1] + r.cy;
     let y0 = r.p[2] !== -1 ? r.p[2] : r.cut !== undefined && r.cut > 50 ? r.p[2] + r.cut : 3.9;
     // SUY LUẬN (A102): P.z của bản ghi = sàn − 0.67 ft (đáy dải nhìn), KHÔNG phải cao độ cắt; thẻ phòng/ghi chú nằm ở mặt phẳng cắt chuẩn (sàn + 3.94 ft: 3.94 / 13.78). Nếu ≥ 3 instance có chữ cùng cao độ z > y0 + 2 ft thì đó là cao độ cắt
-    if (r.d[2] > 0 && (r.cut === undefined || r.cut < 50)) {
+    // ĐO ĐƯỢC (E201, A102): f64 `cut` của bản ghi mặt bằng sàn là cao độ TUYỆT ĐỐI của mặt phẳng cắt (E201: 16.40 = sàn 12.47 + 3.937; A102 tầng 2: 13.78 = cao độ suy từ thẻ), P.z chỉ là đáy dải nhìn
+    if (r.d[2] > 0 && r.cut !== undefined && r.cut < 150) y0 = r.cut;
+    else if (r.d[2] > 0 && (r.cut === undefined || r.cut < 50)) {
       const hz = new Map<string, number>();
       for (let i = base.from; i <= base.to && i < live.length; i++) {
         const ins = live[i]; if (ins.paper || !ins.parts.some(p => p.shells.some(sh => sh.text && !sh.text.abs))) continue;

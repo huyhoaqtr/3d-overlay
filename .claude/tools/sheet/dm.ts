@@ -1,0 +1,13 @@
+import { readFileSync } from 'fs';
+import { readStream } from '/Users/huyhoang/workspace/3d-overlay/packages/vsfx-viewer/src/vsfx/container';
+import { parseRaw } from '/Users/huyhoang/workspace/3d-overlay/packages/vsfx-viewer/src/vsfx/parse';
+const buf = readFileSync(process.argv[2]); const raw = await readStream(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer);
+const m: any = parseRaw(raw);
+const rows: any[] = [];
+m.instances.forEach((ins: any, i: number) => { if (ins.paper) return; const e = ins.M.elements;
+ const arcs = ins.parts.flatMap((p: any) => p.shells.filter((s: any) => s.line && s.recOnly && !s.circle && s.verts.length >= 9)); if (!arcs.length) return;
+ const det = e[0]*e[5]-e[1]*e[4];
+ const s0 = arcs[0].verts; const n = s0.length/3;
+ const loc = [0,n-1].map(k => [s0[k*3],s0[k*3+1]].map(x=>x.toFixed(2)).join(','));
+ rows.push([i, ins.handle, 'arcs', arcs.length, 'n', n, 'M', e[12].toFixed(1), e[13].toFixed(1), e[14].toFixed(1), 'det', det.toFixed(2), 'loc', loc.join(' | ')].join(' ')); });
+console.log(rows.length); console.log(rows.slice(0, 80).join('\n'));

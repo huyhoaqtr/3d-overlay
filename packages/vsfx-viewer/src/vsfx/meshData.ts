@@ -963,7 +963,11 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       for (const p of ins.parts) for (const sh of p.shells) for (let k = 0; k + 2 < sh.verts.length; k += 3) for (let d = 0; d < 3; d++) { const x = sh.verts[k + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
       // mặt đứng: thẻ chú thích (vòng tròn + số + tay dẫn dài) là một instance MỖI THẺ -> vòng/số cỡ giấy, tay dẫn là toạ độ mô hình tuyệt đối
       const symbol = !view.plan && (tagHandles.has(ins.handle ?? '') || ins.parts.some(p => p.shells.some(q => q.circle && q.circle.r < 0.05)));
-      if (Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) >= 0.5 && !symbol) annot = false;
+      const extMax = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
+      if (extMax >= 0.5 && !symbol) annot = false;
+      // mặt bằng: instance CHỈ có đường/cung (không chữ/vòng tròn) cạnh local 0.06–0.5 ft là ký hiệu cỡ MÔ HÌNH (đầu dây điện: vòng 33 điểm r 0.28, hình thoi 0.1 ft…), không phải chú thích cỡ giấy
+      // (chú thích giấy thật < 0.03–0.06 ft) → chiếu theo tỉ lệ s, nếu giữ 1:1 giấy sẽ phình 100× thành cung/hình thoi lớn (E201)
+      else if (view.plan && extMax >= 0.06 && !(globalThis as any).__noSz && !ins.parts.some(p => p.shells.some(q => !q.line || q.text || q.circle))) annot = false;
     }
     const isPaperSized = (sh: Shell) => annot && isPaperSizedShell(sh);
     const id = idOf[ii];
@@ -1118,7 +1122,11 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             let lo = Infinity, hi = -Infinity;
             for (let k = 0; k + 2 < vv.length; k += 3) { const z = e[2] * vv[k] + e[6] * vv[k + 1] + e[10] * vv[k + 2] + e[14]; if (z < lo) lo = z; if (z > hi) hi = z; }
             if (view.rcp ? hi < view.y0 - 0.05 : lo > view.y0 + 0.05) continue;
-            { const fz = planFloor.get(view); if (!view.rcp && view.y0 < 100 && fz !== undefined && hi < fz - 0.05) continue; }   // nét nằm trọn DƯỚI sàn của view (ký hiệu xe ở tầng trệt hiện trong Level 2): ngoài dải nhìn của view -> tool ODA không vẽ
+            { const fz = planFloor.get(view);
+              // đường ranh giới khu đất (đoạn 2 điểm, ma trận đơn vị, nằm ở cao độ đất) vẫn hiện ở mọi tầng như ODA; ký hiệu ngắn ở tầng khác (xe) thì không
+              const identLong = ins.M.elements.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < 1e-9) && vv.length === 6;
+              const vertPt = vv.length === 6 && Math.hypot(vv[3] - vv[0], vv[4] - vv[1]) < 1e-6 && Math.abs(vv[5] - vv[2]) > 5;   // đường thẳng đứng = đỉnh ranh giới (chiếu thành 1 điểm)
+              if (!view.rcp && view.y0 < 100 && fz !== undefined && hi < fz - 0.05 && !identLong && !vertPt) continue; }   // nét nằm trọn DƯỚI sàn của view (ký hiệu xe ở tầng trệt hiện trong Level 2): ngoài dải nhìn của view -> tool ODA không vẽ
           }
           // vòng thẻ nằm lệch mặt phẳng chú thích của view (annPlane) > 2 ft là vật lẫn trong dải (15_A: 4 vòng r 0.0098 ở y = −1.79 trong khi annPlane = 9.85) -> bỏ (nhánh vòng đi đường riêng nên không qua bộ lọc bên dưới)
           if (sh.circle && view && !view.plan && ins.viewAnn && view.annPlane !== undefined && Math.abs(ins.M.elements[12 + (view.axis === 'x' ? 0 : 1)] - view.annPlane) > 2) continue;
@@ -1178,7 +1186,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           // bên phải của X-X, không vẽ đường xuyên bản vẽ và không thấy ở Y-Y (HIỆU CHỈNH THEO ẢNH, một ví dụ).
           let secDash = false;
           const nx = view?.plan && view.fromRecords && vv.length === 6 ? instances[li + 1]?.M.elements : undefined;
-          if (nx && Math.hypot(nx[12] - vv[0], nx[13] - vv[1]) < 0.2 || nx && Math.hypot(nx[12] - vv[3], nx[13] - vv[4]) < 0.2) {
+          const axisAligned = vv.length === 6 && (Math.abs(vv[1] - vv[4]) < 1e-3 || Math.abs(vv[0] - vv[3]) < 1e-3);   // đường xiên (ranh giới khu đất) trùng đỉnh với instance kế tiếp không phải đường mặt cắt
+          if (axisAligned && (nx && Math.hypot(nx[12] - vv[0], nx[13] - vv[1]) < 0.2 || nx && Math.hypot(nx[12] - vv[3], nx[13] - vv[4]) < 0.2)) {
             const [qa, qb] = vv[0] > vv[3] ? [[vv[0], vv[1]], [vv[3], vv[4]]] : [[vv[3], vv[4]], [vv[0], vv[1]]];
             if (Math.abs(qa[1] - qb[1]) > 1e-3 || Math.hypot(qa[0] - qb[0], 0) < 10) continue;
             const L5 = 5.5, t = L5 / Math.hypot(qa[0] - qb[0], qa[1] - qb[1]);
@@ -1193,7 +1202,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             const p1 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz) + zf];
             const seg = view ? clipSeg(p0, p1, view.annCrop && lineAnnCrop && (view.plan ? (sh.circle || vv.length === 6) : (sh.circle || gridOnPlane || ins.viewAnn || annInst)) && (ins.viewAnn || !view.nearClip || annInst || (forced && vv.length === 6)) ? view.annCrop : view.crop) : [p0, p1];   // mặt bằng: chỉ vòng tròn (bong bóng) và đoạn 2 điểm (lưới, dây kích thước) được nới ra khung chú thích; đường gấp khúc (đường mặt cắt) cắt theo khung viewport
             // Đường mô hình xanh lá trong view 3D (0x80ff80; 0x00ff00 = "Model Lines" của rmeadvancedsampleproject {3D}, viewer gốc vẽ nét đứt): file không lưu kiểu nét -> theo màu
-            if (seg) { if (gridOnPlane && vv.length === 6 && !sh.circle) { if (Math.abs(seg[1][1] - seg[0][1]) > Math.abs(seg[1][0] - seg[0][0])) dashDotSeg(seg[0], seg[1], w); else dashSeg(seg[0], seg[1], 0.03, 0.012, w); } else if (secDash) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && (color === 0x80ff80 || color === 0x00ff00)) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else w.push(...seg[0], ...seg[1]); }
+            if (seg) { if (gridOnPlane && vv.length === 6 && !sh.circle) { if (Math.abs(seg[1][1] - seg[0][1]) > Math.abs(seg[1][0] - seg[0][0])) dashDotSeg(seg[0], seg[1], w); else dashSeg(seg[0], seg[1], 0.03, 0.012, w); } else if (secDash) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && (color === 0x80ff80 || color === 0x00ff00)) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else if (view?.plan && view.fromRecords && !sh.circle && vv.length === 6 && Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]) < 1e-7 && Math.abs(vv[5] - vv[2]) > 5) { const d = 0.0016, n = 12; for (let a = 0; a < n; a++) { const t0 = a / n * 2 * Math.PI, t1 = (a + 1) / n * 2 * Math.PI; w.push(seg[0][0] + d * Math.cos(t0), seg[0][1] + d * Math.sin(t0), seg[0][2], seg[0][0] + d * Math.cos(t1), seg[0][1] + d * Math.sin(t1), seg[0][2]); } }   // đường THẲNG ĐỨNG (suy ra chiếu từ trên xuống thành 1 điểm): ODA vẽ chấm tại đỉnh ranh giới khu đất
+ else w.push(...seg[0], ...seg[1]); }
           }
           if (leader) {   // tay dẫn ghi chú: đầu mũi tên mở (file không lưu mũi tên — hiệu chỉnh theo ảnh: dài 1.8 ft mô hình, mở ±10° so với đường dẫn)
             const dx = vv[6] - vv[3], dy = vv[7] - vv[4], d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, A = 1.8, th = (10 * Math.PI) / 180;

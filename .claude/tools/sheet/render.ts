@@ -5,6 +5,8 @@ import { parseRaw } from '/Users/huyhoang/workspace/3d-overlay/packages/vsfx-vie
 import { buildMeshData } from '/Users/huyhoang/workspace/3d-overlay/packages/vsfx-viewer/src/vsfx/meshData';
 const [file, out, x0s, y0s, x1s, y1s, wS] = process.argv.slice(2);
 if (process.env.NOHSR) (globalThis as any).__noHsr = true;
+if (process.env.NOSZ) (globalThis as any).__noSz = true;
+if (process.env.ABOVE) (globalThis as any).__above = +process.env.ABOVE;
 const buf = readFileSync(file);
 const raw = await readStream(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer);
 const m: any = parseRaw(raw);

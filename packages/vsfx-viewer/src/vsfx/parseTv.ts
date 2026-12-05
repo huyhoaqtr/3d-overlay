@@ -611,7 +611,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
       ins.parts = ins.parts.filter(p => p.shells.length);
     }
   }
-  if (fullJoin) mergeCenteredTexts(live);
+  if (fullJoin) { mergeCenteredTexts(live); mergeViewTitleTexts(live); }
   if (views) fixHeadTexts(live, views);
   if (sheet || plan) fixSymbolBoxTexts(live);
   return {
@@ -1226,6 +1226,13 @@ function fixSymbolBoxTexts(instances: Instance[]) {
  * đặt canh giữa tại tâm ô; dòng cuối giữ y của mảnh cuối, các dòng trên cách đều. (Cách đặt y dòng cuối là SUY LUẬN khớp ảnh ODA, ±0.02 ft.) Chỉ chữ cao ≥ 0.03 ft trong file sheet `fromRecords`.
  */
 function mergeCenteredTexts(live: Instance[]) {
+  // nét dọc của mọi instance giấy có ma trận đơn vị (khung tên có thể tách chữ và nét kẻ ô ra các instance khác nhau — E201)
+  const gv: [number, number, number][] = [];
+  for (const o of live) {
+    const oe = o.M.elements;
+    if (!o.paper || Math.abs(oe[12]) > 1e-6 || Math.abs(oe[13]) > 1e-6) continue;
+    for (const p of o.parts) for (const sh of p.shells) if (sh.line && !sh.circle) { const v = sh.verts; for (let i = 0; i + 5 < v.length; i += 3) if (Math.abs(v[i] - v[i + 3]) < 1e-5) gv.push([v[i], Math.min(v[i + 1], v[i + 4]), Math.max(v[i + 1], v[i + 4])]); }
+  }
   for (const ins of live) {
     const e = ins.M.elements;
     if (Math.abs(e[12]) > 1e-6 || Math.abs(e[13]) > 1e-6) continue;
@@ -1235,6 +1242,7 @@ function mergeCenteredTexts(live: Instance[]) {
       if (sh.line) { const v = sh.verts; for (let i = 0; i + 5 < v.length; i += 3) if (Math.abs(v[i] - v[i + 3]) < 1e-5) vs.push([v[i], Math.min(v[i + 1], v[i + 4]), Math.max(v[i + 1], v[i + 4])]); }
       else if (sh.text && !sh.text.rot && !sh.text.abs && !sh.text.p3 && sh.text.h >= 0.03) texts.push({ sh, part: p });
     }
+    if (texts.length && ins.paper) for (const q of gv) vs.push(q);
     if (!texts.length || !vs.length) continue;
     const widthOf = (s: string, h: number) => { const em = h / 0.716; let w = 0; for (const ch of s) w += (/[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.5) * em; return w; };
     type C = { sh: Shell; l: number; r: number };
@@ -1281,6 +1289,26 @@ function mergeCenteredTexts(live: Instance[]) {
         } else drop.add(sh);
       }
       i = grp[grp.length - 1];
+    }
+    if (drop.size) { for (const p of ins.parts) p.shells = p.shells.filter(sh => !drop.has(sh)); ins.parts = ins.parts.filter(p => p.shells.length); }
+  }
+}
+
+/**
+ * NHÃN VIEW bị Revit ngắt dòng ("Level 2 - Lighting" / "Plan" + dòng tỉ lệ " 1 : 100", E201): instance nhãn có chữ tỉ lệ; hai dòng Latin liền nhau cùng x, cùng cao,
+ * cách 1.5–1.85·cao (như các chỗ ngắt khác của Revit) → nối thành một dòng (ODA vẽ một dòng). Chỉ trong instance có chữ tỉ lệ, dòng dưới bắt đầu bằng chữ cái ASCII.
+ */
+function mergeViewTitleTexts(live: Instance[]) {
+  for (const ins of live) {
+    const T: { sh: Shell; part: Instance['parts'][number] }[] = [];
+    for (const p of ins.parts) for (const sh of p.shells) if (sh.text && !sh.text.rot && !sh.text.abs && !sh.text.p3) T.push({ sh, part: p });
+    if (T.length < 3 || T.length > 8 || !T.some(t => /^\s*(S=\s*)?1\s*:\s*\d+\s*$/.test(t.sh.text!.s))) continue;
+    const drop = new Set<Shell>();
+    for (const a of T) {
+      if (drop.has(a.sh) || !/[A-Za-z0-9]$/.test(a.sh.text!.s)) continue;
+      const b = T.find(t => t !== a && !drop.has(t.sh) && /^[A-Za-z]{3,}$/.test(t.sh.text!.s) && Math.abs(t.sh.text!.h - a.sh.text!.h) < 1e-6 && Math.abs(t.sh.verts[0] - a.sh.verts[0]) < 1e-4 && (() => { const dy = a.sh.verts[1] - t.sh.verts[1], h = a.sh.text!.h; return dy >= 1.5 * h && dy <= 1.85 * h; })());
+      if (!b) continue;
+      a.sh.text!.s = a.sh.text!.s.trimEnd() + ' ' + b.sh.text!.s; drop.add(b.sh);
     }
     if (drop.size) { for (const p of ins.parts) p.shells = p.shells.filter(sh => !drop.has(sh)); ins.parts = ins.parts.filter(p => p.shells.length); }
   }
