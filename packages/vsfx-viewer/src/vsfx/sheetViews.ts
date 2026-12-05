@@ -512,7 +512,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
         const p: [number, number, number] = [r.p[0] + r.cx * u[0] + r.cy * v[0], r.p[1] + r.cx * u[1] + r.cy * v[1], r.p[2] + r.cx * u[2] + r.cy * v[2]];
         const pin = r.clip ? null : paperInner(live);   // view 3D không có khung cắt: giới hạn trong vùng giấy bên trái khung tên (không cho nội dung tràn ra ngoài tờ)
         const crop3 = pin ? [Math.max(base.crop[0], pin[0]), Math.max(base.crop[1], pin[1]), Math.min(base.crop[2], pin[2]), Math.min(base.crop[3], pin[3])] as [number, number, number, number] : base.crop;
-        return { ...base, crop: crop3, y0: 0, plan: false, a: cxp, b: cyp, slab: 'all', cam: { u, v, d, p }, clipBox: r.box, annCrop: r.clip ? r.rect : undefined };
+        return { ...base, crop: crop3, y0: 0, plan: false, a: cxp, b: cyp, slab: 'all', cam: { u, v, d, p }, clipBox: r.box && Math.max(r.box[3] - r.box[0], r.box[4] - r.box[1], r.box[5] - r.box[2]) < 50 ? r.box : undefined,   /* HEURISTIC: hộp lớn (A101 158×205 ft) không cắt — tool ODA vẫn hiện vòng la bàn/đường mặt trời; chưa tìm cờ bật/tắt hộp */ annCrop: r.clip ? r.rect : undefined };
       }
       // mặt đứng: nhìn dọc Y; dir = +1 nhìn theo +Y (X sang phải), −1 nhìn theo −Y (X sang trái). Giấy x = cxp + dir·s·(X − Xc), y = cyp + s·(Z − Zc), Xc = Px + dir·cx, Zc = Pz + cy. Không cắt lát độ sâu (slab 'all').
       const axX = Math.abs(r.d[0]) > 0.999, dir = axX ? (r.d[0] > 0 ? 1 : -1) : (r.d[1] > 0 ? -1 : 1), ph = axX ? r.p[1] : r.p[0];   // camera dọc X: giấy-x = ±Y
