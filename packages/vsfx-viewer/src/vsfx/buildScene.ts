@@ -588,6 +588,7 @@ export class SceneModel {
       if (this.disposed || !loaded.length) return;
       for (const it of items) {
         drawItem(it.t, it.cv, it.g, it.mesh);
+        it.tex.dispose();            // canvas đổi kích thước sau khi webfont tải: bỏ texture GPU cũ (kích thước cố định) để tạo lại, tránh chữ bị cắt/lặp đuôi
         it.tex.needsUpdate = true;
       }
       this.onTextureReady?.();

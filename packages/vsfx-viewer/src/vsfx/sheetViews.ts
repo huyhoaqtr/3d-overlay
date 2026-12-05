@@ -162,6 +162,119 @@ function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] |
   return atStart ? block[block.length - 1] : block[0];
 }
 
+/** Sheet chỉ gồm view LEGEND tỉ lệ nhỏ (M100 - MECHANICAL LEGEND: 7 bản ghi P = (0,0,−1), s = 0.02, tên view HVAC_SM_DUCT_CONDITION, ABBREVIATIONS, PIPING_SYMBOLS…).
+ *  ĐO ĐƯỢC: nội dung các legend nằm CHUNG một hệ toạ độ drafting (cửa sổ các view chồng lên nhau) nhưng nối tiếp nhau trong file đúng thứ tự bản ghi view.
+ *  Chia danh sách instance thành `legends.length` đoạn liên tiếp theo thứ tự đó (quy hoạch động): hộp bao thế giới của instance phải nằm trong cửa sổ view (phạt 30 / instance lệch),
+ *  đoạn khít cửa sổ (log² tỉ lệ diện tích) càng tốt, đoạn rỗng phạt 6. Instance không nằm trọn cửa sổ nào (khối lẫn) theo đoạn đang xét. Mỗi đoạn đặt bằng ma trận legend (scale s + dời tâm cửa sổ về tâm rect). */
+/** Sheet chú giải nhiều view s nhỏ (M100): cung trơn recOnly (cút cong…) là hình thật của ký hiệu, parseTv không được strip. */
+export const smallLegendSheets = new WeakSet<object>();
+function placeSmallLegends(live: Instance[], recs: ViewRecord[], frameM: THREE.Matrix4): boolean {
+  const R = recs.length;
+  const win = recs.map(r => [r.p[0] + r.cx - r.w / 2, r.p[1] + r.cy - r.h / 2, r.p[0] + r.cx + r.w / 2, r.p[1] + r.cy + r.h / 2]);
+  const fits = (b: number[], j: number) => b[0] >= win[j][0] - 0.5 && b[2] <= win[j][2] + 0.5 && b[1] >= win[j][1] - 0.5 && b[3] <= win[j][3] + 0.5;
+  const fr = live.reduce<number[] | null>((f, ins) => { if (!ins.paper) return f; const b = localBox(ins); return b && (!f || b[3] - b[0] > f[3] - f[0]) ? b : f; }, null);
+  const boxOf = (ins: Instance): number[] | null => {
+    const lb = localBox(ins); if (!lb) return null;
+    const e = ins.M.elements, b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const x of [lb[0], lb[3]]) for (const y of [lb[1], lb[4]]) { const X = e[0] * x + e[4] * y + e[12], Y = e[1] * x + e[5] * y + e[13]; b[0] = Math.min(b[0], X); b[2] = Math.max(b[2], X); b[1] = Math.min(b[1], Y); b[3] = Math.max(b[3], Y); }
+    return b;
+  };
+  // Dải instance chú giải theo thứ tự file. Instance `paper` nhầm (hộp local ngoài khổ giấy) là nội dung: bỏ ma trận rò.
+  // Instance gộp nhiều view cùng handle (hộp bao không vừa cửa sổ nào) được tách từng shell để cắt ranh giới view giữa chừng.
+  // ma trận rò = đúng ma trận đặt tờ (chỉ dời) của khung giấy: chữ (toạ độ local tuyệt đối) bỏ nó; ký hiệu hình học (local tương đối) giữ nó để đặt chỗ
+  const isTrans = (m: THREE.Matrix4) => { const e = m.elements; return Math.abs(e[0] - 1) < 1e-6 && Math.abs(e[5] - 1) < 1e-6 && Math.abs(e[1]) < 1e-6 && Math.abs(e[4]) < 1e-6; };
+  const leakedM = (m: THREE.Matrix4) => { const e = m.elements, f = frameM.elements; return Math.abs(e[0] - 1) < 1e-6 && Math.abs(e[5] - 1) < 1e-6 && Math.abs(e[1]) < 1e-6 && Math.abs(e[4]) < 1e-6 && Math.abs(e[12] - f[12]) < 1e-6 && Math.abs(e[13] - f[13]) < 1e-6; };
+  const items: { ins: Instance; b: number[] }[] = [];
+  const paperOut: Instance[] = [];
+  for (const ins of live) {
+    const lb = localBox(ins); if (!lb) continue;
+    const inFrame = !!fr && lb[0] >= fr[0] - 0.1 && lb[3] <= fr[3] + 0.1 && lb[1] >= fr[1] - 0.1 && lb[4] <= fr[4] + 0.1;
+    if (ins.paper) {
+      if (!fr || inFrame) continue;
+      ins.M = new THREE.Matrix4();
+    }
+    const b = boxOf(ins); if (!b) continue;
+    if (ins.parts.reduce((n, p) => n + p.shells.length, 0) > 1) {
+      for (const p of ins.parts) for (const sh of p.shells) {
+        const one: Instance = { ...ins, parts: [{ ...p, shells: [sh] }] };
+        if (sh.text && !inFrame && (leakedM(ins.M) || (isTrans(ins.M) && Math.hypot(sh.verts[0] ?? 0, sh.verts[1] ?? 0) > 1))) one.M = new THREE.Matrix4();   // chữ toạ độ tuyệt đối (local lớn) mà M chỉ là dời → M rò (E/N của handle 617731)
+        if (sh.text && Math.abs(ins.M.elements[0]) < 1e-6 && Math.abs(ins.M.elements[1]) > 0.9) one.M = new THREE.Matrix4();   // chữ mang ma trận xoay 90° rò từ ô kề (toạ độ local đã là toạ độ drafting)
+        if (sh.line && !inFrame && Math.abs(ins.M.elements[0]) < 1e-6 && Math.abs(ins.M.elements[1]) > 0.9 && sh.verts.length >= 6 && Math.hypot(sh.verts[0], sh.verts[1]) > 1) one.M = new THREE.Matrix4();   // nét toạ độ drafting tuyệt đối mang M xoay 90° rò (tick cạnh chữ FC/R/D)
+        // nét dài (> 1 ft) có toạ độ local nằm trọn khổ giấy = đường kẻ cột/dưới tiêu đề của tờ (toạ độ giấy), không phải nội dung drafting
+        if (sh.line && fr && sh.verts.length >= 6) {
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (let k = 0; k + 1 < sh.verts.length; k += 3) { x0 = Math.min(x0, sh.verts[k]); x1 = Math.max(x1, sh.verts[k]); y0 = Math.min(y0, sh.verts[k + 1]); y1 = Math.max(y1, sh.verts[k + 1]); }
+          if (Math.max(x1 - x0, y1 - y0) > 1 && x0 >= fr[0] - 0.1 && x1 <= fr[3] + 0.1 && y0 >= fr[1] - 0.1 && y1 <= fr[4] + 0.1) { one.M = frameM.clone(); one.paper = true; one.annotation = true; paperOut.push(one); continue; }
+        }
+        const bb = boxOf(one); if (bb) items.push({ ins: one, b: bb });
+      }
+    } else {
+      if (!inFrame && !ins.paper && leakedM(ins.M) && ins.parts.every(pp => pp.shells.every(sh => !!sh.text))) ins.M = new THREE.Matrix4();
+      // nét toạ độ drafting tuyệt đối (local > 1 ft) mang ma trận xoay 90° rò từ ô kề (tick cạnh chữ FC/R/D): bỏ ma trận (y khớp chữ cùng hàng, ĐO ĐƯỢC ±0.005)
+      else if (!inFrame && !ins.paper && Math.abs(ins.M.elements[0]) < 1e-6 && Math.abs(ins.M.elements[1]) > 0.9 && ins.parts.every(pp => pp.shells.every(sh => !!sh.line && sh.verts.every(v => Math.abs(v) < 1e3) && Math.hypot(sh.verts[0], sh.verts[1]) > 1))) ins.M = new THREE.Matrix4();
+      const b2 = boxOf(ins); if (b2) items.push({ ins, b: b2 });
+    }
+  }
+  const N = items.length;
+  if (!N) return false;
+  const wild = items.map(it => !recs.some((_, j) => fits(it.b, j)));
+  const dp: number[][] = Array.from({ length: R + 1 }, () => new Array(N + 1).fill(Infinity));
+  const pv: number[][] = Array.from({ length: R + 1 }, () => new Array(N + 1).fill(-1));
+  dp[0][0] = 0;
+  for (let j = 0; j < R; j++) {
+    const wa = (win[j][2] - win[j][0]) * (win[j][3] - win[j][1]);
+    for (let a = 0; a <= N; a++) {
+      if (!isFinite(dp[j][a])) continue;
+      const isTxt = (n: number) => items[n].ins.parts.every(pp => pp.shells.every(sh => !!sh.text));
+      const cut = a > 0 && a < N && items[a - 1].ins.handle && items[a - 1].ins.handle === items[a].ins.handle && isTxt(a - 1) && isTxt(a) ? 20 : 0;   // không cắt giữa chuỗi nhãn chữ cùng handle (cùng phần tử gốc)
+      let b = [Infinity, Infinity, -Infinity, -Infinity], pen = 0;
+      for (let e = a; e <= N; e++) {
+        if (e > a && !wild[e - 1]) { const x = items[e - 1].b; b = [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])]; if (!fits(x, j)) pen += 8; }
+        const c = dp[j][a] + cut + (!isFinite(b[0]) ? (j < R - 1 ? 40 : 6) : pen + Math.log(wa / Math.max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))) ** 2);
+        if (c < dp[j + 1][e]) { dp[j + 1][e] = c; pv[j + 1][e] = a; }
+      }
+    }
+  }
+  if (!isFinite(dp[R][N])) return false;
+  const out: Instance[] = [];
+  const Tof = (r: typeof recs[number]) => {
+    const cx = (r.rect[0] + r.rect[2]) / 2, cy = (r.rect[1] + r.rect[3]) / 2;
+    return frameM.clone().multiply(new THREE.Matrix4().makeScale(r.s, r.s, 1).setPosition(cx - r.s * (r.p[0] + r.cx), cy - r.s * (r.p[1] + r.cy), 0));
+  };
+  const asg = new Array<number>(N).fill(0);
+  let e = N;
+  for (let j = R; j >= 1; j--) { const a = pv[j][e]; for (let n = a; n < e; n++) asg[n] = j - 1; e = a; }
+  // nét/chữ lẻ nằm ngoài cửa sổ của view được gán nhưng vừa trọn một view khác (DP theo thứ tự file bị lệch ở biên): chuyển sang view đó
+  for (let n = 0; n < N; n++) {
+    if (wild[n] || fits(items[n].b, asg[n])) continue;
+    const alt = recs.map((_, j) => j).filter(j => fits(items[n].b, j));
+    if (alt.length === 1) asg[n] = alt[0];
+  }
+  // nét lẻ vừa nhiều cửa sổ (cửa sổ drafting chồng nhau): chọn view có phần tử CÙNG handle gần nó nhất (mẫu nét 'MAKE-UP WATER' của PIPING nằm lẻ loi sau bảng viết tắt)
+  const ctr = (b: number[]) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  for (let n = 0; n < N; n++) {
+    const it = items[n]; if (wild[n] || !it.ins.handle || !it.ins.parts.every(pp => pp.shells.every(sh => !!sh.line))) continue;
+    const cand = recs.map((_, j) => j).filter(j => fits(it.b, j)); if (cand.length < 2) continue;
+    const c0 = ctr(it.b); let best = asg[n], bd = Infinity;
+    for (const j of cand) for (let m = 0; m < N; m++) {
+      if (m === n || asg[m] !== j || items[m].ins.handle !== it.ins.handle || wild[m]) continue;
+      const c1 = ctr(items[m].b), d = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]); if (d < bd) { bd = d; best = j; }
+    }
+    asg[n] = best;
+  }
+  const Ts = recs.map(Tof);
+  for (let n = 0; n < N; n++) { const ins = items[n].ins; ins.M = Ts[asg[n]].clone().multiply(ins.M); ins.paper = true; ins.annotation = true; if (!live.includes(ins)) out.push(ins); }
+  // instance đã tách: thay bản gốc (chỉ còn nằm ở dải gộp) bằng các shell tách, giữ đúng vị trí trong danh sách
+  const split = new Set(items.map(it => it.ins).filter(i => !live.includes(i)));
+  if (split.size || paperOut.length) {
+    const orig = new Set<Instance>(); for (const ins of live) if (!items.some(it => it.ins === ins) && !ins.paper && localBox(ins) && ins.parts.some(p => p.shells.length)) orig.add(ins);
+    for (const ins of orig) { const k = live.indexOf(ins); if (k >= 0) live.splice(k, 1); }
+    for (const ins of out) live.push(ins);
+    for (const ins of paperOut) live.push(ins);
+  }
+  return true;
+}
+
 /** Dựng các view MẶT BẰNG của sheet từ bản ghi view; null nếu file không có (hoặc không ghép được bản sao mô hình với bản ghi) -> dùng đường hiệu chỉnh cũ.
  *  Mỗi view mặt bằng là một BẢN SAO cả mô hình (instance liên tiếp, thứ tự bằng thứ tự bản ghi); bản sao mới bắt đầu ở instance đầu tiên có cùng handle với instance mô hình đầu tiên. */
 export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowElevation = false): SheetView[] | null {
@@ -171,6 +284,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s >= 0.9 && r.s <= 1.1);
   let frame: number[] | null = null, frameM = new THREE.Matrix4();   // khung giấy = instance giấy rộng nhất
   for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) { frame = b; frameM = ins.M.clone(); } }
+  if (recs.length > 1 && recs.every(r => r.p[0] === 0 && r.p[1] === 0 && r.p[2] === -1 && Math.abs(r.d[2]) > 0.999) && recs.every(r => r.s < 0.9)) { if (placeSmallLegends(live, recs, frameM)) smallLegendSheets.add(live); return null; }
   if (!plans.length) {
     if (!legends.length) return null;
     // Sheet chỉ có bảng Legend (vd 18/20 - 建具表, A001 - Title Sheet): các shell giấy và shell legend có thể bị gộp chung 1 handle -> tách cụm giấy ra, rồi đặt cụm legend vào rect của nó.

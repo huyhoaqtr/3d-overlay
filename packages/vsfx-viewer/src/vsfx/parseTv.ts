@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { views, scanTransforms, lastLE, identity } from './scan';
 import { detectUnitMM } from './units';
-import { hasPlanRecords, planViewsFromRecords } from './sheetViews';
+import { hasPlanRecords, planViewsFromRecords, smallLegendSheets } from './sheetViews';
 import type { Instance, Part, SheetView, Shell, VsfxModel } from './types';
 
 export interface TvRecord {
@@ -553,7 +553,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     if (!pv && presetN) { const alt = planViewsFromRecords(raw, live, true); if (alt && alt.length === presetN) pv = alt; }
     if (pv) views = pv;
   }
-  if (!views?.some(v => v.fromRecords)) {   // cung trơn + bong bóng (recOnly) chỉ nhận ở file có viewport mặt bằng đọc từ bản ghi — các sheet khác giữ nguyên
+  if (!views?.some(v => v.fromRecords) && !smallLegendSheets.has(live)) {   // cung trơn + bong bóng (recOnly) chỉ nhận ở file có viewport mặt bằng đọc từ bản ghi — các sheet khác giữ nguyên
     for (const ins of live) for (const p of ins.parts) p.shells = p.shells.filter(s => !s.recOnly);
     for (const ins of live) ins.parts = ins.parts.filter(p => p.shells.length);
   }
