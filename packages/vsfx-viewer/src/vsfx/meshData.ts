@@ -899,7 +899,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       M = viewMatrix(view, ins.M);
     }
     if (collect && (!view || view.plan)) return;
-    if (view && !view.plan && view.fromRecords && junkIns.has(ins)) return;
+    if (view && !view.plan && !view.cam && view.fromRecords && junkIns.has(ins)) return;   // ngoại lệ A104 chỉ cho mặt đứng/cắt; view 3D (cam) giữ đường mặt trời + đất
     if (view && !view.plan && view.fromRecords && view.nearClip && !forced) { const dd = annLineDepth(ins, view.axis === 'x' ? 0 : 1); if (dd !== undefined && Math.abs(dd - view.y0) > 2.5) return; }
     const annInst = !!view && !ins.paper && ins.parts.some(pp => pp.shells.some(q => (q.text && !q.text.abs) || q.circle));   // instance chú thích (thẻ/bong bóng): cắt theo khung chú thích rộng, không theo khung cắt mô hình
     const yIn = (sh: Shell) => {   // lát cắt độ sâu: MỌI đỉnh nằm trong [y0 − ε, y0 + depth] (Y world, trước khi chiếu)
