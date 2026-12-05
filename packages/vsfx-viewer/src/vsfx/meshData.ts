@@ -83,6 +83,37 @@ function clipZ(pts: number[][]): number[][] {
   return out;
 }
 
+/** Cắt đoạn (đã chiếu) theo hộp cắt 3D của view (Liang–Barsky trong toạ độ mô hình), chiếu lại. null = nằm ngoài hộp. */
+function clipSegBox(p: number[], q: number[], box: number[], vm: THREE.Matrix4, inv: THREE.Matrix4): number[][] | null {
+  const a = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(inv), b = new THREE.Vector3(q[0], q[1], q[2]).applyMatrix4(inv);
+  let t0 = 0, t1 = 1; const A = [a.x, a.y, a.z], D = [b.x - a.x, b.y - a.y, b.z - a.z];
+  for (let ax = 0; ax < 3; ax++) for (const [val, dir] of [[box[ax], 1], [box[ax + 3], -1]] as [number, number][]) {
+    const num = (A[ax] - val) * dir, den = D[ax] * dir;
+    if (Math.abs(den) < 1e-12) { if (num < 0) return null; continue; }
+    const t = -num / den;
+    if (den > 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+    if (t0 > t1) return null;
+  }
+  const o0 = new THREE.Vector3(A[0] + D[0] * t0, A[1] + D[1] * t0, A[2] + D[2] * t0).applyMatrix4(vm), o1 = new THREE.Vector3(A[0] + D[0] * t1, A[1] + D[1] * t1, A[2] + D[2] * t1).applyMatrix4(vm);
+  return [[o0.x, o0.y, o0.z], [o1.x, o1.y, o1.z]];
+}
+
+/** Cắt đa giác (đã chiếu) theo hộp cắt 3D của view: đổi về toạ độ mô hình (inv), cắt 6 mặt phẳng (Sutherland–Hodgman), chiếu lại (vm). */
+function clipBoxProj(pts: number[][], box: number[], vm: THREE.Matrix4, inv: THREE.Matrix4): number[][] {
+  const t = new THREE.Vector3();
+  let poly = pts.map(q => { t.set(q[0], q[1], q[2]).applyMatrix4(inv); return [t.x, t.y, t.z]; });
+  for (let ax = 0; ax < 3 && poly.length; ax++) for (const [val, dir] of [[box[ax], 1], [box[ax + 3], -1]] as [number, number][]) {
+    const next: number[][] = [];
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i], q = poly[(i + 1) % poly.length], pin = (p[ax] - val) * dir >= 0, qin = (q[ax] - val) * dir >= 0;
+      if (pin) next.push(p);
+      if (pin !== qin) { const k = (val - p[ax]) / (q[ax] - p[ax]); next.push([p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k]); }
+    }
+    poly = next;
+  }
+  return poly.map(q => { t.set(q[0], q[1], q[2]).applyMatrix4(vm); return [t.x, t.y, t.z]; });
+}
+
 function clipPoly(pts: number[][], [x0, y0, x1, y1]: [number, number, number, number]): number[][] {
   const sides: [number, number, number][] = [[0, x0, 1], [0, x1, -1], [1, y0, 1], [1, y1, -1]];   // trục, giá trị, hướng trong
   let poly = pts;
@@ -862,6 +893,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     for (const ins of instances) if (!ins.paper && (longPoly(ins) || (ins.handle && H.has(ins.handle) && !keep.has(ins.handle) && !ins.parts.some(pp => pp.shells.some(q => q.line || q.text || q.circle))))) junkIns.add(ins);
   }
   const hsr = !(globalThis as any).__noHsr && !!model.sheet && !!model.views?.some(v => !v.plan);
+  const boxMats = new Map<SheetView, { vm: THREE.Matrix4; inv: THREE.Matrix4 }>();
   const occs = new Map<SheetView, Occ>(), triCache = new Map<Shell, ReturnType<typeof triangulateShell>>();
   // đường level/lưới chú thích (toạ độ local tuyệt đối, ma trận dời = đầu hoặc cuối đường): thuộc MỘT mặt phẳng view -> độ sâu = toạ độ local theo trục độ sâu
   const annLineDepth = (ins: VsfxModel['instances'][number], ax: number): number | undefined => {
@@ -901,6 +933,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     if (collect && (!view || view.plan)) return;
     if (view && !view.plan && !view.cam && view.fromRecords && junkIns.has(ins)) return;   // ngoại lệ A104 chỉ cho mặt đứng/cắt; view 3D (cam) giữ đường mặt trời + đất
     if (view && !view.plan && view.fromRecords && view.nearClip && !forced) { const dd = annLineDepth(ins, view.axis === 'x' ? 0 : 1); if (dd !== undefined && Math.abs(dd - view.y0) > 2.5) return; }
+    const insHasText = !!view?.cam && ins.parts.some(pp => pp.shells.some(q => q.text));   // tay dẫn/ghi chú của view 3D: không cắt theo hộp
     const annInst = !!view && !ins.paper && ins.parts.some(pp => pp.shells.some(q => (q.text && !q.text.abs) || q.circle));   // instance chú thích (thẻ/bong bóng): cắt theo khung chú thích rộng, không theo khung cắt mô hình
     const yIn = (sh: Shell) => {   // lát cắt độ sâu: MỌI đỉnh nằm trong [y0 − ε, y0 + depth] (Y world, trước khi chiếu)
       if (!view) return true;                // (tấm địa hình/cây chỉ chạm lát bằng một đỉnh thì loại, như ảnh gốc)
@@ -1030,12 +1063,14 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (!(sh.text?.abs) && !yIn(sh)) continue;
         if (collect && (sh.text || sh.line || sh.image)) continue;
         if (sh.text?.abs && !view) continue;   // chữ toạ độ mô hình chỉ có nghĩa trong viewport
+        if (sh.text?.cam3 && !view?.cam) continue;   // chữ 3D không độ sâu chỉ dựng trong view 3D (ở view khác (x, y) không phải toạ độ mô hình)
         if (sh.text?.p3 && view?.cam) {   // chữ nhãn đường mặt trời / la bàn: ĐO ĐƯỢC (so với ảnh tool ODA: pix = 3.97·(x, −y) + gốc) (x, y) là toạ độ TRONG MẶT PHẲNG camera (u, v), gốc = p của view, KHÔNG phải X, Y mô hình; số f64 đầu (A) chỉ là độ sâu
           const { u, v: vv, p } = view.cam;
           const px = view.a + view.s * (sh.verts[0] - (p[0] * u[0] + p[1] * u[1] + p[2] * u[2])), py = view.b + view.s * (sh.verts[1] - (p[0] * vv[0] + p[1] * vv[1] + p[2] * vv[2]));
           const cc = view.annCrop ?? view.crop;
           if (px < cc[0] || px > cc[2] || py < cc[1] || py > cc[3]) continue;
-          texts.push({ entity: id, color: sh.color ?? color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, 0.03], ax: [1, 0, 0], ay: [0, 1, 0] });
+          const cr = Math.cos(sh.text.rot || 0), sr = Math.sin(sh.text.rot || 0);
+          texts.push({ entity: id, color: sh.color ?? color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, 0.03], ax: [cr, sr, 0], ay: [-sr, cr, 0] });
           continue;
         }
         // mặt bằng: chữ cao > 0.05 ft là chữ TÍNH THEO ĐƠN VỊ MÔ HÌNH (số đo của dây kích thước "7315", ghi chú "Exterior overhead canopy…": cao 0.82 ft = 2.5 mm × 100) — chiếu có nhân tỉ lệ s
@@ -1200,6 +1235,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             const p0 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz) + zf];
             v.set(vv[k + 3], vv[k + 4], vv[k + 5]).applyMatrix4(Ml);
             const p1 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz) + zf];
+            const bxw = view?.cam && view.clipBox && !ins.paper && !ins.viewAnn && !insHasText && !sh.text && !sh.circle ? (boxMats.get(view) ?? (boxMats.set(view, { vm: viewMatrix(view, new THREE.Matrix4()), inv: viewMatrix(view, new THREE.Matrix4()).invert() }), boxMats.get(view)!)) : undefined;
+            if (bxw) { const bs = clipSegBox(p0, p1, view!.clipBox!, bxw.vm, bxw.inv); if (!bs) continue; p0.splice(0, 3, ...bs[0]); p1.splice(0, 3, ...bs[1]); }
             const seg = view ? clipSeg(p0, p1, view.annCrop && lineAnnCrop && (view.plan ? (sh.circle || vv.length === 6) : (sh.circle || gridOnPlane || ins.viewAnn || annInst)) && (ins.viewAnn || !view.nearClip || annInst || (forced && vv.length === 6)) ? view.annCrop : view.crop) : [p0, p1];   // mặt bằng: chỉ vòng tròn (bong bóng) và đoạn 2 điểm (lưới, dây kích thước) được nới ra khung chú thích; đường gấp khúc (đường mặt cắt) cắt theo khung viewport
             // Đường mô hình xanh lá trong view 3D (0x80ff80; 0x00ff00 = "Model Lines" của rmeadvancedsampleproject {3D}, viewer gốc vẽ nét đứt): file không lưu kiểu nét -> theo màu
             if (seg) { if (gridOnPlane && vv.length === 6 && !sh.circle) { if (Math.abs(seg[1][1] - seg[0][1]) > Math.abs(seg[1][0] - seg[0][0])) dashDotSeg(seg[0], seg[1], w); else dashSeg(seg[0], seg[1], 0.03, 0.012, w); } else if (secDash) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && (color === 0x80ff80 || color === 0x00ff00)) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else if (view?.plan && view.fromRecords && !sh.circle && vv.length === 6 && Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]) < 1e-7 && Math.abs(vv[5] - vv[2]) > 5) { const d = 0.0016, n = 12; for (let a = 0; a < n; a++) { const t0 = a / n * 2 * Math.PI, t1 = (a + 1) / n * 2 * Math.PI; w.push(seg[0][0] + d * Math.cos(t0), seg[0][1] + d * Math.sin(t0), seg[0][2], seg[0][0] + d * Math.cos(t1), seg[0][1] + d * Math.sin(t1), seg[0][2]); } }   // đường THẲNG ĐỨNG (suy ra chiếu từ trên xuống thành 1 điểm): ODA vẽ chấm tại đỉnh ranh giới khu đất
@@ -1291,6 +1328,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         }
         if (view) {   // viewport: chiếu rồi cắt từng tam giác theo khung (đa giác → quạt tam giác)
           const Ms = isPaperSized(sh) ? Mann : M, ao = hsr && !isPaperSized(sh) ? occs.get(view) : undefined;
+          const bxv = view.cam && view.clipBox && !isPaperSized(sh) && !ins.paper && !ins.viewAnn ? (boxMats.get(view) ?? (boxMats.set(view, { vm: viewMatrix(view, new THREE.Matrix4()), inv: viewMatrix(view, new THREE.Matrix4()).invert() }), boxMats.get(view)!)) : undefined;   // hộp cắt 3D
           const secCut = (!!view.nearClip || !!view.cutGeo) && !ins.viewAnn && !isPaperSized(sh) && (view.secPlane || view.cutGeo);
           // ĐỊA HÌNH bị mặt phẳng cắt xuyên (rộng > 100 ft theo phương ngang view): chỉ giữ ĐƯỜNG CẮT (đường mặt đất), bỏ mặt + cạnh phía sau (đáy/hông địa hình thành chùm đường chéo/ngoằn ngoèo vì không có nắp mặt cắt)
           let ground = false;
@@ -1304,7 +1342,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
               let o = occs.get(view); if (!o) occs.set(view, o = makeOcc(view));
               for (let k = 0; k + 2 < tri.length; k += 3) {
                 const P = [0, 1, 2].map(j => { const vi = tri[k + j]; v.set(sh.verts[vi * 3], sh.verts[vi * 3 + 1], sh.verts[vi * 3 + 2]).applyMatrix4(Ms); return [v.x, v.y, v.z]; });
-                const cp = secCut ? clipZ(P) : P;
+                const cp = bxv ? clipBoxProj(secCut ? clipZ(P) : P, view.clipBox!, bxv.vm, bxv.inv) : secCut ? clipZ(P) : P;
                 for (let j = 1; j + 1 < cp.length; j++) for (const q of [cp[0], cp[j], cp[j + 1]]) o.tris.push(q[0], q[1], q[2]);
               }
             }
@@ -1313,6 +1351,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           for (let k = 0; k + 2 < tri.length; k += 3) {
             const P0 = [0, 1, 2].map(j => { const vi = tri[k + j]; v.set(sh.verts[vi * 3], sh.verts[vi * 3 + 1], sh.verts[vi * 3 + 2]).applyMatrix4(Ms); return [v.x, v.y, v.z]; });
             let subs = [P0];
+            if (bxv) { const cp = clipBoxProj(P0, view.clipBox!, bxv.vm, bxv.inv); subs = []; for (let j = 1; j + 1 < cp.length; j++) subs.push([cp[0], cp[j], cp[j + 1]]); }
             if (secCut) {
               const cp = clipZ(P0); subs = []; if (!ground) for (let j = 1; j + 1 < cp.length; j++) subs.push([cp[0], cp[j], cp[j + 1]]);
               // NÉT CẮT (chỉ shell ≤ 40 tam giác = tường/sàn/mái; địa hình + cây có hàng trăm tam giác cắt ra đường ngoằn ngoèo nhiễu — HEURISTIC kích thước, không phải dữ liệu): cạnh mới sinh trên mặt phẳng cắt (cả hai đầu z' = 0, tam giác gốc không có đỉnh ở đó) = biên mặt cắt của tường/sàn → vẽ nét đậm (nhiều nét lệch nhau 0.0008 ft giấy)

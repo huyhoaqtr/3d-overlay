@@ -497,6 +497,22 @@ export function scanTexts(raw: Uint8Array): Shell[] {
         }
       }
     }
+    // Chữ 3D hướng theo mặt phẳng view KHÔNG có f64 độ sâu (M601: nhãn ghi chú view 3D "Return Air Plenum", "Supply Air Flow"): `0C 00 46 20 00 (0D | 05) x y x y 00 | pháp tuyến đơn vị (3 f64) | [góc nếu 05] | rộng 1.0 | cao | u16 | UTF-16`.
+    // ĐO ĐƯỢC (M601, 4 nhãn so với ảnh ODA, sai ≤ 0.03 ft): (x, y) là toạ độ trong mặt phẳng camera như chữ p3 của A101, s = 0.05.
+    if (!absVar && !lvlVar && o >= 5 && (raw[o] === 0x0d || raw[o] === 0x05) && !raw[o - 1] && raw[o - 2] === 0x20 && raw[o - 3] === 0x46 && !raw[o - 4] && raw[o - 5] === 0x0c && !raw[o + 33] &&
+        Math.abs(Math.hypot(f64(o + 34), f64(o + 42), f64(o + 50)) - 1) < 1e-6) {
+      const rotated = raw[o] === 0x05, rot = rotated ? f64(o + 58) : 0, bw = rotated ? o + 66 : o + 58;
+      const x = f64(o + 1), y = f64(o + 9), h = f64(bw + 8), n = raw[bw + 16] | (raw[bw + 17] << 8), t0 = bw + 18;
+      if (Math.abs(x) < 1e6 && Math.abs(y) < 1e6 && Math.abs(f64(o + 17) - x) < 1e-9 && Math.abs(f64(o + 25) - y) < 1e-9 && Math.abs(f64(bw) - 1) < 1e-6 && Math.abs(rot) < 7 && h > 0 && h < 1e3 && n >= 1 && n <= 200 && t0 + n * 2 <= L) {
+        let s = '', ok = true;
+        for (let i = 0; i < n; i++) { const c = raw[t0 + i * 2] | (raw[t0 + 1 + i * 2] << 8); if (c < 0x20 || (c >= 0xd800 && c < 0xe000)) { ok = false; break; } s += String.fromCharCode(c); }
+        if (ok) {
+          out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, 0]), faces: new Int32Array(0), faceColors: null, text: { h, s, rot, abs: true, p3: true, cam3: true } });
+          o = t0 + n * 2 - 1;
+          continue;
+        }
+      }
+    }
     if (absVar || lvlVar) {
       const x = f64(o + 1), y = f64(o + 9), h = f64(o + 66), n = raw[o + 74] | (raw[o + 75] << 8), t0 = o + 76;
       if (!(Math.abs(x) < 1e6 && Math.abs(y) < 1e6) || f64(o + 17) !== x || f64(o + 25) !== y || !(h > 0 && h < 1e3) || n < 1 || n > 200 || t0 + n * 2 > L) continue;

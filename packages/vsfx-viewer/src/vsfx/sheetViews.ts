@@ -32,6 +32,7 @@ export interface ViewRecord {
   rect: [number, number, number, number];
   /** khung cắt thật của viewport trên giấy (hình chữ nhật khép kín 5 điểm nằm sau khung `rect`), nếu có */
   clip?: [number, number, number, number];
+  box?: [number, number, number, number, number, number];
 }
 
 const ok = (x: number, m: number) => Number.isFinite(x) && Math.abs(x) < m;
@@ -78,6 +79,21 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
       if (x0 < rect[0] - tol || x1 > rect[2] + tol || y0 < rect[1] - tol || y1 > rect[3] + tol) continue;
       clip = [x0, y0, x1, y1];
     }
+    // HỘP CẮT 3D (section box của view 3D; ĐO ĐƯỢC M601, khớp ảnh tool ODA: chỉ còn cụm ống): 6 mặt phẳng liền nhau, mỗi mục 48 byte
+    // `điểm (3 f64) | pháp tuyến đơn vị hướng VÀO TRONG (3 f64)`; pháp tuyến song song trục → min/max của trục đó.
+    let box: [number, number, number, number, number, number] | undefined;
+    if (Math.abs(d[2]) < 0.999 && Math.abs(d[1]) < 0.999 && Math.abs(d[0]) < 0.999)
+      for (let q = o + 300; q + 48 * 6 <= Math.min(raw.length, o + 3000) && !box; q++) {
+        const bx = [NaN, NaN, NaN, NaN, NaN, NaN]; let good = true;
+        for (let e = 0; e < 6 && good; e++) {
+          const b = q + e * 48, n = [f64(b + 24), f64(b + 32), f64(b + 40)], pt = [f64(b), f64(b + 8), f64(b + 16)];
+          const ax = n.findIndex(x => Math.abs(Math.abs(x) - 1) < 1e-9);
+          if (ax < 0 || n.some((x, i) => i !== ax && Math.abs(x) > 1e-9) || !ok(pt[ax], 1e4)) { good = false; break; }
+          const idx = n[ax] > 0 ? ax : ax + 3;
+          if (!Number.isNaN(bx[idx])) good = false; else bx[idx] = pt[ax];
+        }
+        if (good && bx[0] < bx[3] && bx[1] < bx[4] && bx[2] < bx[5]) box = bx as [number, number, number, number, number, number];
+      }
     let cut: number | undefined;
     for (let q = o + 560; q <= o + 760 && q + 32 <= raw.length; q++) {
       if (raw[q + 7] !== 0x40 || f64(q + 24) !== -1) continue;
@@ -87,7 +103,7 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
     const key = [h, w, cx, cy, ...p, ...d, ...rect].join();
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ o, h, w, cx, cy, p, d, s, rect, clip, cut, rot: Math.abs(d[2]) > 0.999 && Math.abs(f64(o + 64)) < 7 ? f64(o + 64) : 0 });
+    out.push({ o, h, w, cx, cy, p, d, s, rect, clip, box, cut, rot: Math.abs(d[2]) > 0.999 && Math.abs(f64(o + 64)) < 7 ? f64(o + 64) : 0 });
   }
   return out;
 }
@@ -275,6 +291,33 @@ function placeSmallLegends(live: Instance[], recs: ViewRecord[], frameM: THREE.M
   return true;
 }
 
+/** Vùng vẽ view trên tờ = trong khung giấy, bên trái khung tên (đường dọc cao gần hết khung, x lớn nhất còn trong khung). Dùng làm khung cắt cho view không có khung cắt trong bản ghi (view 3D). */
+function paperInner(live: Instance[]): [number, number, number, number] | null {
+  let fr: number[] | null = null;
+  for (const ins of live) { if (!ins.paper) continue; const b = localBox(ins); if (b && b[3] - b[0] > 1.5 && b[3] - b[0] < 8 && (!fr || b[3] - b[0] > fr[3] - fr[0])) fr = b; }
+  if (!fr) return null;
+  let tx = fr[3];
+  for (const ins of live) {
+    if (!ins.paper) continue;
+    for (const p of ins.parts) for (const sh of p.shells) {
+      if (!sh.line || sh.verts.length < 6) continue;
+      const x0 = sh.verts[0], x1 = sh.verts[sh.verts.length - 3], y0 = sh.verts[1], y1 = sh.verts[sh.verts.length - 2];
+      if (Math.abs(x0 - x1) < 1e-4 && Math.abs(y1 - y0) > 0.8 * (fr[4] - fr[1]) && x0 < fr[3] - 0.05 && x0 > fr[0] + 0.5 * (fr[3] - fr[0]) && x0 < tx) tx = x0;
+    }
+  }
+  // đường ngang dài (> 60 % bề rộng vùng vẽ) nằm giữa khung = đường chia tờ thành các vùng view; view 3D chiếm vùng dưới đường thấp nhất
+  let top = fr[4];
+  for (const ins of live) {
+    if (!ins.paper) continue;
+    for (const p of ins.parts) for (const sh of p.shells) {
+      if (!sh.line || sh.verts.length < 6) continue;
+      const x0 = sh.verts[0], x1 = sh.verts[sh.verts.length - 3], y0 = sh.verts[1], y1 = sh.verts[sh.verts.length - 2];
+      if (Math.abs(y0 - y1) < 1e-4 && Math.abs(x1 - x0) > 0.6 * (tx - fr[0]) && y0 > fr[1] + 0.3 * (fr[4] - fr[1]) && y0 < fr[4] - 0.2 * (fr[4] - fr[1]) && y0 < top) top = y0;
+    }
+  }
+  return [fr[0], fr[1], tx, top];
+}
+
 /** Dựng các view MẶT BẰNG của sheet từ bản ghi view; null nếu file không có (hoặc không ghép được bản sao mô hình với bản ghi) -> dùng đường hiệu chỉnh cũ.
  *  Mỗi view mặt bằng là một BẢN SAO cả mô hình (instance liên tiếp, thứ tự bằng thứ tự bản ghi); bản sao mới bắt đầu ở instance đầu tiên có cùng handle với instance mô hình đầu tiên. */
 export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowElevation = false): SheetView[] | null {
@@ -456,7 +499,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
     }
     live.push(...added);
   }
-  return plans.map((r, k): SheetView => {
+  const outViews = plans.map((r, k): SheetView => {
     const cxp = (r.rect[0] + r.rect[2]) / 2, cyp = (r.rect[1] + r.rect[3]) / 2;
     const base = { from: starts[k], to: shared ? starts[k] + sharedLen[k] - 1 : k + 1 < starts.length ? starts[k + 1] - 1 : end, s: r.s, depth: 0, crop: [...(r.clip ?? r.rect)] as [number, number, number, number], fromRecords: true as const };
     if (Math.abs(r.d[2]) <= 0.999) {
@@ -467,7 +510,9 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
         const u: [number, number, number] = [-d[1] / lh, d[0] / lh, 0];
         const v: [number, number, number] = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
         const p: [number, number, number] = [r.p[0] + r.cx * u[0] + r.cy * v[0], r.p[1] + r.cx * u[1] + r.cy * v[1], r.p[2] + r.cx * u[2] + r.cy * v[2]];
-        return { ...base, y0: 0, plan: false, a: cxp, b: cyp, slab: 'all', cam: { u, v, d, p }, annCrop: r.clip ? r.rect : undefined };
+        const pin = r.clip ? null : paperInner(live);   // view 3D không có khung cắt: giới hạn trong vùng giấy bên trái khung tên (không cho nội dung tràn ra ngoài tờ)
+        const crop3 = pin ? [Math.max(base.crop[0], pin[0]), Math.max(base.crop[1], pin[1]), Math.min(base.crop[2], pin[2]), Math.min(base.crop[3], pin[3])] as [number, number, number, number] : base.crop;
+        return { ...base, crop: crop3, y0: 0, plan: false, a: cxp, b: cyp, slab: 'all', cam: { u, v, d, p }, clipBox: r.box, annCrop: r.clip ? r.rect : undefined };
       }
       // mặt đứng: nhìn dọc Y; dir = +1 nhìn theo +Y (X sang phải), −1 nhìn theo −Y (X sang trái). Giấy x = cxp + dir·s·(X − Xc), y = cyp + s·(Z − Zc), Xc = Px + dir·cx, Zc = Pz + cy. Không cắt lát độ sâu (slab 'all').
       const axX = Math.abs(r.d[0]) > 0.999, dir = axX ? (r.d[0] > 0 ? 1 : -1) : (r.d[1] > 0 ? -1 : 1), ph = axX ? r.p[1] : r.p[0];   // camera dọc X: giấy-x = ±Y
@@ -519,6 +564,13 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
     }
     return { ...base, y0, plan: true, rcp: r.d[2] < 0 || undefined, a: cxp - r.s * (rc * qx - rs * qy), b: cyp - r.s * (rs * qx + rc * qy), rot: th ? { a: th, c: rc, s: rs } : undefined, slab: 'cut', annCrop: r.clip ? r.rect : undefined };
   });
+  // Sheet có view 3D: nét chú thích của các view không được tràn ra ngoài tờ giấy (M601: level/lưới của mặt cắt lưu xa ngoài khung)
+  if (outViews.some(v => v.cam)) {
+    let fr: number[] | null = null;
+    for (const ins of live) { if (!ins.paper) continue; const b = localBox(ins); if (b && b[3] - b[0] > 1.5 && b[3] - b[0] < 8 && (!fr || b[3] - b[0] > fr[3] - fr[0])) fr = b; }
+    if (fr) for (const v of outViews) { let c = v.annCrop ?? v.crop; if (!v.cam && v.crop[2] > v.crop[0]) { const E = 0.25; c = [Math.max(c[0], v.crop[0] - E), Math.max(c[1], v.crop[1] - E), Math.min(c[2], v.crop[2] + E), Math.min(c[3], v.crop[3] + E)]; } v.annCrop = [Math.max(c[0], fr[0]), Math.max(c[1], fr[1]), Math.min(c[2], fr[3]), Math.min(c[3], fr[4])]; }
+  }
+  return outViews;
 }
 
 /** File có view mặt bằng đọc được từ bản ghi viewport (quét từng byte — chỉ gọi cho file bản vẽ). */
