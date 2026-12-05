@@ -2,7 +2,7 @@
  *   - IFC (ODA sinh từ IFC2x3/IFC4): có marker node 40 10 11 … 72   -> parseIfc
  *   - OdTv xuất từ Navisworks (.nwd/.nwc): node 40 00 11 … 7C          -> parseNwd
  *   - OdTv (ODA Visualize xuất từ Revit): không có marker trên         -> parseTv */
-import { scanArcs, scanCircles, scanImages, scanLines, scanShells, scanTexts } from './scan';
+import { scanArcs, scanCircles, scanFills, scanImages, scanLines, scanShells, scanTexts } from './scan';
 import { parseIfc, scanIfcNodes } from './parseIfc';
 import { parseTv } from './parseTv';
 import { looksLikeNwd, parseNwd } from './parseNwd';
@@ -18,7 +18,7 @@ export function parseRaw(raw: Uint8Array): VsfxModel {
   const sheetLike = texts.length >= 50;
   // Ảnh: file bản vẽ nhiều chữ, hoặc file không có mặt 3D nào (sheet chú giải 111_sheet_01: chỉ 2 chữ + lưới, nội dung chính là một ảnh)
   const withImages = sheetLike || !shells.length;
-  return parseTv(raw, [...shells, ...scanLines(raw, sheetLike), ...scanCircles(raw), ...scanArcs(raw), ...texts, ...(withImages ? scanImages(raw) : [])].sort((a, b) => a.off - b.off));
+  return parseTv(raw, [...shells, ...scanLines(raw, sheetLike), ...scanCircles(raw), ...scanArcs(raw), ...(sheetLike ? scanFills(raw) : []), ...texts, ...(withImages ? scanImages(raw) : [])].sort((a, b) => a.off - b.off));
 }
 
 export function summarize(model: VsfxModel): ModelSummary {

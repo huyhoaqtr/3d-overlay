@@ -12,6 +12,8 @@ export interface Shell {
   verts: Float64Array | Float32Array;
   /** face list chuẩn hoá: (n, i0..in-1)...; n âm = lỗ của face trước */
   faces: Int32Array | Int16Array;
+  /** màu TÔ của shell phẳng (phòng Revit, ô Room Legend) ở file bản vẽ: khối đuôi `04 11 … 59 40 00×4 [B G R] C2 FF` sau face list, hoặc đa giác kind 0x13 (scanFills) */
+  fill?: number;
   /** màu theo từng face (0xRRGGBB), nếu file có */
   faceColors: Int32Array | null;
   /** màu ghi ngay trong header shell (biến thể header có thuộc tính, vd school.vsfx) */

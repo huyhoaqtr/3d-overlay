@@ -346,7 +346,18 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
       return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', nearClip: shared || undefined, annCrop: r.clip ? r.rect : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
     }
     const th = r.rot * (r.d[2] < 0 ? -1 : 1), rc = Math.cos(th), rs = Math.sin(th), qx = r.p[0] + r.cx, qy = r.p[1] + r.cy;
-    return { ...base, y0: r.p[2] !== -1 ? r.p[2] : r.cut !== undefined && r.cut > 50 ? r.p[2] + r.cut : 3.9, plan: true, rcp: r.d[2] < 0 || undefined, a: cxp - r.s * (rc * qx - rs * qy), b: cyp - r.s * (rs * qx + rc * qy), rot: th ? { a: th, c: rc, s: rs } : undefined, slab: 'cut' };
+    let y0 = r.p[2] !== -1 ? r.p[2] : r.cut !== undefined && r.cut > 50 ? r.p[2] + r.cut : 3.9;
+    // SUY LUẬN (A102): P.z của bản ghi = sàn − 0.67 ft (đáy dải nhìn), KHÔNG phải cao độ cắt; thẻ phòng/ghi chú nằm ở mặt phẳng cắt chuẩn (sàn + 3.94 ft: 3.94 / 13.78). Nếu ≥ 3 instance có chữ cùng cao độ z > y0 + 2 ft thì đó là cao độ cắt
+    if (r.d[2] > 0 && (r.cut === undefined || r.cut < 50)) {
+      const hz = new Map<string, number>();
+      for (let i = base.from; i <= base.to && i < live.length; i++) {
+        const ins = live[i]; if (ins.paper || !ins.parts.some(p => p.shells.some(sh => sh.text && !sh.text.abs))) continue;
+        const z = ins.M.elements[14]; if (z > y0 + 2) hz.set(z.toFixed(2), (hz.get(z.toFixed(2)) ?? 0) + 1);
+      }
+      let bz = NaN, bn = 2; for (const [z, n] of hz) if (n > bn) { bn = n; bz = +z; }
+      if (Number.isFinite(bz)) y0 = bz;
+    }
+    return { ...base, y0, plan: true, rcp: r.d[2] < 0 || undefined, a: cxp - r.s * (rc * qx - rs * qy), b: cyp - r.s * (rs * qx + rc * qy), rot: th ? { a: th, c: rc, s: rs } : undefined, slab: 'cut', annCrop: r.clip ? r.rect : undefined };
   });
 }
 

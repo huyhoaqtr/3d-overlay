@@ -20,6 +20,11 @@ let nl = 0, nt = 0;
 for (const ch of md.chunks) {
   const p = ch.positions, col = ch.color || 0;
   if (ch.kind === 'wire') { const q = p.length ? p : ch.edges; for (let i = 0; i + 5 < q.length; i += 6) { line([q[i], q[i + 1]], [q[i + 3], q[i + 4]], 0x000000); nl++; } continue; }
+  if (ch.kind === 'faceCol' && ch.colors) {   // màu theo đỉnh (Uint16 tuyến tính) -> sRGB
+    const cc: any = ch.colors, s2 = (x: number) => Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055));
+    for (let i = 0; i + 8 < p.length; i += 9) { const k = i; const c = (s2(cc[k] / 65535) << 16) | (s2(cc[k + 1] / 65535) << 8) | s2(cc[k + 2] / 65535); tri([p[i], p[i + 1]], [p[i + 3], p[i + 4]], [p[i + 6], p[i + 7]], c); nt++; }
+    continue;
+  }
   if (col !== 0xffffff) for (let i = 0; i + 8 < p.length; i += 9) { tri([p[i], p[i + 1]], [p[i + 3], p[i + 4]], [p[i + 6], p[i + 7]], col); nt++; }
   const e = ch.edges; for (let i = 0; i + 5 < e.length; i += 6) line([e[i], e[i + 1]], [e[i + 3], e[i + 4]], 0x000000);
 }

@@ -641,3 +641,53 @@ export function scanSourceRecords(raw: Uint8Array): { o: number; id: number }[] 
   }
   return out;
 }
+
+
+/** Đa giác phẳng kind 0x13 (bản vẽ: ô tô màu phòng Revit, ô màu Room Legend). ĐO ĐƯỢC (A102):
+ *  header thường `13 00 00 00 00 | 0C 00 00 00 00 | u32 cnt | cnt × (x,y,z f64)` hoặc có màu `13 00 00 01 01 00 [B G R] C2 00 | 0C …`;
+ *  face list dạng THỨ BA: `u32 T | T × i32` = (n, i0..in-1)… (như dạng 0xFFFFFFFF nhưng mở đầu bằng T; ô vuông T=5, phòng 14 đỉnh T=15, phòng có lỗ…); header thường lưu màu tô ở đuôi sau face list:
+ *  `04 11 | 00×9 | 59 40 (f64 100.0) | 00×4 | [B G R] C2 FF`. Chỉ trả shell có màu. */
+export function scanFills(raw: Uint8Array): Shell[] {
+  const out: Shell[] = [], L = raw.length, { f64, u32, i32 } = views(raw);
+  for (let o = 0; o + 40 < L; o++) {
+    if (raw[o] !== 0x13 || raw[o + 1] || raw[o + 2]) continue;
+    let h: number, fill: number | undefined;
+    if (!raw[o + 3] && !raw[o + 4]) h = o + 5;
+    else if (raw[o + 3] === 1 && raw[o + 4] === 1 && !raw[o + 5] && raw[o + 9] === 0xc2 && !raw[o + 10]) { h = o + 11; fill = (raw[o + 8] << 16) | (raw[o + 7] << 8) | raw[o + 6]; }
+    else continue;
+    if (raw[h] !== 0x0c || raw[h + 1] || raw[h + 2] || raw[h + 3] || raw[h + 4]) continue;
+    const cnt = u32(h + 5), s = h + 9;
+    if (cnt < 3 || cnt > 5000 || s + cnt * 24 + 8 > L) continue;
+    const v = new Float64Array(cnt * 3); let ok = true;
+    for (let i = 0; i < cnt * 3; i++) { const x = f64(s + i * 8); if (!Number.isFinite(x) || Math.abs(x) > 1e7) { ok = false; break; } v[i] = x; }
+    if (!ok) continue;
+    const e = s + cnt * 24;
+    const T = u32(e);
+    if (T < 4 || T === 0xFFFFFFFF || e + 4 + T * 4 > L) continue;
+    const faces = new Int32Array(T);
+    for (let i = 0; i < T; i++) faces[i] = i32(e + 4 + i * 4);
+    for (let p = 0; p < T && ok;) {   // (n, i0..in-1)…; n âm = lỗ của face trước
+      const n = Math.abs(faces[p]);
+      if (n < 3 || p + 1 + n > T) { ok = false; break; }
+      for (let k = 1; k <= n; k++) if (faces[p + k] < 0 || faces[p + k] >= cnt) ok = false;
+      p += 1 + n;
+    }
+    if (!ok) continue;
+    const end = e + 4 + T * 4;
+    if (fill === undefined) {
+      for (let k = end, lim = Math.min(end + 80 + cnt * 2, L - 22); k < lim; k++) {
+        if ((raw[k] === 8 || raw[k] === 0x13) && !raw[k + 1] && !raw[k + 2] && (raw[k + 5] === 0x0c || raw[k + 11] === 0x0c)) break;
+        if (raw[k] === 4 && raw[k + 1] === 0x11 && raw[k + 11] === 0x59 && raw[k + 12] === 0x40 && !raw[k + 13] && !raw[k + 16] && raw[k + 20] === 0xc2 && raw[k + 21] === 0xff) { fill = (raw[k + 19] << 16) | (raw[k + 18] << 8) | raw[k + 17]; break; }
+      }
+    }
+    if (fill === undefined) {   // màu ở bản ghi màu chuẩn ngay trước header: `0D 04|06 00 00 f1 f2 00 [B G R] C2` (ô Bath của Room Legend)
+      for (let k = o - 8; k >= o - 34 && k >= 0; k--) {
+        if (raw[k] === 0x0d && (raw[k + 1] === 4 || raw[k + 1] === 6) && !raw[k + 2] && !raw[k + 3] && !raw[k + 6] && raw[k + 10] === 0xc2) { const c = (raw[k + 9] << 16) | (raw[k + 8] << 8) | raw[k + 7]; if (c) fill = c; break; }
+      }
+    }
+    if (fill === undefined) continue;
+    out.push({ off: s, end, verts: v, faces, faceColors: null, fill });
+    o = end - 1;
+  }
+  return out;
+}

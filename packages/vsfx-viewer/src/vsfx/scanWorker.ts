@@ -1,7 +1,7 @@
 /* Worker phụ: chạy MỘT lượt quét byte trên luồng đã giải nén dùng chung (SharedArrayBuffer, không sao chép) — xem parseParallel trong worker.ts.
  * Mỗi lượt quét là hàm thuần của `raw`, kết quả giống hệt khi chạy tuần tự. */
 import { scanEntities, scanIfcNodes } from './parseIfc';
-import { scanArcs, scanCircles, scanExtents, scanImages, scanLines, scanSourceRecords, scanTexts, scanTransforms } from './scan';
+import { scanArcs, scanCircles, scanExtents, scanFills, scanImages, scanLines, scanSourceRecords, scanTexts, scanTransforms } from './scan';
 import { scanColors, scanElementNames, scanElements, scanMaterials, scanMaterialUse, scanRecords } from './parseTv';
 import { detectUnitMM } from './units';
 import { inflate } from './container';
@@ -37,7 +37,7 @@ scope.onmessage = async (e: MessageEvent<ScanJob>) => {
       // --- nhánh OdTv/Revit (các lượt quét độc lập của parse.ts + parseTv.ts) ---
       case 'tvText': {   // chữ -> đường (biến thể lenient chỉ khi file có ≥ 50 chữ) -> vòng tròn: ~2 s
         const texts = scanTexts(raw);
-        scope.postMessage({ id, task, shells: [...scanLines(raw, texts.length >= 50), ...scanCircles(raw), ...scanArcs(raw), ...texts, ...(texts.length >= 50 ? scanImages(raw) : [])] });
+        scope.postMessage({ id, task, shells: [...scanLines(raw, texts.length >= 50), ...scanCircles(raw), ...scanArcs(raw), ...(texts.length >= 50 ? scanFills(raw) : []), ...texts, ...(texts.length >= 50 ? scanImages(raw) : [])] });
         break;
       }
       case 'tvXfm': {    // ma trận (từ 0) + tên phần tử + đơn vị: ~2 s
