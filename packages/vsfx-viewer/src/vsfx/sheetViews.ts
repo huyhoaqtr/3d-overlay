@@ -22,6 +22,10 @@ export interface ViewRecord {
   cy: number;
   p: [number, number, number];
   d: [number, number, number];
+  /** góc xoay mặt bằng (rad) lưu ở o+64 (0 ở hầu hết view) */
+  rot: number;
+  /** khoảng cắt của view (ft) — f64 nằm 560–760 byte sau bản ghi, ngay trước −1.0 (+24): 3.937 (= 1.2 m, mặc định Revit) ở mặt bằng tầng, 328.084 (= 100 m) ở tổng mặt bằng (Site Plan) */
+  cut?: number;
   /** tỉ lệ 1/n */
   s: number;
   /** khung viewport trên giấy [x0, y0, x1, y1] */
@@ -71,10 +75,16 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
       if (x0 < rect[0] - 1e-6 || x1 > rect[2] + 1e-6 || y0 < rect[1] - 1e-6 || y1 > rect[3] + 1e-6) continue;
       clip = [x0, y0, x1, y1];
     }
+    let cut: number | undefined;
+    for (let q = o + 560; q <= o + 760 && q + 32 <= raw.length; q++) {
+      if (raw[q + 7] !== 0x40 || f64(q + 24) !== -1) continue;
+      const c = f64(q);
+      if (c > 1 && c < 1e4) { cut = c; break; }
+    }
     const key = [h, w, cx, cy, ...p, ...d, ...rect].join();
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ o, h, w, cx, cy, p, d, s, rect, clip });
+    out.push({ o, h, w, cx, cy, p, d, s, rect, clip, cut, rot: Math.abs(d[2]) > 0.999 && Math.abs(f64(o + 64)) < 7 ? f64(o + 64) : 0 });
   }
   return out;
 }
@@ -141,8 +151,8 @@ function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] |
  *  Mỗi view mặt bằng là một BẢN SAO cả mô hình (instance liên tiếp, thứ tự bằng thứ tự bản ghi); bản sao mới bắt đầu ở instance đầu tiên có cùng handle với instance mô hình đầu tiên. */
 export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowElevation = false): SheetView[] | null {
   const recs = scanViewRecords(raw);
-  // view mặt bằng (D = (0,0,±1)) và MẶT ĐỨNG ngang trục Y (D = (0,±1,0), 111_sheet "07 - 立面図"); mặt đứng theo trục X chưa gặp
-  const plans = recs.filter(r => r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || (allowElevation && (Math.abs(r.d[1]) > 0.999 || Math.abs(r.d[0]) > 0.999))));   // allowElevation: chỉ khi markViews không có view mặt đứng hiệu chỉnh (sheet3 giữ cách cũ)
+  // view mặt bằng (D = (0,0,±1)), mặt đứng và view 3D tổng quát (khi allowElevation = true, không dùng VIEW_PRESETS cũ)
+  const plans = recs.filter(r => r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || allowElevation));   // allowElevation: chỉ khi markViews không có view mặt đứng hiệu chỉnh (sheet3 giữ cách cũ)
   const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s >= 0.9 && r.s <= 1.1);
   let frame: number[] | null = null, frameM = new THREE.Matrix4();   // khung giấy = instance giấy rộng nhất
   for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) { frame = b; frameM = ins.M.clone(); } }
@@ -282,10 +292,37 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   if (plans.length > 1 && starts.length !== plans.length) return null;
   if (plans.length === 1) starts.splice(0, starts.length, first);
   const end = legendFrom >= 0 ? legendFrom - 1 : live.length - 1;
+  // ẢNH (logo khung tên…) nằm CHUNG instance với hình học của view (A101: logo Autodesk cùng handle với chấm mặt trời) → tách ra instance giấy riêng, nếu ảnh nằm trong khung giấy
+  if (frame) {
+    const added: Instance[] = [];
+    for (let i = starts[0] ?? 0; i <= end && i < live.length; i++) {
+      const ins = live[i]; if (ins.paper) continue;
+      const e = ins.M.elements;
+      for (const p of ins.parts) {
+        const keep: typeof p.shells = [], img: typeof p.shells = [];
+        for (const sh of p.shells) {
+          const x = sh.verts[0], y = sh.verts[1];
+          const wx = x === undefined ? NaN : e[0] * x + e[4] * y + e[12], wy = x === undefined ? NaN : e[1] * x + e[5] * y + e[13];
+          (sh.image && wx >= frame[0] - 0.1 && wx <= frame[3] + 0.1 && wy >= frame[1] - 0.1 && wy <= frame[4] + 0.1 ? img : keep).push(sh);
+        }
+        if (img.length) { p.shells = keep; added.push({ ...ins, parts: [{ color: p.color, shells: img }], paper: true, annotation: true }); }
+      }
+    }
+    live.push(...added);
+  }
   return plans.map((r, k): SheetView => {
     const cxp = (r.rect[0] + r.rect[2]) / 2, cyp = (r.rect[1] + r.rect[3]) / 2;
     const base = { from: starts[k], to: shared ? starts[k] + sharedLen[k] - 1 : k + 1 < starts.length ? starts[k + 1] - 1 : end, s: r.s, depth: 0, crop: [...(r.clip ?? r.rect)] as [number, number, number, number], fromRecords: true as const };
     if (Math.abs(r.d[2]) <= 0.999) {
+      if (Math.abs(r.d[0]) <= 0.999 && Math.abs(r.d[1]) <= 0.999) {
+        // view 3D tổng quát (axonometric/isometric): dựng hệ trục trực chuẩn (U, V, D) từ up = (0,0,1)
+        const d: [number, number, number] = [r.d[0], r.d[1], r.d[2]];
+        const lh = Math.hypot(d[0], d[1]) || 1;
+        const u: [number, number, number] = [-d[1] / lh, d[0] / lh, 0];
+        const v: [number, number, number] = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+        const p: [number, number, number] = [r.p[0] + r.cx * u[0] + r.cy * v[0], r.p[1] + r.cx * u[1] + r.cy * v[1], r.p[2] + r.cx * u[2] + r.cy * v[2]];
+        return { ...base, y0: 0, plan: false, a: cxp, b: cyp, slab: 'all', cam: { u, v, d, p }, annCrop: r.clip ? r.rect : undefined };
+      }
       // mặt đứng: nhìn dọc Y; dir = +1 nhìn theo +Y (X sang phải), −1 nhìn theo −Y (X sang trái). Giấy x = cxp + dir·s·(X − Xc), y = cyp + s·(Z − Zc), Xc = Px + dir·cx, Zc = Pz + cy. Không cắt lát độ sâu (slab 'all').
       const axX = Math.abs(r.d[0]) > 0.999, dir = axX ? (r.d[0] > 0 ? 1 : -1) : (r.d[1] > 0 ? -1 : 1), ph = axX ? r.p[1] : r.p[0];   // camera dọc X: giấy-x = ±Y
       const a = cxp - dir * r.s * (ph + dir * r.cx), b = cyp - r.s * (r.p[2] + r.cy);
@@ -308,7 +345,8 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
       }
       return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', nearClip: shared || undefined, annCrop: r.clip ? r.rect : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
     }
-    return { ...base, y0: r.p[2] !== -1 ? r.p[2] : 3.9, plan: true, rcp: r.d[2] < 0 || undefined, a: cxp - r.s * (r.p[0] + r.cx), b: cyp - r.s * (r.p[1] + r.cy), slab: 'cut' };
+    const th = r.rot * (r.d[2] < 0 ? -1 : 1), rc = Math.cos(th), rs = Math.sin(th), qx = r.p[0] + r.cx, qy = r.p[1] + r.cy;
+    return { ...base, y0: r.p[2] !== -1 ? r.p[2] : r.cut !== undefined && r.cut > 50 ? r.p[2] + r.cut : 3.9, plan: true, rcp: r.d[2] < 0 || undefined, a: cxp - r.s * (rc * qx - rs * qy), b: cyp - r.s * (rs * qx + rc * qy), rot: th ? { a: th, c: rc, s: rs } : undefined, slab: 'cut' };
   });
 }
 

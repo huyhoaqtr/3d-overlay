@@ -43,6 +43,8 @@ export interface Part {
   color: number;
   /** độ đục của vật liệu (0..1) nếu file lưu và < 1 (kính); bỏ trống = đặc */
   opacity?: number;
+  /** đường ByLayer (file không có màu riêng) lấy tạm màu đối tượng đang dính từ bản ghi trước — trên giấy là màu rò, vẽ đen */
+  byLayer?: boolean;
   shells: Shell[];
 }
 
@@ -98,6 +100,8 @@ export interface SheetView {
   stripeZ?: number;
   a: number;
   b: number;
+  /** mặt bằng xoay (ĐO ĐƯỢC: f64 ở o+64 của bản ghi view, rad): giấy = (a,b) + s·R(a)·(x,y); c = cos, s = sin */
+  rot?: { a: number; c: number; s: number };
   s: number;
   depth: number;
   /** 'inside' = shell phải nằm HẲN trong lát; 'touch' = chỉ cần có đỉnh trong lát; 'cut' = shell CẮT QUA mặt phẳng view (kính/tường bị mặt cắt đi qua) */
@@ -106,6 +110,8 @@ export interface SheetView {
   dir?: number;
   /** mặt đứng đọc từ bản ghi: camera nhìn dọc trục nào ('y' mặc định = bắc/nam, 'x' = đông/tây; khi 'x' giấy-x = Y, độ sâu = X) */
   axis?: 'x' | 'y';
+  /** view 3D tổng quát (axonometric/isometric) đọc từ bản ghi: hệ trục trực chuẩn (u, v, d) và tâm camera p */
+  cam?: { u: Vec3; v: Vec3; d: Vec3; p: Vec3 };
   crop: [number, number, number, number];
   /** mặt đứng nhiều view dùng chung một bản sao mô hình: bỏ hình học nằm SAU mặt phẳng camera (nội thất: tường phòng bên cạnh) */
   nearClip?: boolean;

@@ -4,14 +4,35 @@ import * as THREE from 'three';
 import { edgesFromTriangles, pruneCoplanarEdgesFast } from './edges';
 import type { BuildOptions, ChunkKind, ImageItem, MeshChunk, MeshData, SheetView, Shell, TextItem, Vec3, VsfxModel } from './types';
 
+/** Mặt bằng xoay (bản ghi view lưu góc xoay ở o+64): giấy = (a, b) + s·R(θ)·(x, y). */
+const vp = (v: SheetView, x: number, y: number): [number, number, number] => v.rot
+  ? [v.a + v.s * (v.rot.c * x - v.rot.s * y), v.b + v.s * (v.rot.s * x + v.rot.c * y), 0]
+  : [v.a + v.s * x, v.b + v.s * y, 0];
+
 /** Viewport: ma trận mô hình -> giấy (nhìn theo +Y từ phía nam: X→x, Z→y, tỉ lệ s, dời (a, b));
  *  z' = −kz·(Y − y0) để vật gần camera (Y nhỏ) đứng trên khi nhìn từ trên xuống (đúng che khuất bằng depth test). */
+/** Kính xanh trong view 3D: pha 65% trắng cho nhạt xuống (người dùng yêu cầu 2026-12-05). */
+function lightenGlass(c: number): number {
+  const m = (v: number) => Math.round(v + (255 - v) * 0.75);
+  return (m(c >> 16 & 255) << 16) | (m(c >> 8 & 255) << 8) | m(c & 255);
+}
+
 function viewMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
   const { s, a, b, y0 } = v;
   // độ sâu nén mạnh (kz ≪ s): mặt/đường vẫn che nhau đúng theo depth test nhưng nằm gần như phẳng — camera bản vẽ là phối cảnh nên
   // nếu để z' = −s·Y thì tấm địa hình dài vài chục ft lệch hẳn ra ngoài khung khi nhìn xiên.
-  const kz = s * 0.02 * (v.plan && v.rcp ? -1 : 1);
-  if (v.plan) return new THREE.Matrix4().set(s, 0, 0, a, 0, s, 0, b, 0, 0, kz, -kz * y0, 0, 0, 0, 1).multiply(M);   // mặt bằng: X,Y → giấy, Z cao = gần camera
+  const kz = s * (v.cam ? 0.5 : 0.02) * (v.plan && v.rcp ? -1 : 1);   // view 3D (trực giao): độ sâu gần thật để depth buffer đủ độ phân giải (nén 0.02 → z-fighting, vỡ mảng)
+  if (v.plan) { const c = v.rot?.c ?? 1, sn = v.rot?.s ?? 0; return new THREE.Matrix4().set(s * c, -s * sn, 0, a, s * sn, s * c, 0, b, 0, 0, kz, -kz * y0, 0, 0, 0, 1).multiply(M); }   // mặt bằng: X,Y → giấy (xoay theo view.rot), Z cao = gần camera   // mặt bằng: X,Y → giấy, Z cao = gần camera
+  if (v.cam) {
+    const { u, v: vv, d, p } = v.cam;
+    const pu = p[0] * u[0] + p[1] * u[1] + p[2] * u[2], pv = p[0] * vv[0] + p[1] * vv[1] + p[2] * vv[2], pd = p[0] * d[0] + p[1] * d[1] + p[2] * d[2];
+    return new THREE.Matrix4().set(
+      s * u[0], s * u[1], s * u[2], a - s * pu,
+      s * vv[0], s * vv[1], s * vv[2], b - s * pv,
+      kz * d[0], kz * d[1], kz * d[2], -kz * pd,
+      0, 0, 0, 1,
+    ).multiply(M);
+  }
   const dr = v.dir ?? 1, ax = v.axis === 'x', hc = ax ? 1 : 0, dc = ax ? 0 : 1, cd = ax ? dr : -dr;   // dir = hướng sang phải của giấy theo trục ngang; cd = hệ số độ sâu (gần camera = z' lớn)
   const m = [0, 0, 0, a, 0, 0, s, b, 0, 0, 0, -cd * kz * y0, 0, 0, 0, 1]; m[hc] = dr * s; m[8 + dc] = cd * kz;
   return new THREE.Matrix4().set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number])).multiply(M);
@@ -20,9 +41,22 @@ function viewMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
 /** Chú thích của view (đầu level, vòng tròn lưới, chữ…) có kích thước tính theo TỈ LỆ IN (cao chữ 0.0098 ft = 3 mm giấy): chỉ VỊ TRÍ được chiếu và
  *  nhân tỉ lệ s, còn hình dạng giữ nguyên kích thước giấy. (Nhân s cho cả hình thì chữ và vòng tròn nhỏ đi 100 lần.) */
 function annMatrix(v: SheetView, M: THREE.Matrix4): THREE.Matrix4 {
-  const { s, a, b, y0 } = v, kz = s * 0.02 * (v.plan && v.rcp ? -1 : 1), e = M.elements;
+  const { s, a, b, y0 } = v, kz = s * (v.cam ? 0.5 : 0.02) * (v.plan && v.rcp ? -1 : 1), e = M.elements;
   const lin = M.clone(); lin.setPosition(0, 0, 0);
-  if (v.plan) return new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, kz / s, 0, 0, 0, 0, 1).multiply(lin).setPosition(a + s * e[12], b + s * e[13], kz * (e[14] - y0));
+  if (v.plan) { const q = vp(v, e[12], e[13]), c = v.rot?.c ?? 1, sn = v.rot?.s ?? 0; return new THREE.Matrix4().set(c, -sn, 0, 0, sn, c, 0, 0, 0, 0, kz / s, 0, 0, 0, 0, 1).multiply(lin).setPosition(q[0], q[1], kz * (e[14] - y0)); }
+  if (v.cam) {
+    const { u, v: vv, d, p } = v.cam, dx = e[12] - p[0], dy = e[13] - p[1], dz = e[14] - p[2];
+    return new THREE.Matrix4().set(
+      u[0], u[1], u[2], 0,
+      vv[0], vv[1], vv[2], 0,
+      (kz / s) * d[0], (kz / s) * d[1], (kz / s) * d[2], 0,
+      0, 0, 0, 1,
+    ).multiply(lin).setPosition(
+      a + s * (dx * u[0] + dy * u[1] + dz * u[2]),
+      b + s * (dx * vv[0] + dy * vv[1] + dz * vv[2]),
+      kz * (dx * d[0] + dy * d[1] + dz * d[2]),
+    );
+  }
   const dr = v.dir ?? 1, ax = v.axis === 'x', hc = ax ? 1 : 0, dc = ax ? 0 : 1, cd = ax ? dr : -dr;
   const m = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]; m[hc] = dr; m[8 + dc] = cd * kz / s;
   const A = new THREE.Matrix4().set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number])).multiply(lin);
@@ -816,7 +850,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     const Mann = view ? annMatrix(view, ins.M) : M;
     // Mặt bằng: shell nhỏ (< 0.5 ft) chỉ là chú thích tính theo tỉ lệ in khi instance có chữ/đường; vật nhỏ thật của mô hình (0.49 ft) thì cắt như mọi thứ
     // Cả instance phải nhỏ: ký hiệu đồ đạc (ghế: nhiều nét 0.06–1 ft) là hình học mô hình thật, không phải chú thích cỡ giấy — nếu coi từng nét < 0.5 ft là chú thích thì chúng bị phóng 100 lần (đường chéo rác).
-    let annot = !view?.plan || ins.parts.some(p => p.shells.some(s => s.text || s.line));
+    let annot = (!view?.plan && !view?.cam) || ins.parts.some(p => p.shells.some(s => s.text || s.line));
     if (annot && view?.fromRecords) {
       const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
       for (const p of ins.parts) for (const sh of p.shells) for (let k = 0; k + 2 < sh.verts.length; k += 3) for (let d = 0; d < 3; d++) { const x = sh.verts[k + d]; if (x < mn[d]) mn[d] = x; if (x > mx[d]) mx[d] = x; }
@@ -854,7 +888,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       const labelInk = ins.viewLabel && !model.views?.some(v => v.fromRecords) ? 0x008000 : 0;   // view đọc từ bản ghi: nhãn đen như ảnh gốc (111_sheet_05)
       const lineInk = view ? 0x0a0a0a : 0;
       const redKeep = (sh: Shell, c: number) => (sh.recOnly && c === 0xff0000 ? c : 0);   // ký hiệu 消 (parseTv) giữ màu đỏ như legend
-      const color = debugColors ? new THREE.Color().setHSL((ii * 0.618) % 1, .55, .6).getHex() : view && part.opacity !== undefined && part.opacity < 1 ? 0xd2e9f6 : (view && !view.plan && view.fromRecords && part.color === 0x484848 ? 0xa6a6a6 : tone3D(part.color || 0xb0b0b0));   // kính trong viewport: xanh nhạt (file lưu trắng); mặt đất mặt đứng 484848 → xám a6a6a6 (GIỮ theo yêu cầu người dùng 2026-12-05; HIỆU CHỈNH THEO ẢNH)
+      const color = debugColors ? new THREE.Color().setHSL((ii * 0.618) % 1, .55, .6).getHex() : view && !view.cam && part.opacity !== undefined && part.opacity < 1 ? 0xd2e9f6 : view?.cam && part.opacity !== undefined && part.opacity < 1 && (part.color & 0xff) > (part.color >> 16 & 0xff) + 24 ? lightenGlass(part.color) : (view && !view.plan && view.fromRecords && part.color === 0x484848 ? 0xa6a6a6 : tone3D(part.color || 0xb0b0b0));   // kính trong viewport: xanh nhạt (file lưu trắng); mặt đất mặt đứng 484848 → xám a6a6a6 (GIỮ theo yêu cầu người dùng 2026-12-05; HIỆU CHỈNH THEO ẢNH)
       const buckets: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };
       const spans: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };   // vị trí (số float) cuối mỗi shell trong bucket, để lọc cạnh theo từng shell
       const idxOpaque: number[] = [];
@@ -868,9 +902,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         const modelText = !!sh.text && !!view?.plan && !sh.text.abs && sh.text.h > 0.05;
         if (sh.text && (sh.text.abs || modelText) && view) {
           // nhãn level thứ cấp: x = X, y = Z (toạ độ mô hình), cao chữ theo đơn vị mô hình -> chiếu có nhân tỉ lệ s, trục chữ = trục giấy
-          const px = view.a + view.s * sh.verts[0], py = view.b + view.s * sh.verts[1];   // sh.verts[0] đã là toạ độ ngang trên mặt phẳng view (cả mặt bằng lẫn mặt đứng/mặt cắt/triển khai)
+          const [px, py] = vp(view, sh.verts[0], sh.verts[1]);   // sh.verts[0] đã là toạ độ ngang trên mặt phẳng view (cả mặt bằng lẫn mặt đứng/mặt cắt/triển khai)
           { const cc = view.annCrop && (ins.viewAnn || !view.nearClip) ? view.annCrop : view.crop; if (px < cc[0] || px > cc[2] || py < cc[1] || py > cc[3]) continue; }
-          texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, view.fromRecords && !view.plan ? 0.03 : 0], ax: [Math.cos(sh.text.rot), Math.sin(sh.text.rot), 0], ay: [-Math.sin(sh.text.rot), Math.cos(sh.text.rot), 0] });
+          texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * view.s, origin: [px, py, view.fromRecords && !view.plan ? 0.03 : 0], ax: [Math.cos(sh.text.rot + (view.rot?.a ?? 0)), Math.sin(sh.text.rot + (view.rot?.a ?? 0)), 0], ay: [-Math.sin(sh.text.rot + (view.rot?.a ?? 0)), Math.cos(sh.text.rot + (view.rot?.a ?? 0)), 0] });
           continue;
         }
         if (sh.image) {   // ảnh bitmap (logo khung tên): danh sách riêng, dựng bằng texture ở main thread; góc ảnh qua ma trận instance (như chữ)
@@ -1062,7 +1096,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
               }
               const ed = edgesFromTriangles(pos, 25).all;
               for (let k = 0; k + 5 < ed.length; k += 6) {
-                const sg = clipSeg([view.a + view.s * ed[k], view.b + view.s * ed[k + 1], 0], [view.a + view.s * ed[k + 3], view.b + view.s * ed[k + 4], 0], view.crop);
+                const sg = clipSeg(vp(view, ed[k], ed[k + 1]), vp(view, ed[k + 3], ed[k + 4]), view.crop);
                 if (sg) w.push(...sg[0], ...sg[1]);
               }
               continue;
@@ -1082,14 +1116,14 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
               for (let j = 0; j < 3; j++) {
                 const p = P[j], q = P[(j + 1) % 3];
                 if (Math.abs(p[0] - q[0]) > 1e-6 && Math.abs(p[1] - q[1]) > 1e-6) continue;
-                const sg = clipSeg([view.a + view.s * p[0], view.b + view.s * p[1], 0], [view.a + view.s * q[0], view.b + view.s * q[1], 0], view.crop);
+                const sg = clipSeg(vp(view, p[0], p[1]), vp(view, q[0], q[1]), view.crop);
                 if (sg) w.push(...sg[0], ...sg[1]);
               }
             }
             if (view.stripeZ !== undefined && P.every(q => Math.abs(q[2] - view.stripeZ!) < 0.05)) stripes(P, view, w);
             if (view.hatchZ !== undefined && P.every(q => Math.abs(q[2] - view.hatchZ!) < 0.05)) stipple(P, view, (ii * 7919 + k) | 0, w);
             if (hit.length !== 2) continue;
-            const seg = clipSeg([view.a + view.s * hit[0][0], view.b + view.s * hit[0][1], 0], [view.a + view.s * hit[1][0], view.b + view.s * hit[1][1], 0], view.crop);
+            const seg = clipSeg(vp(view, hit[0][0], hit[0][1]), vp(view, hit[1][0], hit[1][1]), view.crop);
             if (seg) w.push(...seg[0], ...seg[1]);
           }
           continue;
@@ -1174,7 +1208,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (kind === 'wire') {   // chỉ có đoạn thẳng, không có mặt: vCount = 0
           // file bản vẽ đọc từ bản ghi: nét nhạt (c3dcf0 của logo/khung tên: sáng, gần xám) trên giấy trắng ra xanh nhợt — ảnh gốc vẽ đen
           const lightInk = !view && model.views?.some(v => v.fromRecords) && ((color >> 16) & 255) >= 0xa0 && ((color >> 8) & 255) >= 0xa0 && (color & 255) >= 0xa0 && Math.max(color >> 16 & 255, color >> 8 & 255, color & 255) - Math.min(color >> 16 & 255, color >> 8 & 255, color & 255) < 0x40 && color !== 0xb0b0b0;
-          const wc = (view?.fromRecords && color === 0xff0000 ? color : 0) || lineInk || labelInk || (lightInk ? 0x0a0a0a : color), seg = new Float32Array(arr);
+          const paperLeak = !view && !!ins.paper && model.sheet && part.byLayer && Math.max(color >> 16 & 255, color >> 8 & 255, color & 255) - Math.min(color >> 16 & 255, color >> 8 & 255, color & 255) >= 0x40;   // chỉ màu bão hòa (xám/trắng giữ nguyên)   // đường ByLayer trên giấy mang màu rò (vd ffff70 của chấm mặt trời) → đen
+          const wc = (view?.fromRecords && color === 0xff0000 ? color : 0) || lineInk || labelInk || (lightInk || paperLeak ? 0x0a0a0a : color), seg = new Float32Array(arr);
           const useVertexCol = !view && !model.sheet && !model.plan;
           const key = useVertexCol
             ? (cellKey ? `${cellKey}:wireV` : 'wireV')
@@ -1325,7 +1360,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   // Hatch gạch của mặt cắt địa hình trong từng viewport (vẽ như đường đen, thuộc đối tượng đầu tiên của view)
   if (model.sheet && model.views) {
     for (const view of model.views) {
-      const cut = view.plan ? null : terrainCut(view, instances);
+      const cut = view.plan || view.cam ? null : terrainCut(view, instances);   // hatch gạch là hiệu chỉnh theo ảnh cho mặt cắt; view 3D (cam) không có
       if (!cut) continue;
       const raw: number[] = [];
       hatchSegments(view, cut, raw);

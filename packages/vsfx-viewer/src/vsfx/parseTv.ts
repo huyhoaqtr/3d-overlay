@@ -468,9 +468,11 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
           tc = (raw[sh.off - 9] << 16) | (raw[sh.off - 10] << 8) | raw[sh.off - 11];
         col = tc > 0 ? tc : 0x0a0a0a; alpha = 1;
       }
+      let lineByLayer = false;
       if (sh.line) {
         const lc = sh.color !== undefined ? sh.color : lineColor(raw, sh.off - 9);   // biến thể có khối thuộc tính: màu nằm ngay trong header
         col = lc >= 0 ? (lc || 0x0a0a0a) : (curColor || 0x0a0a0a);
+        lineByLayer = lc < 0;
         alpha = 1;
       }
       if (sh.mat !== undefined && materials.has(sh.mat)) alpha = opacity.get(sh.mat) ?? 1;
@@ -489,7 +491,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
         last.parts[0].shells.push(sh);
       } else {
         instances.push({
-          parts: [{ color: col, opacity: alpha < 1 ? alpha : undefined, shells: [sh] }], M, group: grp,
+          parts: [{ color: col, opacity: alpha < 1 ? alpha : undefined, byLayer: sh.line && lineByLayer || undefined, shells: [sh] }], M, group: grp,
           // ID hiển thị = Element ID của Revit (thập phân); không có phần tử thì dùng handle CSDL (hex)
           name: isGridLevel ? 'Grid' : (elName || 'tv'),
           handle: isGridLevel ? undefined : (el ? String(el.id) : hexHandle(dbh)),
@@ -695,12 +697,12 @@ function placeLooseImages(instances: Instance[]) {
 }
 
 function markPaperSpace(instances: Instance[]): boolean {
-  let frame: Instance | null = null, fr: number[] = [], frameLines = 0;
+  let frame: Instance | null = null, fr: number[] = [], frameScore = 0;
   for (const ins of instances) {
     const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    let lines = 0, other = 0;
+    let lines = 0, other = 0, hasText = false;
     for (const p of ins.parts) for (const sh of p.shells) {
-      if (!sh.line) { if (!sh.text) other++; continue; }   // chữ khung tên có thể nằm chung instance với khung (school_sheet_1)
+      if (!sh.line) { if (sh.text) hasText = true; else other++; continue; }   // chữ khung tên có thể nằm chung instance với khung (school_sheet_1)
       lines++;
       for (let k = 0; k + 2 < sh.verts.length; k += 3)
         for (let d = 0; d < 3; d++) { if (sh.verts[k + d] < b[d]) b[d] = sh.verts[k + d]; if (sh.verts[k + d] > b[d + 3]) b[d + 3] = sh.verts[k + d]; }
@@ -709,15 +711,16 @@ function markPaperSpace(instances: Instance[]): boolean {
     const w = b[3] - b[0], h = b[4] - b[1], r = w / (h || 1);
     // Gốc toạ độ khung tên có thể ở góc trái (b[0] ≈ 0) hoặc góc phải (b[3] ≈ 0; vd file_15_sheet_2); khổ giấy có thể là khổ rộng (r tới ~2.5)
     const cornerOrigin = (Math.abs(b[0]) < 0.05 * w || Math.abs(b[3]) < 0.05 * w) && (Math.abs(b[1]) < 0.05 * h || Math.abs(b[4]) < 0.05 * h);
-    if (w >= 1 && cornerOrigin && b[5] - b[2] < 1e-6 && r > 1.0 && r < 3.0 && lines > frameLines) { frame = ins; fr = b; frameLines = lines; }
+    const score = lines * 100 + (hasText ? 10 : 0) + (Math.abs(b[2]) < 1e-6 ? 1 : 0);
+    if (w >= 1 && cornerOrigin && b[5] - b[2] < 1e-6 && r > 1.0 && r < 3.0 && score > frameScore) { frame = ins; fr = b; frameScore = score; }
   }
   if (!frame) return false;
   const w = fr[3] - fr[0], h = fr[4] - fr[1], saved: [Instance, THREE.Matrix4][] = [];
   const placed: THREE.Matrix4[] = [];   // ma trận đặt tờ giấy vào không gian 3D (gán nhầm cho chữ khung tên)
   const frameM = frame.M.clone(), fe = frameM.elements;
-  // Ma trận đặt tờ giấy vào không gian 3D (xoay hoặc dời xa hàng chục ft vào vị trí mô hình, vd school_sheet_1):
+  // Ma trận đặt tờ giấy vào không gian 3D (xoay hoặc dời xa hàng chục ft vào vị trí mô hình, vd school_sheet_1, hoặc mang Z rò ở A101):
   // tờ giấy 2D luôn hiển thị ở toạ độ giấy phẳng (identity), lưu ma trận 3D đó vào `placed` để các thực thể khác mang cùng ma trận (vd nhãn view) cũng được đưa về giấy.
-  if (Math.abs(fe[0] - 1) > 0.05 || Math.abs(fe[5] - 1) > 0.05 || Math.hypot(fe[12], fe[13]) > 10) {
+  if (Math.abs(fe[0] - 1) > 0.05 || Math.abs(fe[5] - 1) > 0.05 || Math.hypot(fe[12], fe[13], fe[14]) > 10) {
     placed.push(frame.M.clone());
     frameM.identity();
   }
