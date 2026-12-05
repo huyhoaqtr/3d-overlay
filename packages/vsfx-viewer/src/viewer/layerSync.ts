@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SceneModel, SelectionController } from '../vsfx';
 import { isLowMemoryDevice } from '../vsfx/device';
+import { goHome } from './viewFit';
 import { applyCameraRange, flatFit, setOrthoHalf, setSheetControls } from './cameraUtils';
 import type { SelectionApi } from './selectionApi';
 import type { LayerState, ViewLayer, ViewerCallbacks, ViewerContext } from './types';
@@ -63,6 +64,7 @@ export function syncLayers(
     callbacks().onLayerSize?.(l.key, [size.x, size.z, size.y]);
 
     if (!c.anchored) {
+      const prev = (c as any).__framed ? { pos: c.camera.position.clone(), tgt: c.controls.target.clone(), zoom: (c.camera as THREE.OrthographicCamera).zoom } : null;   // đã có khung nhìn trước đó (đổi sheet): hoạt ảnh mượt thay vì nhảy
       // Layer đầu tiên quyết định gốc chung (các file chồng sau giữ nguyên toạ độ dự án) và vị trí camera
       const center = box.getCenter(new THREE.Vector3());
       c.world.position.sub(center);
@@ -80,6 +82,13 @@ export function syncLayers(
       c.controls.minDistance = Math.min(0.01, Math.max(0.0005, r * 0.001));
       c.controls.update();
       c.anchored = true;
+      (c as any).__framed = true;
+      if (prev && flat) {   // trả camera về chỗ cũ rồi bay mượt tới khung vừa tờ mới (cùng hoạt ảnh nút Home)
+        c.camera.position.copy(prev.pos); c.controls.target.copy(prev.tgt);
+        (c.camera as THREE.OrthographicCamera).zoom = prev.zoom; c.camera.updateProjectionMatrix(); c.controls.update();
+        c.world.updateMatrixWorld(true);
+        goHome(c);
+      }
     }
     c.world.updateMatrixWorld(true);         // mesh con tắt matrixAutoUpdate nên phải cập nhật tường minh
     if (!isLowMemoryDevice()) model.warmBvh();   // điện thoại: BVH dựng lúc chọn lần đầu (dựng sẵn cho file lớn tốn thêm trăm MB RAM)

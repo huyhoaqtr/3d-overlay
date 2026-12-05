@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Cube3DIcon, SearchIcon, SheetIcon } from '../ui/Icons';
 import type { OdaModelInfo, OdaStatus, OdaVersion } from '../../oda/odaApi';
 
@@ -66,6 +66,8 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
   }, [models, q]);
 
   const latest = versions[0];
+  const activeRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { activeRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [activeModelId, models]);   // mục đang xem luôn cuộn mượt ra giữa danh sách
   const total = models?.length ?? 0;
 
   return (
@@ -131,6 +133,7 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
               return (
                 <div
                   key={m.id}
+                  ref={active ? activeRef : undefined}
                   className={`sheets-item${active ? ' selected' : ''}`}
                   onClick={active ? undefined : () => onSelectModel(m.id)}
                   aria-current={active ? 'true' : undefined}
