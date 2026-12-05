@@ -116,7 +116,11 @@ export interface SheetView {
   cam?: { u: Vec3; v: Vec3; d: Vec3; p: Vec3 };
   crop: [number, number, number, number];
   /** mặt đứng nhiều view dùng chung một bản sao mô hình: bỏ hình học nằm SAU mặt phẳng camera (nội thất: tường phòng bên cạnh) */
+  /** view mặt cắt không dùng chung bản sao (nhãn view có "Section"/"Detail"/断面/詳細): hình học trước mặt phẳng camera bị cắt bỏ như nearClip+secPlane, nhưng KHÔNG đổi cách xử lý chú thích */
+  cutGeo?: boolean;
   nearClip?: boolean;
+  /** cắt từng tam giác theo mặt phẳng camera (mặt cắt thật): chỉ giữ phần phía sau mặt phẳng nhìn từ camera */
+  secPlane?: boolean;
   /** khung giấy của cả cửa sổ view: chú thích RIÊNG của view (`Instance.viewAnn`) nằm ngoài khung cắt mô hình vẫn hiện */
   /** độ sâu (Y hoặc X theo `axis`) của mặt phẳng chú thích riêng của view */
   annPlane?: number;

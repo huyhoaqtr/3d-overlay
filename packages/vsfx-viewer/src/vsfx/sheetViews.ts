@@ -57,7 +57,7 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
       const r: [number, number, number, number] = [f64(q), f64(q + 8), f64(q + 16), f64(q + 24)];
       if (!r.every(x => ok(x, 50))) continue;
       const dw = r[2] - r[0], dh = r[3] - r[1];
-      if (!(dw > 1e-3 && dh > 1e-3 && dw < 20)) continue;
+      if (!(dw > 1e-3 && dh > 1e-3 && dw < 40)) continue;
       const sx = dw / w, sy = dh / h, n = Math.round(1 / sx);
       if (Math.abs(sx / sy - 1) > 0.03 || n < 1 || n > 1e4 || Math.abs(n * sx - 1) > 0.01) continue;
       rect = r; s = 1 / n;
@@ -339,11 +339,23 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
         }
       }
       let crop = base.crop;
-      if (x1 > x0) {
+      // View KHÔNG có khung cắt trong khi các view cùng sheet đều có = bản ghi thừa (A104: bản sao 142×252 ft lặp, không có trong ảnh gốc) → thu khung về rỗng.
+      if (!r.clip && shared && plans.some(q => q.clip)) crop = [0, 0, 0, 0];
+      else if (x1 > x0) {
         const px = [a + dir * r.s * (x0 - 29), a + dir * r.s * (x1 + 29)].sort((m, n) => m - n);
         crop = [Math.max(base.crop[0], px[0]), Math.max(base.crop[1], b - r.s * 12), Math.min(base.crop[2], px[1]), base.crop[3]];
       }
-      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', nearClip: shared || undefined, annCrop: r.clip ? r.rect : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
+      // MẶT CẮT (không dùng chung bản sao): nhãn view nằm ngay dưới khung cắt có "Section"/"Detail"/断面/詳細 → mặt phẳng camera cắt xuyên mô hình (ĐO ĐƯỢC A105: bậc thang dưới bị tường phía trước che vì không cắt)
+      let cutGeo = false;
+      if (!shared) for (const ins of live) {
+        if (!ins.paper) continue;
+        const mx = ins.M.elements[12], my = ins.M.elements[13];
+        for (const pp of ins.parts) for (const sh of pp.shells) if (sh.text && /section|detail|断面|詳細/i.test(sh.text.s)) {
+          const lx = mx + sh.verts[0], ly = my + sh.verts[1];
+          if (lx >= base.crop[0] - 0.2 && lx <= base.crop[2] && ly >= base.crop[1] - 0.3 && ly <= base.crop[1] + 0.02) cutGeo = true;
+        }
+      }
+      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', cutGeo: cutGeo || undefined, nearClip: shared || undefined, secPlane: shared || undefined, annCrop: r.clip ? (r.rect[2] - r.rect[0] > 4 ? [r.clip[0] - 0.1, r.clip[1], r.clip[2] + 0.1, r.clip[3] + 0.12] as [number, number, number, number] : r.rect) : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
     }
     const th = r.rot * (r.d[2] < 0 ? -1 : 1), rc = Math.cos(th), rs = Math.sin(th), qx = r.p[0] + r.cx, qy = r.p[1] + r.cy;
     let y0 = r.p[2] !== -1 ? r.p[2] : r.cut !== undefined && r.cut > 50 ? r.p[2] + r.cut : 3.9;
