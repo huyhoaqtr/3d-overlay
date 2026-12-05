@@ -556,7 +556,9 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   if (!views?.some(v => v.fromRecords)) {   // cung trơn + bong bóng (recOnly) chỉ nhận ở file có viewport mặt bằng đọc từ bản ghi — các sheet khác giữ nguyên
     for (const ins of live) for (const p of ins.parts) p.shells = p.shells.filter(s => !s.recOnly);
     for (const ins of live) ins.parts = ins.parts.filter(p => p.shells.length);
-  } else {
+  }
+  const fullJoin = !!views?.some(v => v.fromRecords);
+  if (fullJoin || sheet || plan) {   // file không có view đọc từ bản ghi: chỉ nối chữ ngắt giữa từ (`wrapped`), các luật nối khác giữ riêng cho `fromRecords`
     // Chữ ngắt dòng của Revit: khung chữ hẹp làm "X-X断面" bị tách thành "X-X断" + "面", hoặc ô bảng tách "GB-Rｔ" + "9.5" / "タイルカーペッ" + "トｔ7.0"
     // khiến dòng 2 đè lên ô dưới hoặc rơi ra ngoài đáy bảng. Viewer gốc dùng font hẹp hơn nên vẫn một dòng -> nối lại.
     const ts: { ins: Instance; sh: Shell }[] = [];
@@ -569,6 +571,9 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
         lineYBox.set(ins.handle, b);
       }
     }
+    // độ dài chữ dài nhất mỗi cột (tính TRƯỚC khi nối) — dòng bị ngắt giữa từ luôn đầy khung
+    const maxLenByCol = new Map<Instance, Map<number, number>>();
+    for (const t of ts) if (t.sh.text && !t.sh.text.rot && !t.sh.text.abs) { const mm = maxLenByCol.get(t.ins) ?? new Map<number, number>(); const kx = +t.sh.verts[0].toFixed(5); mm.set(kx, Math.max(mm.get(kx) ?? 0, t.sh.text.s.length)); maxLenByCol.set(t.ins, mm); }
     const dropped = new Set<Shell>();
     for (let k = 0; k + 1 < ts.length; k++) {
       const { ins: ia, sh: a } = ts[k], { ins: ib, sh: b } = ts[k + 1];
@@ -582,7 +587,21 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
       const overlapsNext = ts.some(t => t.ins === ib && !dropped.has(t.sh) && t.sh !== a && t.sh !== b && Math.abs(t.sh.verts[0] - b.verts[0]) < 0.5 * ah && Math.abs(t.sh.verts[1] - b.verts[1]) < 0.3 * ah);
       const lb = ia.handle ? lineYBox.get(ia.handle) : undefined;
       const outOfTable = !!lb && a.verts[1] >= lb[0] && a.verts[1] <= lb[1] && (b.verts[1] < lb[0] || b.verts[1] > lb[1]);
-      if (!shortCjk && !overlapsNext && !outOfTable) continue;
+      // Revit ngắt dòng giữa TỪ khi khung chữ hẹp ("Consultan" + "t" ở khung tên): dòng a dài bằng dòng dài nhất của cùng cột (đầy khung), dòng b bắt đầu bằng chữ thường dính liền từ
+      let wrapped = false;
+      if (!shortCjk && /[A-Za-z]$/.test(a.text.s) && /^[a-z]/.test(b.text.s) && b.text.s.length <= 3 && a.text.s.length >= 6) {
+        const mx = maxLenByCol.get(ia)?.get(+a.verts[0].toFixed(5)) ?? 0;
+        wrapped = a.text.s.length >= mx;
+      }
+      if (!wrapped && (!fullJoin || (!shortCjk && !overlapsNext && !outOfTable))) continue;
+      if (wrapped) {   // dòng thừa (chỗ "t") để lại khoảng trống trong chồng dòng -> kéo các dòng liền kề phía dưới (cùng cột, cách đều ≤ 1.35 bước) lên một dòng
+        const stack = ts.filter(t => t.ins === ia && t.sh !== a && t.sh !== b && !dropped.has(t.sh) && t.sh.text && !t.sh.text.rot && !t.sh.text.abs && Math.abs(t.sh.verts[0] - a.verts[0]) < 1e-6 && t.sh.verts[1] < b.verts[1] - 1e-9).sort((p, q) => q.sh.verts[1] - p.sh.verts[1]);
+        let cur = b.verts[1];
+        const moved: Shell[] = [];
+        const head = a.text.s, headFull = a.text.s + b.text.s;   // chữ đầu khối lặp lại = sang khối kế: dừng (chỗ trống thuộc về cuối khối, giữa hai khối)
+        for (const t of stack) { if (cur - t.sh.verts[1] > 1.35 * dy || t.sh.text!.s === head || t.sh.text!.s === headFull) break; cur = t.sh.verts[1]; moved.push(t.sh); }
+        for (const sh of moved) sh.verts[1] += dy;
+      }
       a.text.s += b.text.s;
       dropped.add(b);
       ts.splice(k + 1, 1); k--;
@@ -592,6 +611,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
       ins.parts = ins.parts.filter(p => p.shells.length);
     }
   }
+  if (fullJoin) mergeCenteredTexts(live);
   if (views) fixHeadTexts(live, views);
   if (sheet || plan) fixSymbolBoxTexts(live);
   return {
@@ -1196,5 +1216,72 @@ function fixSymbolBoxTexts(instances: Instance[]) {
       for (const p of ins.parts) p.shells = p.shells.filter(sh => !drop.has(sh));
       ins.parts = ins.parts.filter(p => p.shells.length);
     }
+  }
+}
+
+/**
+ * Chữ CANH GIỮA trong ô (khung tên: "Owner", "Project Name", "Electrical Power Riser Diagram", "E101"): Revit lưu mỗi dòng đã ngắt theo font của nó thành một text riêng (x trái tính theo bề rộng font Revit)
+ * nên viewer (font hẹp hơn) vẽ lệch tâm, dòng đè nhau và tách "Project"/"Name" làm hai dòng. ĐO ĐƯỢC (E101): tâm các mảnh (x + bề rộng ước lượng/2) trùng tâm ô giới hạn bởi 2 nét dọc,
+ * các dòng cách nhau 1.68·cao. Gộp các mảnh liền nhau (cùng ô, cùng cao, cách ≈1.68·cao) thành đoạn, ngắt lại theo bề rộng ô bằng bề rộng ký tự ước lượng (0.5 em Latin, 1 em CJK; em = cao/0.716),
+ * đặt canh giữa tại tâm ô; dòng cuối giữ y của mảnh cuối, các dòng trên cách đều. (Cách đặt y dòng cuối là SUY LUẬN khớp ảnh ODA, ±0.02 ft.) Chỉ chữ cao ≥ 0.03 ft trong file sheet `fromRecords`.
+ */
+function mergeCenteredTexts(live: Instance[]) {
+  for (const ins of live) {
+    const e = ins.M.elements;
+    if (Math.abs(e[12]) > 1e-6 || Math.abs(e[13]) > 1e-6) continue;
+    const vs: [number, number, number][] = [];
+    const texts: { sh: Shell; part: Instance['parts'][number] }[] = [];
+    for (const p of ins.parts) for (const sh of p.shells) {
+      if (sh.line) { const v = sh.verts; for (let i = 0; i + 5 < v.length; i += 3) if (Math.abs(v[i] - v[i + 3]) < 1e-5) vs.push([v[i], Math.min(v[i + 1], v[i + 4]), Math.max(v[i + 1], v[i + 4])]); }
+      else if (sh.text && !sh.text.rot && !sh.text.abs && !sh.text.p3 && sh.text.h >= 0.03) texts.push({ sh, part: p });
+    }
+    if (!texts.length || !vs.length) continue;
+    const widthOf = (s: string, h: number) => { const em = h / 0.716; let w = 0; for (const ch of s) w += (/[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.5) * em; return w; };
+    type C = { sh: Shell; l: number; r: number };
+    const cells: (C | null)[] = texts.map(({ sh }) => {
+      const t = sh.text!, x = sh.verts[0], cy = sh.verts[1] + t.h / 2;
+      let l = -Infinity, r = Infinity;
+      for (const [vx, y0, y1] of vs) { if (cy < y0 || cy > y1) continue; if (vx <= x && vx > l) l = vx; if (vx > x + 1e-6 && vx < r) r = vx; }
+      if (!isFinite(l) || !isFinite(r) || r - l < 0.1 || r - l > 1.2) return null;
+      const c = x + widthOf(t.s, t.h) / 2;
+      return Math.abs(c - (l + r) / 2) < 0.12 * (r - l) ? { sh, l, r } : null;
+    });
+    const drop = new Set<Shell>();
+    for (let i = 0; i < texts.length; i++) {
+      const c0 = cells[i];
+      if (!c0 || drop.has(texts[i].sh)) continue;
+      const grp = [i];
+      for (let j = i + 1; j < texts.length; j++) {
+        const cj = cells[j], prev = texts[grp[grp.length - 1]].sh, sh = texts[j].sh;
+        const dy = prev.verts[1] - sh.verts[1], h = prev.text!.h;
+        if (!cj || cj.l !== c0.l || cj.r !== c0.r || Math.abs(sh.text!.h - h) > 1e-6 || dy < 1.5 * h || dy > 1.85 * h) break;
+        grp.push(j);
+      }
+      const cx = (c0.l + c0.r) / 2, maxW = (c0.r - c0.l) * 0.95, h = texts[i].sh.text!.h;
+      const words: string[] = [];
+      for (const k of grp) words.push(texts[k].sh.text!.s.trim());
+      const lines: string[] = [];
+      let cur = '';
+      for (const w of words) {
+        const joined = cur ? cur + ' ' + w : w;
+        if (cur && widthOf(joined, h) > maxW) { lines.push(cur); cur = w; } else cur = joined;
+      }
+      if (cur) lines.push(cur);
+      const last = texts[grp[grp.length - 1]].sh, pitch = grp.length > 1 ? (texts[grp[0]].sh.verts[1] - last.verts[1]) / (grp.length - 1) : 0;
+      const yLast = last.verts[1];
+      // gán dòng cho các mảnh từ cuối lên; mảnh thừa bị bỏ
+      for (let k = 0; k < grp.length; k++) {
+        const sh = texts[grp[grp.length - 1 - k]].sh;
+        if (k < lines.length) {
+          sh.text!.s = lines[lines.length - 1 - k];
+          sh.verts[1] = yLast + k * pitch;
+          sh.verts[0] = cx;
+          sh.text!.center = true;
+          sh.text!.maxWidth = (c0.r - c0.l) * 0.97;
+        } else drop.add(sh);
+      }
+      i = grp[grp.length - 1];
+    }
+    if (drop.size) { for (const p of ins.parts) p.shells = p.shells.filter(sh => !drop.has(sh)); ins.parts = ins.parts.filter(p => p.shells.length); }
   }
 }

@@ -4,6 +4,7 @@ import { readStream } from '/Users/huyhoang/workspace/3d-overlay/packages/vsfx-v
 import { parseRaw } from '/Users/huyhoang/workspace/3d-overlay/packages/vsfx-viewer/src/vsfx/parse';
 import { buildMeshData } from '/Users/huyhoang/workspace/3d-overlay/packages/vsfx-viewer/src/vsfx/meshData';
 const [file, out, x0s, y0s, x1s, y1s, wS] = process.argv.slice(2);
+if (process.env.NOHSR) (globalThis as any).__noHsr = true;
 const buf = readFileSync(file);
 const raw = await readStream(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer);
 const m: any = parseRaw(raw);
@@ -17,7 +18,8 @@ const tri = (a: number[], b: number[], c: number[], col: number) => { const P = 
   const d = (P[1][1] - P[2][1]) * (P[0][0] - P[2][0]) + (P[2][0] - P[1][0]) * (P[0][1] - P[2][1]); if (Math.abs(d) < 1e-9) return;
   for (let y = miny; y <= maxy; y++) for (let x = minx; x <= maxx; x++) { const l1 = ((P[1][1] - P[2][1]) * (x - P[2][0]) + (P[2][0] - P[1][0]) * (y - P[2][1])) / d, l2 = ((P[2][1] - P[0][1]) * (x - P[2][0]) + (P[0][0] - P[2][0]) * (y - P[2][1])) / d; if (l1 >= 0 && l2 >= 0 && l1 + l2 <= 1) put(x, y, col); } };
 let nl = 0, nt = 0;
-for (const ch of md.chunks) {
+const _ord = [...md.chunks.filter((c: any) => c.kind !== 'wire'), ...md.chunks.filter((c: any) => c.kind === 'wire')];
+for (const ch of _ord) {
   const p = ch.positions, col = ch.color || 0;
   if (ch.kind === 'wire') { const q = p.length ? p : ch.edges; for (let i = 0; i + 5 < q.length; i += 6) { line([q[i], q[i + 1]], [q[i + 3], q[i + 4]], 0x000000); nl++; } continue; }
   if (ch.kind === 'faceCol' && ch.colors) {   // màu theo đỉnh (Uint16 tuyến tính) -> sRGB

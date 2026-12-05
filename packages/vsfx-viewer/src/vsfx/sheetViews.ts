@@ -72,7 +72,10 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
       if (!ok(x1, 50) || !ok(y0, 50) || f64(q + 16) !== x1 || f64(q + 72) !== y0 || f64(q + 64) !== x1) continue;
       const y1 = f64(q + 24), x0 = f64(q + 32);
       if (f64(q + 40) !== y1 || f64(q + 48) !== x0 || f64(q + 56) !== y0 || !(x1 > x0 && y1 > y0)) continue;
-      if (x0 < rect[0] - 1e-6 || x1 > rect[2] + 1e-6 || y0 < rect[1] - 1e-6 || y1 > rect[3] + 1e-6) continue;
+      // E101 (rmeadvancedsampleproject): khung cắt lệch ra ngoài cửa sổ camera 0.046 ft nhưng cửa sổ rộng gấp > 4 lần khung → nhận với dung sai 0.05 ft.
+      // (dung sai không điều kiện làm đổi 04/08/09/A001, nơi cửa sổ chỉ ~2× khung — giữ nguyên các file đó)
+      const tol = (rect[2] - rect[0]) * (rect[3] - rect[1]) > 4 * (x1 - x0) * (y1 - y0) ? 0.05 : 1e-6;
+      if (x0 < rect[0] - tol || x1 > rect[2] + tol || y0 < rect[1] - tol || y1 > rect[3] + tol) continue;
       clip = [x0, y0, x1, y1];
     }
     let cut: number | undefined;

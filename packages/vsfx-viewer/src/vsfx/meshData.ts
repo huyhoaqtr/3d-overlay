@@ -1191,7 +1191,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             const p0 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz) + zf];
             v.set(vv[k + 3], vv[k + 4], vv[k + 5]).applyMatrix4(Ml);
             const p1 = [v.x - (view ? 0 : ox), v.y - (view ? 0 : oy), v.z - (view ? 0 : oz) + zf];
-            const seg = view ? clipSeg(p0, p1, view.annCrop && lineAnnCrop && (!view.plan || sh.circle || vv.length === 6) && (ins.viewAnn || !view.nearClip || annInst || (forced && vv.length === 6)) ? view.annCrop : view.crop) : [p0, p1];   // mặt bằng: chỉ vòng tròn (bong bóng) và đoạn 2 điểm (lưới, dây kích thước) được nới ra khung chú thích; đường gấp khúc (đường mặt cắt) cắt theo khung viewport
+            const seg = view ? clipSeg(p0, p1, view.annCrop && lineAnnCrop && (view.plan ? (sh.circle || vv.length === 6) : (sh.circle || gridOnPlane || ins.viewAnn || annInst)) && (ins.viewAnn || !view.nearClip || annInst || (forced && vv.length === 6)) ? view.annCrop : view.crop) : [p0, p1];   // mặt bằng: chỉ vòng tròn (bong bóng) và đoạn 2 điểm (lưới, dây kích thước) được nới ra khung chú thích; đường gấp khúc (đường mặt cắt) cắt theo khung viewport
             // Đường mô hình xanh lá trong view 3D (0x80ff80; 0x00ff00 = "Model Lines" của rmeadvancedsampleproject {3D}, viewer gốc vẽ nét đứt): file không lưu kiểu nét -> theo màu
             if (seg) { if (gridOnPlane && vv.length === 6 && !sh.circle) { if (Math.abs(seg[1][1] - seg[0][1]) > Math.abs(seg[1][0] - seg[0][0])) dashDotSeg(seg[0], seg[1], w); else dashSeg(seg[0], seg[1], 0.03, 0.012, w); } else if (secDash) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (gridLine) dashDotSeg(seg[0], seg[1], w); else if (dashed) dashSeg(seg[0], seg[1], 0.03, 0.012, w); else if (!view && !sh.circle && (color === 0x80ff80 || color === 0x00ff00)) dashSeg(seg[0], seg[1], 1.5, 1.0, w); else w.push(...seg[0], ...seg[1]); }
           }
@@ -1218,7 +1218,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           }
           continue;
         }
-        const glass = glassOn && !debugColors && (alpha >= 0 || isGlass(part.color, sh, unitMM) || framedPanes(part, unitMM).has(sh));
+        const glass = glassOn && !debugColors && (alpha >= 0 || (!(view?.fromRecords && !view.plan) && (isGlass(part.color, sh, unitMM) || framedPanes(part, unitMM).has(sh))));   // mặt đứng/cắt của bản vẽ: chỉ vật liệu có độ đục trong file mới là kính (heuristic màu của IFC làm vách eff7f7 thành kính che thiết bị phía sau)
         const faceColors = debugColors ? null : sh.faceColors;
         const tri = hsr ? (triCache.get(sh) ?? (triCache.set(sh, triangulateShell(sh)), triCache.get(sh)!)) : triangulateShell(sh), out = buckets[faceColors ? 'faceCol' : glass ? 'glass' : 'opaque'];
         const triFace = sh.triFace ?? [];
