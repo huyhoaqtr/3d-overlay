@@ -305,6 +305,22 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
       shared = true;
     }
   }
+  if (plans.length > 1 && starts.length !== plans.length && !shared && plans.some(r => Math.abs(r.d[2]) > 0.999) && plans.some(r => Math.abs(r.d[2]) <= 0.999)) {
+    // Sheet có CẢ mặt bằng lẫn mặt cắt (E301: 1 mặt bằng + 2 mặt cắt D = ±X): mỗi view một bản sao mô hình, handle đầu KHÔNG lặp đúng (573295 / 573329 / 573302) nhưng mỗi bản sao
+    // bắt đầu bằng dải handle tăng dần quanh h0 (|h − h0| ≤ 1000) đứng sau handle ngoài dải đó (đuôi chú thích bản sao trước) → mốc bắt đầu = chỗ dải này khởi động lại.
+    const base0 = Number(h0), st = [first];
+    if (Number.isFinite(base0)) {
+      let prev = base0;
+      for (const i of model) {
+        if (i <= first) continue;
+        const h = Number(live[i].handle);
+        if (!Number.isFinite(h)) continue;
+        if (Math.abs(h - base0) <= 1000 && prev > base0 + 1000 && i - st[st.length - 1] >= 50) st.push(i);
+        prev = h;
+      }
+      if (st.length === plans.length) starts.splice(0, starts.length, ...st);
+    }
+  }
   if (plans.length > 1 && starts.length !== plans.length) return null;
   if (plans.length === 1) starts.splice(0, starts.length, first);
   const end = legendFrom >= 0 ? legendFrom - 1 : live.length - 1;
