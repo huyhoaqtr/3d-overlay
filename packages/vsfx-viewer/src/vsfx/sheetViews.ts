@@ -125,9 +125,9 @@ const localBox = (ins: Instance): number[] | null => {
  *  Mỗi legend là một nhóm instance liên tiếp; nhóm mới bắt đầu ở instance có hộp bao bằng hộp bao của instance đầu nhóm đầu tiên (khung bảng) — 111_sheet_05: 2 bảng, mỗi bảng
  *  mở đầu bằng instance khung bảng 7.150…7.379 × 5.447…5.644. Trả về chỉ số instance đầu khối (hoặc −1 nếu không nhận được). */
 function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] | null, atStart = false, mid = false): number {
-  const inWin = (b: number[]) => legends.some(L => {
+  const inWin = (b: number[], allow3D = false) => legends.some(L => {
     const mx = 0.05 * L.w, my = 0.05 * L.h;
-    return b[0] >= L.cx - L.w / 2 - mx && b[3] <= L.cx + L.w / 2 + mx && b[1] >= L.cy - L.h / 2 - my && b[4] <= L.cy + L.h / 2 + my && b[5] - b[2] < 1e-6 && Math.abs(b[2]) < 1e-6;
+    return b[0] >= L.cx - L.w / 2 - mx && b[3] <= L.cx + L.w / 2 + mx && b[1] >= L.cy - L.h / 2 - my && b[4] <= L.cy + L.h / 2 + my && (allow3D ? b[5] <= 1e-6 && b[2] >= -20 : b[5] - b[2] < 1e-6 && Math.abs(b[2]) < 1e-6);
   });
   const block: number[] = [];
   if (atStart) {
@@ -157,9 +157,13 @@ function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] |
     if (ins.paper) { if (block.length) break; continue; }
     const b = localBox(ins);
     if (!b) continue;
-    // nền giấy (tờ giấy tô màu, lớn bằng cả khung): bỏ qua khi đang ở cuối danh sách
+    // nền giấy (tờ giấy tô màu, lớn bằng cả khung) hoặc ký hiệu nhỏ trên giấy (thước tỉ lệ, '?') chưa gắn cờ paper: bỏ qua khi đang ở cuối danh sách
     if (!block.length && frame && b[3] - b[0] > 0.5 * (frame[3] - frame[0])) continue;
-    if (!inWin(b)) break;
+    if (!block.length && frame && b[5] - b[2] < 1e-6 && b[3] - b[0] < 0.5) {
+      const e = ins.M.elements, wx = e[12] + (b[0] + b[3]) / 2, wy = e[13] + (b[1] + b[4]) / 2;
+      if (Math.hypot(e[12], e[13]) > 0.01 && wx >= frame[0] - 0.1 && wx <= frame[3] + 0.1 && wy >= frame[1] - 0.1 && wy <= frame[4] + 0.1) continue;
+    }
+    if (!inWin(b, block.length > 0 && legends.some(L => L.s <= 0.1))) break;
     block.unshift(i);
   }
   if (!block.length) return -1;
@@ -174,7 +178,7 @@ function placeLegends(live: Instance[], legends: ViewRecord[], frame: number[] |
   if (groups.length !== legends.length) return -1;
   groups.forEach((g, gi) => {
     const L = legends[gi], s = L.s, cx = (L.rect[0] + L.rect[2]) / 2, cy = (L.rect[1] + L.rect[3]) / 2;
-    const T = new THREE.Matrix4().makeScale(s, s, 1).setPosition(cx - s * (L.p[0] + L.cx), cy - s * (L.p[1] + L.cy), 0);
+    const T = new THREE.Matrix4().makeScale(s, s, s).setPosition(cx - s * (L.p[0] + L.cx), cy - s * (L.p[1] + L.cy), 0);
     for (const k of g) { live[k].M = T.clone(); live[k].paper = true; live[k].annotation = true; }
   });
   return atStart ? block[block.length - 1] : block[0];
@@ -405,7 +409,7 @@ function paperInner(live: Instance[]): [number, number, number, number] | null {
   if (!fr) return null;
   let tx = fr[3];
   for (const ins of live) {
-    if (!ins.paper) continue;
+    if (!ins.paper || ins.annotation) continue;
     for (const p of ins.parts) for (const sh of p.shells) {
       if (!sh.line || sh.verts.length < 6) continue;
       const x0 = sh.verts[0], x1 = sh.verts[sh.verts.length - 3], y0 = sh.verts[1], y1 = sh.verts[sh.verts.length - 2];
@@ -415,7 +419,7 @@ function paperInner(live: Instance[]): [number, number, number, number] | null {
   // đường ngang dài (> 60 % bề rộng vùng vẽ) nằm giữa khung = đường chia tờ thành các vùng view; view 3D chiếm vùng dưới đường thấp nhất
   let top = fr[4];
   for (const ins of live) {
-    if (!ins.paper) continue;
+    if (!ins.paper || ins.annotation) continue;
     for (const p of ins.parts) for (const sh of p.shells) {
       if (!sh.line || sh.verts.length < 6) continue;
       const x0 = sh.verts[0], x1 = sh.verts[sh.verts.length - 3], y0 = sh.verts[1], y1 = sh.verts[sh.verts.length - 2];
@@ -429,9 +433,12 @@ function paperInner(live: Instance[]): [number, number, number, number] | null {
  *  Mỗi view mặt bằng là một BẢN SAO cả mô hình (instance liên tiếp, thứ tự bằng thứ tự bản ghi); bản sao mới bắt đầu ở instance đầu tiên có cùng handle với instance mô hình đầu tiên. */
 export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowElevation = false): SheetView[] | null {
   const recs = scanViewRecords(raw);
+  const isSmallScaleLegend = (r: ViewRecord) => Math.abs(r.d[2]) > 0.999 && r.p[0] === 0 && r.p[1] === 0 && r.p[2] === -1 && r.s <= 0.1;
+  const hasOtherPlans = recs.some(r => !isSmallScaleLegend(r) && r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || allowElevation));
+  const isLegend = (r: ViewRecord) => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s <= 1.1 && (r.s > 0.1 || (hasOtherPlans && isSmallScaleLegend(r)));
   // view mặt bằng (D = (0,0,±1)), mặt đứng và view 3D tổng quát (khi allowElevation = true, không dùng VIEW_PRESETS cũ)
-  const plans = recs.filter(r => r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || allowElevation));   // allowElevation: chỉ khi markViews không có view mặt đứng hiệu chỉnh (sheet3 giữ cách cũ)
-  const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s > 0.1 && r.s <= 1.1);
+  const plans = recs.filter(r => !isLegend(r) && r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || allowElevation));   // allowElevation: chỉ khi markViews không có view mặt đứng hiệu chỉnh (sheet3 giữ cách cũ)
+  const legends = recs.filter(isLegend);
   let frame: number[] | null = null, frameM = new THREE.Matrix4();   // khung giấy = instance giấy rộng nhất
   for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) { frame = b; frameM = ins.M.clone(); } }
   if (recs.length > 1 && recs.every(r => r.p[0] === 0 && r.p[1] === 0 && r.p[2] === -1 && Math.abs(r.d[2]) > 0.999) && recs.every(r => r.s < 0.9)) {

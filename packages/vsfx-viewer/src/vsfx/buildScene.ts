@@ -371,7 +371,7 @@ export class SceneModel {
         } else if (data.sheet || data.plan)   // bản vẽ: không chiếu sáng — tô phẳng đúng màu như nét in
           m = new THREE.MeshBasicMaterial({
             ...(kind === 'faceCol' ? { vertexColors: true } : { color }), side: THREE.DoubleSide,
-            polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+            polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4,
             ...(data.flat2d ? { depthWrite: false } : {}),
           });
         else
@@ -403,7 +403,7 @@ export class SceneModel {
       if (wire && c.colors) eg.setAttribute('color', new THREE.BufferAttribute(c.colors, 3, !(c.colors instanceof Float32Array)));
       if (c.edges.length || c.edgesQ?.length) eg.computeBoundingSphere();   // noEdges (thiết bị ít RAM, model rất lớn): hình học cạnh rỗng
       const lines = new THREE.LineSegments(eg, wire ? (c.colors ? getWireVertexMat() : wireMat(c.color)) : c.kind === 'glass' ? glassEdge : edgeMat);
-      if (data.flat2d && !wire) lines.renderOrder = 1;
+      if (is2d && !wire) lines.renderOrder = c.kind === 'glass' ? 2 : 1;
       lines.name = 'edges';
       if (c.box) {   // nén Int16 chuẩn hoá: ma trận riêng đưa [-1,1] về toạ độ chunk (BVH/raycast đọc qua getX nên tự giải chuẩn hoá, ray đổi về hệ local bằng ma trận này)
         const b = c.box;
