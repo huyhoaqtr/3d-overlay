@@ -83,6 +83,8 @@ export interface Instance {
   viewLabel?: boolean;
   /** thành phần chú thích / trắc đạc (lưới trục, cao độ, bong bóng, khung tên...): không chọn được khi click */
   annotation?: boolean;
+  /** phần dịch chuyển cỡ giấy (ft giấy) từ holder con bên trong holder mô hình — annMatrix không nhân tỉ lệ viewport */
+  paperT?: Vec3;
   /** chú thích riêng của một view (dải nét/chữ của view dùng chung bản sao mô hình): cắt theo `SheetView.annCrop` */
   viewAnn?: boolean;
 }

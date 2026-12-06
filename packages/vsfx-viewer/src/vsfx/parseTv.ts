@@ -168,7 +168,7 @@ function geometryColor(raw: Uint8Array, h: number): GeometryColor {
     const c = (raw[q + 9] << 16) | (raw[q + 8] << 8) | raw[q + 7], f1 = raw[q + 4], f2 = raw[q + 5];
     if (f2 === 2 && !c) return { k: 'material' };
     if (f1 === 0xcb && f2 === 7 && raw[q + 10] === 0xc2 && c) return { k: 'base', c };
-    if (f1 === 0x8b && f2 === 3 && raw[q + 10] === 0xc2 && c) return { k: 'own', c };
+    if (((f1 === 0x8b && f2 === 3) || (f1 === 0xc9 && f2 === 5)) && raw[q + 10] === 0xc2 && c) return { k: 'own', c };
     if (!f1 && !f2 && !c) return { k: 'unset' };
     return { k: 'other' };
   }
@@ -442,12 +442,27 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
         list = list.filter(x => x.E !== Infinity || anc.has(x.H) || anc.has(x.H + 1));
       }
       if (pin && !list.includes(pin)) list = [pin, ...list];
-      let M = ident, ck = sc + ':';
+      let M = ident, ck = sc + ':', paperT: [number, number, number] | undefined;
       if (list.length) {
         ck += list.map(x => x.H + (x.off !== undefined ? '@' + x.off : '')).join(',');
         let acc = mCache.get(ck);
         if (!acc) { acc = new THREE.Matrix4(); for (const x of list) acc.multiply(x.M); mCache.set(ck, acc); }
         M = acc;
+        if (list.length > 1 && Math.hypot(list[0].M.elements[12], list[0].M.elements[13], list[0].M.elements[14]) >= 1) {
+          const cur = list[0].M.clone();
+          let ox = 0, oy = 0, oz = 0;
+          for (let k = 1; k < list.length; k++) {
+            const xm = list[k].M, xe = xm.elements, tl = Math.hypot(xe[12], xe[13], xe[14]);
+            if (tl > 1e-6 && tl < 0.5) {
+              const ce = cur.elements;
+              ox += ce[0] * xe[12] + ce[4] * xe[13] + ce[8] * xe[14];
+              oy += ce[1] * xe[12] + ce[5] * xe[13] + ce[9] * xe[14];
+              oz += ce[2] * xe[12] + ce[6] * xe[13] + ce[10] * xe[14];
+            }
+            cur.multiply(xm);
+          }
+          if (Math.abs(ox) + Math.abs(oy) + Math.abs(oz) > 1e-6) paperT = [ox, oy, oz];
+        }
       }
       // Không có màu entity (0): lấy màu diffuse của vật liệu gần nhất phía trước shell
       // Bản ghi màu của chính hình học, ngay trước header shell: 0D [04|06] 00 00 [f1 f2] 00 [B G R] Cx.
@@ -507,6 +522,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
           handle: isGridLevel ? undefined : (el ? String(el.id) : hexHandle(dbh)),
           dbHandle: isGridLevel ? undefined : dbh,
           annotation: isAnnot || undefined,
+          ...(paperT ? { paperT } : {}),
         });
       }   // cùng scope + cùng chuỗi ma trận = một đối tượng (vd ghế = mặt ghế + chân khác màu)
     }
