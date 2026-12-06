@@ -9,7 +9,7 @@ const HANDLE_METHODS = [
   'getCameraSnapshot', 'applyCameraSnapshot', 'fillSelected', 'clearSelectedColor', 'clearAllColors', 'finishMeasure',
   'deleteSelectedMeasure', 'clearAllMeasures', 'resetTools',
   'setModifyMode', 'setModifyNav', 'setModifyPosition', 'setModifyRotation', 'setModifyScale',
-  'duplicateSelected', 'deleteSelectedEntities', 'modifyUndo', 'modifyRedo',
+  'duplicateSelected', 'deleteSelectedEntities', 'modifyUndo', 'modifyRedo', 'clearModifyChanges',
 ] as const satisfies readonly (keyof ViewerHandle)[];
 
 /**

@@ -251,7 +251,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       if (boxSelecting) {
       boxSelecting = false;
       c.cursors.setBoxSelecting(false);
-      controls.enabled = true;
+      controls.enabled = !c.state.fpActive;
       boxEl.style.display = 'none';
       try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     }
@@ -468,6 +468,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       const ids = l.selection.boxSelect(ndcX0, ndcY0, ndcX1, ndcY1, mvp, crossing, localPlanes);
       l.selection.selectMany(ids, additive);
     }
+    c.modify.boxSelect(ndcX0, ndcY0, ndcX1, ndcY1, projScreen, crossing, additive, clipPlanes);
     selection.reportSelection();
   };
 
@@ -496,7 +497,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       if (boxSelecting) {
       boxSelecting = false;
       c.cursors.setBoxSelecting(false);
-      controls.enabled = true;
+      controls.enabled = !c.state.fpActive;
       boxEl.style.display = 'none';
       try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     }
@@ -508,7 +509,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     if (wasBox) {
       boxSelecting = false;
       c.cursors.setBoxSelecting(false);
-      controls.enabled = true;
+      controls.enabled = !c.state.fpActive;
       boxEl.style.display = 'none';
       try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     }
@@ -652,7 +653,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     if (boxSelecting) {
       boxSelecting = false;
       c.cursors.setBoxSelecting(false);
-      controls.enabled = true;
+      controls.enabled = !c.state.fpActive;
       boxEl.style.display = 'none';
       try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     }

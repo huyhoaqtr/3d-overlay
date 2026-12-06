@@ -218,7 +218,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     const keyMove = k.has('w') || k.has('s') || k.has('a') || k.has('d') || k.has('arrowup') || k.has('arrowdown') || k.has('arrowleft') || k.has('arrowright');
     const wheelMove = now < wheelUntil ? wheelDir : 0;
     const move = keyMove || tm.x !== 0 || tm.y !== 0 || wheelMove !== 0;
-    const vertUp = k.has('e') || touch.up, vertDown = k.has('q') || touch.down;
+    const vertUp = k.has('q') || touch.up, vertDown = k.has('e') || touch.down;
     const vert = vertUp || vertDown;
     const prevX = pos.x, prevZ = pos.z;
     if (move) {

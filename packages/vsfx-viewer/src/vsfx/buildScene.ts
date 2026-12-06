@@ -1007,6 +1007,16 @@ export class SceneModel {
     this.flushDraw(dirty);
   }
 
+  hasSuperseded(): boolean {
+    return this.superseded.size > 0;
+  }
+
+  /** Khôi phục toàn bộ đối tượng gốc đã bị tách/xoá trong Modify. */
+  clearSuperseded() {
+    if (!this.superseded.size) return;
+    this.setSuperseded([...this.superseded], false);
+  }
+
   /** Trích xuất hình học (trong hệ `model.group`) của một entity để dựng bản có thể di chuyển / xoay / phóng to-nhỏ / nhân bản. */
   extractEntityParts(entity: number): {
     verts: Float32Array;
@@ -1026,10 +1036,18 @@ export class SceneModel {
       colors?: Float32Array | Uint16Array;
       colorsNormalized?: boolean;
     }[] = [];
+    const off = this.explodeOffset(entity);
     for (const p of this.parts.get(entity) ?? []) {
-      const verts = partTris(p);
-      const edges = partEdges(p);
-      if (!verts.length && !edges.length) continue;
+      const verts = partTris(p, off);
+      const rawEdges = partEdges(p);
+      if (!verts.length && !rawEdges.length) continue;
+      const edges = off && rawEdges.length
+        ? (() => {
+            const outE = rawEdges.slice();
+            for (let i = 0; i < outE.length; i += 3) { outE[i] += off[0]; outE[i + 1] += off[1]; outE[i + 2] += off[2]; }
+            return outE;
+          })()
+        : rawEdges;
       let material = p.batch.mesh.material as THREE.Material;
       let edgeMaterial = p.batch.lines.material as THREE.Material;
       if (p.inst) {

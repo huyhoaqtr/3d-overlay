@@ -72,6 +72,7 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
     deleteSelectedEntities: () => { getCtx()?.modify.deleteSelected(); },
     modifyUndo: () => { getCtx()?.modify.undo(); },
     modifyRedo: () => { getCtx()?.modify.redo(); },
+    clearModifyChanges: () => { getCtx()?.modify.clearAll(); },
     fitToView: () => {
       const c = getCtx();
       if (c) fitView(c);

@@ -34,6 +34,7 @@ import { SettingsPanel } from './components/panels/SettingsPanel';
 import { SelectionHUD } from './components/viewport/SelectionHUD';
 import { CompareWorkspace } from './components/viewport/CompareWorkspace';
 import { HelpModal } from './components/modals/HelpModal';
+import { ConfirmModal } from './components/modals/ConfirmModal';
 import { DEFAULT_DEMO_SELECTION_STYLE, type ActiveTab, type DisplayOptions, type NavCommand, type SectionType } from './types/ui';
 import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
@@ -224,6 +225,7 @@ export default function App() {
   const [selectedMarkupId, setSelectedMarkupId] = useState<string | null>(null);
   const [modifyState, setModifyState] = useState<ModifyState | null>(null);
   const [modifyNav, setModifyNav] = useState<ModifyNav>(null);
+  const [confirmCloseModify, setConfirmCloseModify] = useState(false);
 
   const viewerRef = useRef<ViewerHandle>(null);
   const clients = useRef(new Map<number, VsfxWorkerClient>());
@@ -557,14 +559,29 @@ export default function App() {
     setViewpoints(prev => [...prev, vp]);
   }, [viewpoints.length, markups]);
 
+  const closeModifyAndReset = () => {
+    viewerRef.current?.clearModifyChanges?.();
+    setModifyNav(null);
+    setNavCommand(is2D ? 'pan' : 'orbit');
+    setConfirmCloseModify(false);
+  };
+
+  const requestCloseModify = () => {
+    if (modifyState?.hasEdits) {
+      setConfirmCloseModify(true);
+    } else {
+      closeModifyAndReset();
+    }
+  };
+
   useEffect(() => {
     if (navCommand !== 'modify') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (confirmCloseModify) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Escape') {
-        setModifyNav(null);
-        setNavCommand(is2D ? 'pan' : 'orbit');
+        requestCloseModify();
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         viewerRef.current?.deleteSelectedEntities?.();
@@ -582,7 +599,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navCommand, is2D]);
+  }, [navCommand, is2D, confirmCloseModify, modifyState?.hasEdits]);
 
   const activeNavForViewer = navCommand === 'markup' ? (markupTool === 'pan' ? 'pan' : 'orbit') : navCommand;
 
@@ -815,7 +832,7 @@ export default function App() {
             onDelete={() => viewerRef.current?.deleteSelectedEntities?.()}
             onUndo={() => viewerRef.current?.modifyUndo?.()}
             onRedo={() => viewerRef.current?.modifyRedo?.()}
-            onClose={() => { setModifyNav(null); setNavCommand(is2D ? 'pan' : 'orbit'); }}
+            onClose={requestCloseModify}
           />
         ) : (
           <BottomToolbar
@@ -985,6 +1002,19 @@ export default function App() {
 
       {/* Help Modal */}
       <HelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+
+      {/* Confirm Close Modify Modal */}
+      <ConfirmModal
+        isOpen={confirmCloseModify}
+        title="Thoát chế độ Modify?"
+        message="Mọi chỉnh sửa (di chuyển, xoay, tỉ lệ, nhân bản, xoá) sẽ bị hoàn tác về mô hình gốc ban đầu."
+        confirmLabel="Hoàn tác & Thoát"
+        cancelLabel="Tiếp tục chỉnh sửa"
+        danger
+        instant
+        onConfirm={closeModifyAndReset}
+        onCancel={() => setConfirmCloseModify(false)}
+      />
     </div>
   );
 }

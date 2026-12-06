@@ -34,6 +34,7 @@ export interface ModifyTool {
   syncCamera(): void;
   pickModified(clientX: number, clientY: number): { item: ModifiedItem; distance: number; point: THREE.Vector3 } | null;
   selectModified(item: ModifiedItem, additive: boolean): void;
+  boxSelect(x0: number, y0: number, x1: number, y1: number, projScreen: THREE.Matrix4, crossing: boolean, additive: boolean, clipPlanes?: readonly THREE.Plane[]): void;
   clearModifiedSelection(silent?: boolean): void;
   getSelectedSelectionInfo(): SelectionInfo | null;
   getSelectedBounds(target?: THREE.Box3): THREE.Box3 | null;
@@ -159,6 +160,12 @@ export function createModifyTool(
     return n;
   };
 
+  const hasAnyEdits = () => {
+    if (items.size > 0 || undoStack.length > 0) return true;
+    for (const l of c.layers.values()) if (l.model.hasSuperseded()) return true;
+    return false;
+  };
+
   const emitState = () => {
     const count = getSelectionCount();
     const rot = pivot.rotation;
@@ -171,6 +178,7 @@ export function createModifyTool(
       scale: count ? [pivot.scale.x, pivot.scale.y, pivot.scale.z] : [1, 1, 1],
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
+      hasEdits: hasAnyEdits(),
     });
   };
 
@@ -506,7 +514,7 @@ export function createModifyTool(
   tc.addEventListener('dragging-changed', (e: { value: unknown }) => {
     const dragging = !!e.value;
     tcDragging = dragging;
-    c.controls.enabled = !dragging;
+    c.controls.enabled = !dragging && !c.state.fpActive;
     if (dragging) {
       pendingExtracted = ensureExtracted();
       pendingBefore = captureSelectedTransforms();
@@ -862,8 +870,11 @@ export function createModifyTool(
       for (const it of items.values()) targets.push(...it.meshes);
       if (!targets.length) return null;
       const hits = raycaster.intersectObjects(targets, false);
-      if (!hits.length) return null;
-      const hit = hits[0];
+      const planes = c.renderer.clippingPlanes;
+      const hit = planes.length
+        ? hits.find(h => planes.every(pl => pl.distanceToPoint(h.point) >= 0))
+        : hits[0];
+      if (!hit) return null;
       for (const it of items.values()) {
         if (it.meshes.includes(hit.object as THREE.Mesh)) {
           return { item: it, distance: hit.distance, point: hit.point };
@@ -885,6 +896,135 @@ export function createModifyTool(
       } else {
         selectedUids.add(item.uid);
         setItemHighlight(item, true);
+      }
+      updatePivotFromSelection();
+    },
+    boxSelect(x0, y0, x1, y1, projScreen, crossing, additive, clipPlanes = []) {
+      if (!additive) {
+        for (const uid of selectedUids) {
+          const it = items.get(uid);
+          if (it) setItemHighlight(it, false);
+        }
+        selectedUids.clear();
+      }
+      if (!items.size) {
+        updatePivotFromSelection();
+        return;
+      }
+      const box = new THREE.Box3();
+      const tmp = new THREE.Box3();
+      const mvp = new THREE.Matrix4();
+      const v = new THREE.Vector3();
+      const hasClip = clipPlanes.length > 0;
+      const segIntersectsRect = (ax: number, ay: number, bx: number, by: number): boolean => {
+        if ((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (ay < y0 && by < y0) || (ay > y1 && by > y1)) return false;
+        let t0 = 0, t1 = 1;
+        const dx = bx - ax, dy = by - ay;
+        const clip = (p: number, q: number): boolean => {
+          if (Math.abs(p) < 1e-12) return q >= 0;
+          const r = q / p;
+          if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+          else { if (r < t0) return false; if (r < t1) t1 = r; }
+          return true;
+        };
+        return clip(-dx, ax - x0) && clip(dx, x1 - ax) && clip(-dy, ay - y0) && clip(dy, y1 - ay);
+      };
+      const triHitsRect = (
+        ax: number, ay: number, bx: number, by: number, cx: number, cy: number,
+      ): boolean => {
+        if ((ax >= x0 && ax <= x1 && ay >= y0 && ay <= y1) ||
+            (bx >= x0 && bx <= x1 && by >= y0 && by <= y1) ||
+            (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1)) return true;
+        if (segIntersectsRect(ax, ay, bx, by) || segIntersectsRect(bx, by, cx, cy) || segIntersectsRect(cx, cy, ax, ay)) return true;
+        const s1 = (x0 - bx) * (ay - by) - (ax - bx) * (y0 - by);
+        const s2 = (x0 - cx) * (by - cy) - (bx - cx) * (y0 - cy);
+        const s3 = (x0 - ax) * (cy - ay) - (cx - ax) * (y0 - ay);
+        return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+      };
+      for (const it of items.values()) {
+        const layer = c.layers.get(it.layerKey);
+        if (layer && !layer.holder.visible) continue;
+        box.makeEmpty();
+        for (const m of it.meshes) {
+          tmp.setFromObject(m);
+          box.union(tmp);
+        }
+        if (box.isEmpty()) continue;
+        const e = projScreen.elements;
+        let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity;
+        let inFront = 0, insideAll = true;
+        for (let corner = 0; corner < 8; corner++) {
+          const vx = corner & 1 ? box.max.x : box.min.x;
+          const vy = corner & 2 ? box.max.y : box.min.y;
+          const vz = corner & 4 ? box.max.z : box.min.z;
+          const cw = e[3] * vx + e[7] * vy + e[11] * vz + e[15];
+          if (cw <= 1e-6) { insideAll = false; continue; }
+          inFront++;
+          const nx = (e[0] * vx + e[4] * vy + e[8] * vz + e[12]) / cw;
+          const ny = (e[1] * vx + e[5] * vy + e[9] * vz + e[13]) / cw;
+          const nz = (e[2] * vx + e[6] * vy + e[10] * vz + e[14]) / cw;
+          if (nx < pMinX) pMinX = nx; if (nx > pMaxX) pMaxX = nx;
+          if (ny < pMinY) pMinY = ny; if (ny > pMaxY) pMaxY = ny;
+          if (nx < x0 || nx > x1 || ny < y0 || ny > y1 || nz < -1 || nz > 1) insideAll = false;
+        }
+        if (!inFront || pMaxX < x0 || pMinX > x1 || pMaxY < y0 || pMinY > y1) continue;
+        let matched = insideAll;
+        if (!matched) {
+          if (!crossing) {
+            matched = true;
+            outerEnc: for (const m of it.meshes) {
+              const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+              if (!pos) continue;
+              mvp.multiplyMatrices(projScreen, m.matrixWorld);
+              const me = mvp.elements;
+              for (let i = 0; i < pos.count; i++) {
+                const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+                if (hasClip) {
+                  v.set(vx, vy, vz).applyMatrix4(m.matrixWorld);
+                  let clipped = false;
+                  for (let p = 0; p < clipPlanes.length; p++) if (clipPlanes[p].distanceToPoint(v) < 0) { clipped = true; break; }
+                  if (clipped) continue;
+                }
+                const cw = me[3] * vx + me[7] * vy + me[11] * vz + me[15];
+                if (cw <= 1e-6) { matched = false; break outerEnc; }
+                const nx = (me[0] * vx + me[4] * vy + me[8] * vz + me[12]) / cw;
+                const ny = (me[1] * vx + me[5] * vy + me[9] * vz + me[13]) / cw;
+                const nz = (me[2] * vx + me[6] * vy + me[10] * vz + me[14]) / cw;
+                if (nx < x0 || nx > x1 || ny < y0 || ny > y1 || nz < -1 || nz > 1) { matched = false; break outerEnc; }
+              }
+            }
+          } else {
+            outerCross: for (const m of it.meshes) {
+              const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+              if (!pos) continue;
+              mvp.multiplyMatrices(projScreen, m.matrixWorld);
+              const me = mvp.elements;
+              for (let i = 0; i + 2 < pos.count; i += 3) {
+                const ax = pos.getX(i), ay = pos.getY(i), az = pos.getZ(i);
+                const bx = pos.getX(i + 1), by = pos.getY(i + 1), bz = pos.getZ(i + 1);
+                const cx = pos.getX(i + 2), cy = pos.getY(i + 2), cz = pos.getZ(i + 2);
+                const aw = me[3] * ax + me[7] * ay + me[11] * az + me[15];
+                const bw = me[3] * bx + me[7] * by + me[11] * bz + me[15];
+                const cw = me[3] * cx + me[7] * cy + me[11] * cz + me[15];
+                if (aw <= 1e-6 || bw <= 1e-6 || cw <= 1e-6) continue;
+                const nax = (me[0] * ax + me[4] * ay + me[8] * az + me[12]) / aw;
+                const nay = (me[1] * ax + me[5] * ay + me[9] * az + me[13]) / aw;
+                const nbx = (me[0] * bx + me[4] * by + me[8] * bz + me[12]) / bw;
+                const nby = (me[1] * bx + me[5] * by + me[9] * bz + me[13]) / bw;
+                const ncx = (me[0] * cx + me[4] * cy + me[8] * cz + me[12]) / cw;
+                const ncy = (me[1] * cx + me[5] * cy + me[9] * cz + me[13]) / cw;
+                if (triHitsRect(nax, nay, nbx, nby, ncx, ncy)) {
+                  matched = true;
+                  break outerCross;
+                }
+              }
+            }
+          }
+        }
+        if (matched) {
+          selectedUids.add(it.uid);
+          setItemHighlight(it, true);
+        }
       }
       updatePivotFromSelection();
     },
@@ -939,7 +1079,16 @@ export function createModifyTool(
     clearAll() {
       clearHistory();
       for (const it of [...items.values()]) removeModifiedItem(it);
+      for (const l of c.layers.values()) l.model.clearSuperseded();
+      internalSync = true;
+      try {
+        for (const l of c.layers.values()) l.selection.select(null);
+      } finally {
+        internalSync = false;
+      }
       updatePivotFromSelection();
+      onSelectionChange();
+      c.invalidate();
     },
     dispose() {
       this.clearAll();

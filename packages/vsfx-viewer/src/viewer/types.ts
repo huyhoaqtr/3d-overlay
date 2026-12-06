@@ -25,6 +25,7 @@ export interface ModifyState {
   scale: [number, number, number];
   canUndo: boolean;
   canRedo: boolean;
+  hasEdits: boolean;
 }
 
 /** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
@@ -87,6 +88,7 @@ export interface ViewerHandle {
   deleteSelectedEntities?(): void;
   modifyUndo?(): void;
   modifyRedo?(): void;
+  clearModifyChanges?(): void;
 }
 
 /** Props của component `<Viewer>` (`vsfx-viewer/react`). */

@@ -11,6 +11,7 @@ interface ConfirmModalProps {
   successMessage?: React.ReactNode;
   cancelLabel?: string;
   danger?: boolean;
+  instant?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
@@ -29,6 +30,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   successMessage = 'Thao tác thành công.',
   cancelLabel = 'Huỷ',
   danger = false,
+  instant = false,
   onConfirm,
   onCancel,
 }) => {
@@ -89,6 +91,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     if (busy) return;
     clearAutoClose();
     setError(null);
+    if (instant) {
+      await onConfirm();
+      return;
+    }
     setPhase('loading');
     try {
       await onConfirm();
