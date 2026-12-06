@@ -190,7 +190,7 @@ export default function App() {
     if (!id) return;
     startDownloadOriginal(id, name);
   }, [startDownloadOriginal]);
-  const deleteSampleRef = useRef<(name: string) => Promise<void>>(async () => {});
+  const deleteSampleRef = useRef<(name: string) => Promise<void>>(async () => { });
   const [layers, setLayers] = useState<Layer[]>([]);
   const [highlightKey, setHighlightKey] = useState<number | null>(null);
   const [options, setOptions] = useState<DisplayOptions>({
@@ -227,7 +227,7 @@ export default function App() {
   const [selectedMarkupId, setSelectedMarkupId] = useState<string | null>(null);
   const [modifyState, setModifyState] = useState<ModifyState | null>(null);
   const [modifyNav, setModifyNav] = useState<ModifyNav>(null);
-  const [confirmCloseModify, setConfirmCloseModify] = useState(false);
+  const [modifyConfirm, setModifyConfirm] = useState<'close' | 'clear' | null>(null);
   const [savingIfc, setSavingIfc] = useState(false);
   const [ifcCacheState, setIfcCacheState] = useState<IfcCacheStatus>({ status: 'idle', progress: 0 });
   const [ifcNotice, setIfcNotice] = useState<string | null>(null);
@@ -570,7 +570,7 @@ export default function App() {
   useEffect(() => {
     setIfcCacheState({ status: 'idle', progress: 0 });
     setIfcNotice(null);
-    clearIfcCache().catch(() => {});
+    clearIfcCache().catch(() => { });
   }, [primaryFileId]);
 
   useEffect(() => {
@@ -620,12 +620,16 @@ export default function App() {
     setSavingIfc(true);
     try {
       const buf = await ensureIfcCached(primaryFileId, primaryName);
-      const { data, applied, skipped } = await applyModifyChangesToIfc(buf, primaryFileId, changes);
+      console.log({
+        changes, buf
+      })
+      const { data, applied, skipped } = await applyModifyChangesToIfc(buf, changes);
       downloadModifiedIfc(data, primaryName);
       if (skipped > 0) {
         window.alert(`Đã xuất file IFC (${applied} thay đổi áp dụng, ${skipped} đối tượng không khớp được GlobalId/Handle).`);
       }
     } catch (e) {
+      console.error('[SaveIFC]', e);
       window.alert(`Không xuất được file IFC: ${errorMessage(e)}`);
     } finally {
       setSavingIfc(false);
@@ -634,24 +638,30 @@ export default function App() {
 
   const closeModifyAndReset = () => {
     viewerRef.current?.clearModifyChanges?.();
-    clearIfcCache().catch(() => {});
+    clearIfcCache().catch(() => { });
     setModifyNav(null);
     setNavCommand(is2D ? 'pan' : 'orbit');
-    setConfirmCloseModify(false);
+    setModifyConfirm(null);
   };
 
   const requestCloseModify = () => {
     if (modifyState?.hasEdits) {
-      setConfirmCloseModify(true);
+      setModifyConfirm('close');
     } else {
       closeModifyAndReset();
+    }
+  };
+
+  const requestClearModify = () => {
+    if (modifyState?.hasEdits) {
+      setModifyConfirm('clear');
     }
   };
 
   useEffect(() => {
     if (navCommand !== 'modify') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (confirmCloseModify) return;
+      if (modifyConfirm !== null) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Escape') {
@@ -673,7 +683,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navCommand, is2D, confirmCloseModify, modifyState?.hasEdits]);
+  }, [navCommand, is2D, modifyConfirm, modifyState?.hasEdits]);
 
   const activeNavForViewer = navCommand === 'markup' ? (markupTool === 'pan' ? 'pan' : 'orbit') : navCommand;
 
@@ -702,369 +712,370 @@ export default function App() {
       <main className={`viewer-workspace${activeTab && !compareMode ? ' has-dock' : ''}`}>
         {!compareMode && (
           <>
-        {/* Mobile backdrop for side drawer */}
-        {!isDesktop && activeTab && (
-          <div
-            className="drawer-mobile-backdrop"
-            onClick={() => setActiveTab(null)}
-            aria-label="Đóng bảng menu"
-          />
-        )}
+            {/* Mobile backdrop for side drawer */}
+            {!isDesktop && activeTab && (
+              <div
+                className="drawer-mobile-backdrop"
+                onClick={() => setActiveTab(null)}
+                aria-label="Đóng bảng menu"
+              />
+            )}
 
-        {/* Autodesk Left Docked Side Drawer */}
-        {(isDesktop || activeTab === 'views') && (
-          <ViewsPanel
-            onClose={isDesktop ? undefined : () => setActiveTab(null)}
-            samples={SAMPLES}
-            sampleStatus={sampleStatus}
-            sampleInfo={sampleInfo}
-            activeSample={source}
-            onSelectSample={openSample}
-            samplesLoading={filesLoading}
-            samplesError={filesError}
-            onReloadSamples={() => reloadFiles()}
-            onConvertSample={convertSample}
-            onDownloadSample={downloadSample}
-            onDeleteSample={name => deleteSampleRef.current(name)}
-            onOpenFile={openFile}
-            onUploadFiles={uploadFiles}
-            uploadAccept={uploadAccept}
-            uploads={uploads}
-            onDismissUpload={dismissUpload}
-            downloads={downloads}
-            onDismissDownload={dismissDownload}
-            currentModelName={primaryLayer?.name || source || undefined}
-          />
-        )}
+            {/* Autodesk Left Docked Side Drawer */}
+            {(isDesktop || activeTab === 'views') && (
+              <ViewsPanel
+                onClose={isDesktop ? undefined : () => setActiveTab(null)}
+                samples={SAMPLES}
+                sampleStatus={sampleStatus}
+                sampleInfo={sampleInfo}
+                activeSample={source}
+                onSelectSample={openSample}
+                samplesLoading={filesLoading}
+                samplesError={filesError}
+                onReloadSamples={() => reloadFiles()}
+                onConvertSample={convertSample}
+                onDownloadSample={downloadSample}
+                onDeleteSample={name => deleteSampleRef.current(name)}
+                onOpenFile={openFile}
+                onUploadFiles={uploadFiles}
+                uploadAccept={uploadAccept}
+                uploads={uploads}
+                onDismissUpload={dismissUpload}
+                downloads={downloads}
+                onDismissDownload={dismissDownload}
+                currentModelName={primaryLayer?.name || source || undefined}
+              />
+            )}
 
           </>
         )}
 
         <div className="viewer-stage">
-        {compareMode ? (
-          <CompareWorkspace
-            samples={READY_SAMPLES}
-            fetchSample={fetchSample}
-            initialModelA={
-              primaryLayer?.data && primaryLayer?.summary
-                ? {
+          {compareMode ? (
+            <CompareWorkspace
+              samples={READY_SAMPLES}
+              fetchSample={fetchSample}
+              initialModelA={
+                primaryLayer?.data && primaryLayer?.summary
+                  ? {
                     name: primaryLayer.name,
                     data: primaryLayer.data,
                     summary: primaryLayer.summary,
                     size: primaryLayer.size,
                   }
-                : null
-            }
-            viewOptions={options}
-            onExit={() => setCompareMode(false)}
-          />
-        ) : (
-        <>
-        {/* Core Three.js WebGL Canvas with Integrated CubeNavigator */}
-        <Viewer
-          ref={viewerRef}
-          layers={viewLayers}
-          highlightKey={highlightKey}
-          edges={options.edges}
-          light={options.light}
-          contrast={options.contrast}
-          navCommand={activeNavForViewer}
-          firstPerson={firstPerson}
-          sectionType={sectionType}
-          explode={explode}
-          hideCube={is2D}
-          showFps={options.showFps}
-          showAxes={options.showAxes}
-          cubePosition={cubePosition}
-          fpsPosition={options.fpsPosition}
-          axesPosition={options.axesPosition}
-          selectionStyle={options.selectionStyle}
-          measureUnit={measureUnit}
-          measurePrecision={measurePrecision}
-          onLayerSize={onLayerSize}
-          onSelect={setSelection}
-          onHiddenChange={setHasHidden}
-          onMeasureStateChange={setMeasureState}
-          onModifyStateChange={setModifyState}
-        />
-
-        {ifcNotice && <div className="modify-ifc-toast">{ifcNotice}</div>}
-
-        <LoadingOverlay layers={panelLayers} view={loadingView} />
-
-        {hasModel && (
-          <ViewerPanelBar
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
-            hasServerModel={!!target}
-          />
-        )}
-
-        <MarkupOverlay
-          active={navCommand === 'markup'}
-          tool={markupTool}
-          style={markupStyle}
-          items={markups}
-          selectedId={selectedMarkupId}
-          onSelectId={setSelectedMarkupId}
-          onAddItem={item => setMarkups(prev => [...prev, item])}
-          onUpdateItem={(id, updater) => setMarkups(prev => prev.map(m => (m.id === id ? updater(m) : m)))}
-        />
-
-        {/* Unhide all button when items are hidden */}
-        {hasHidden && (
-          <button
-            className="autodesk-unhide-all-btn"
-            onClick={() => viewerRef.current?.showAll()}
-            title="Hiển thị lại toàn bộ đối tượng (Shift+H)"
-          >
-            Hiển thị tất cả
-          </button>
-        )}
-
-        {/* Floating Selection HUD */}
-        {selection && (
-          <SelectionHUD
-            selection={selection}
-            fillColor={fillColor}
-            onFillColorChange={setFillColor}
-            onFill={hex => viewerRef.current?.fillSelected?.(parseInt(hex.slice(1), 16))}
-            onClearColor={() => viewerRef.current?.clearSelectedColor?.()}
-            onHide={() => viewerRef.current?.hideSelected()}
-            onIsolate={() => viewerRef.current?.isolateSelected()}
-            onOpenProperties={() => setActiveTab('properties')}
-            onClear={() => viewerRef.current?.clearSelection()}
-          />
-        )}
-
-        {!hasModel && (
-          <EmptyState
-            isDesktop={isDesktop}
-            filesLoading={filesLoading}
-            filesError={filesError}
-            fileCount={READY_SAMPLES.length}
-            loadError={lastLoadError && lastLoadError.status.state === 'error' ? lastLoadError.status.message : null}
-            onReloadFiles={() => reloadFiles()}
-            onOpenFile={openFile}
-            onShowModelList={() => setActiveTab('views')}
-          />
-        )}
-
-        {/* Autodesk Bottom Toolbar / Markup Toolbar / Modify Toolbar (ẩn khi chưa có mô hình) */}
-        {hasModel && (navCommand === 'markup' ? (
-          <MarkupToolbar
-            is2D={is2D}
-            tool={markupTool}
-            style={markupStyle}
-            hasSelection={!!selectedMarkupId}
-            hasItems={markups.length > 0}
-            onSelectTool={setMarkupTool}
-            onStyleChange={patchStyle => {
-              setMarkupStyle(prev => ({ ...prev, ...patchStyle }));
-              if (selectedMarkupId) {
-                setMarkups(prev => prev.map(m => (m.id === selectedMarkupId ? { ...m, style: { ...m.style, ...patchStyle } } : m)));
+                  : null
               }
-            }}
-            onAddImage={(src, aspect) => {
-              const h = 0.24;
-              const w = Math.min(0.45, Math.max(0.08, h * aspect * (window.innerHeight / Math.max(1, window.innerWidth))));
-              const item: MarkupItem = {
-                id: `mk-${Date.now().toString(36)}`,
-                kind: 'image',
-                style: { ...markupStyle },
-                start: { x: 0.5 - w / 2, y: 0.5 - h / 2 },
-                end: { x: 0.5 + w / 2, y: 0.5 + h / 2 },
-                src,
-              };
-              setMarkups(prev => [...prev, item]);
-              setSelectedMarkupId(item.id);
-              setMarkupTool('select');
-            }}
-            onDeleteSelected={() => {
-              if (!selectedMarkupId) return;
-              setMarkups(prev => prev.filter(m => m.id !== selectedMarkupId));
-              setSelectedMarkupId(null);
-            }}
-            onClearAll={() => {
-              setMarkups([]);
-              setSelectedMarkupId(null);
-            }}
-            onSaveViewpoint={handleSaveViewpoint}
-            onClose={() => {
-              setSelectedMarkupId(null);
-              setNavCommand(is2D ? 'pan' : 'orbit');
-            }}
-          />
-        ) : navCommand === 'modify' && !is2D ? (
-          <ModifyToolbar
-            state={modifyState}
-            nav={modifyNav}
-            onNavChange={n => { setModifyNav(n); viewerRef.current?.setModifyNav?.(n); }}
-            onModeChange={m => viewerRef.current?.setModifyMode?.(m)}
-            onPositionChange={(x, y, z) => viewerRef.current?.setModifyPosition?.(x, y, z)}
-            onRotationChange={(rx, ry, rz) => viewerRef.current?.setModifyRotation?.(rx, ry, rz)}
-            onScaleChange={(sx, sy, sz) => viewerRef.current?.setModifyScale?.(sx, sy, sz)}
-            onDuplicate={() => viewerRef.current?.duplicateSelected?.()}
-            onDelete={() => viewerRef.current?.deleteSelectedEntities?.()}
-            onUndo={() => viewerRef.current?.modifyUndo?.()}
-            onRedo={() => viewerRef.current?.modifyRedo?.()}
-            canSaveIfc={isIfcModel}
-            ifcCacheState={ifcCacheState}
-            savingIfc={savingIfc}
-            onSaveIfc={handleSaveIfc}
-            onClose={requestCloseModify}
-          />
-        ) : (
-          <BottomToolbar
-            navCommand={navCommand}
-            firstPerson={firstPerson}
-            onToggleFirstPerson={() => setFirstPerson(v => !v)}
-            onExitFirstPerson={() => setFirstPerson(false)}
-            onSelectCommand={cmd => {
-              if (cmd === 'markup') {
-                setFirstPerson(false);
-                setMarkupTool('pen');
-              }
-              setNavCommand(cmd);
-            }}
-            onHome={handleHome}
-            onFit={handleFit}
-            onZoomSelection={handleZoomSelection}
-            hasSelection={!!selection}
-            sectionType={sectionType}
-            onSelectSectionType={setSectionType}
-            explode={explode}
-            onExplodeChange={setExplode}
-            is2D={is2D}
-            measureUnit={measureUnit}
-            onMeasureUnitChange={setMeasureUnit}
-            measurePrecision={measurePrecision}
-            onMeasurePrecisionChange={setMeasurePrecision}
-            measureState={measureState}
-            onFinishMeasure={() => viewerRef.current?.finishMeasure?.()}
-            onDeleteSelectedMeasure={() => viewerRef.current?.deleteSelectedMeasure?.()}
-            onClearAllMeasures={() => viewerRef.current?.clearAllMeasures?.()}
-            onSaveViewpoint={handleSaveViewpoint}
-            onSelectOrientation={dir => {
-              setFirstPerson(false);
-              viewerRef.current?.setOrientation?.(dir);
-            }}
-          />
-        ))}
-        </>
-        )}
+              viewOptions={options}
+              onExit={() => setCompareMode(false)}
+            />
+          ) : (
+            <>
+              {/* Core Three.js WebGL Canvas with Integrated CubeNavigator */}
+              <Viewer
+                ref={viewerRef}
+                layers={viewLayers}
+                highlightKey={highlightKey}
+                edges={options.edges}
+                light={options.light}
+                contrast={options.contrast}
+                navCommand={activeNavForViewer}
+                firstPerson={firstPerson}
+                sectionType={sectionType}
+                explode={explode}
+                hideCube={is2D}
+                showFps={options.showFps}
+                showAxes={options.showAxes}
+                cubePosition={cubePosition}
+                fpsPosition={options.fpsPosition}
+                axesPosition={options.axesPosition}
+                selectionStyle={options.selectionStyle}
+                measureUnit={measureUnit}
+                measurePrecision={measurePrecision}
+                onLayerSize={onLayerSize}
+                onSelect={setSelection}
+                onHiddenChange={setHasHidden}
+                onMeasureStateChange={setMeasureState}
+                onModifyStateChange={setModifyState}
+              />
+
+              {ifcNotice && <div className="modify-ifc-toast">{ifcNotice}</div>}
+
+              <LoadingOverlay layers={panelLayers} view={loadingView} />
+
+              {hasModel && (
+                <ViewerPanelBar
+                  activeTab={activeTab}
+                  onSelectTab={setActiveTab}
+                  hasServerModel={!!target}
+                />
+              )}
+
+              <MarkupOverlay
+                active={navCommand === 'markup'}
+                tool={markupTool}
+                style={markupStyle}
+                items={markups}
+                selectedId={selectedMarkupId}
+                onSelectId={setSelectedMarkupId}
+                onAddItem={item => setMarkups(prev => [...prev, item])}
+                onUpdateItem={(id, updater) => setMarkups(prev => prev.map(m => (m.id === id ? updater(m) : m)))}
+              />
+
+              {/* Unhide all button when items are hidden */}
+              {hasHidden && (
+                <button
+                  className="autodesk-unhide-all-btn"
+                  onClick={() => viewerRef.current?.showAll()}
+                  title="Hiển thị lại toàn bộ đối tượng (Shift+H)"
+                >
+                  Hiển thị tất cả
+                </button>
+              )}
+
+              {/* Floating Selection HUD */}
+              {selection && (
+                <SelectionHUD
+                  selection={selection}
+                  fillColor={fillColor}
+                  onFillColorChange={setFillColor}
+                  onFill={hex => viewerRef.current?.fillSelected?.(parseInt(hex.slice(1), 16))}
+                  onClearColor={() => viewerRef.current?.clearSelectedColor?.()}
+                  onHide={() => viewerRef.current?.hideSelected()}
+                  onIsolate={() => viewerRef.current?.isolateSelected()}
+                  onOpenProperties={() => setActiveTab('properties')}
+                  onClear={() => viewerRef.current?.clearSelection()}
+                />
+              )}
+
+              {!hasModel && (
+                <EmptyState
+                  isDesktop={isDesktop}
+                  filesLoading={filesLoading}
+                  filesError={filesError}
+                  fileCount={READY_SAMPLES.length}
+                  loadError={lastLoadError && lastLoadError.status.state === 'error' ? lastLoadError.status.message : null}
+                  onReloadFiles={() => reloadFiles()}
+                  onOpenFile={openFile}
+                  onShowModelList={() => setActiveTab('views')}
+                />
+              )}
+
+              {/* Autodesk Bottom Toolbar / Markup Toolbar / Modify Toolbar (ẩn khi chưa có mô hình) */}
+              {hasModel && (navCommand === 'markup' ? (
+                <MarkupToolbar
+                  is2D={is2D}
+                  tool={markupTool}
+                  style={markupStyle}
+                  hasSelection={!!selectedMarkupId}
+                  hasItems={markups.length > 0}
+                  onSelectTool={setMarkupTool}
+                  onStyleChange={patchStyle => {
+                    setMarkupStyle(prev => ({ ...prev, ...patchStyle }));
+                    if (selectedMarkupId) {
+                      setMarkups(prev => prev.map(m => (m.id === selectedMarkupId ? { ...m, style: { ...m.style, ...patchStyle } } : m)));
+                    }
+                  }}
+                  onAddImage={(src, aspect) => {
+                    const h = 0.24;
+                    const w = Math.min(0.45, Math.max(0.08, h * aspect * (window.innerHeight / Math.max(1, window.innerWidth))));
+                    const item: MarkupItem = {
+                      id: `mk-${Date.now().toString(36)}`,
+                      kind: 'image',
+                      style: { ...markupStyle },
+                      start: { x: 0.5 - w / 2, y: 0.5 - h / 2 },
+                      end: { x: 0.5 + w / 2, y: 0.5 + h / 2 },
+                      src,
+                    };
+                    setMarkups(prev => [...prev, item]);
+                    setSelectedMarkupId(item.id);
+                    setMarkupTool('select');
+                  }}
+                  onDeleteSelected={() => {
+                    if (!selectedMarkupId) return;
+                    setMarkups(prev => prev.filter(m => m.id !== selectedMarkupId));
+                    setSelectedMarkupId(null);
+                  }}
+                  onClearAll={() => {
+                    setMarkups([]);
+                    setSelectedMarkupId(null);
+                  }}
+                  onSaveViewpoint={handleSaveViewpoint}
+                  onClose={() => {
+                    setSelectedMarkupId(null);
+                    setNavCommand(is2D ? 'pan' : 'orbit');
+                  }}
+                />
+              ) : navCommand === 'modify' && !is2D ? (
+                <ModifyToolbar
+                  state={modifyState}
+                  nav={modifyNav}
+                  onNavChange={n => { setModifyNav(n); viewerRef.current?.setModifyNav?.(n); }}
+                  onModeChange={m => viewerRef.current?.setModifyMode?.(m)}
+                  onPositionChange={(x, y, z) => viewerRef.current?.setModifyPosition?.(x, y, z)}
+                  onRotationChange={(rx, ry, rz) => viewerRef.current?.setModifyRotation?.(rx, ry, rz)}
+                  onScaleChange={(sx, sy, sz) => viewerRef.current?.setModifyScale?.(sx, sy, sz)}
+                  onDuplicate={() => viewerRef.current?.duplicateSelected?.()}
+                  onDelete={() => viewerRef.current?.deleteSelectedEntities?.()}
+                  onUndo={() => viewerRef.current?.modifyUndo?.()}
+                  onRedo={() => viewerRef.current?.modifyRedo?.()}
+                  onClearAll={requestClearModify}
+                  canSaveIfc={isIfcModel}
+                  ifcCacheState={ifcCacheState}
+                  savingIfc={savingIfc}
+                  onSaveIfc={handleSaveIfc}
+                  onClose={requestCloseModify}
+                />
+              ) : (
+                <BottomToolbar
+                  navCommand={navCommand}
+                  firstPerson={firstPerson}
+                  onToggleFirstPerson={() => setFirstPerson(v => !v)}
+                  onExitFirstPerson={() => setFirstPerson(false)}
+                  onSelectCommand={cmd => {
+                    if (cmd === 'markup') {
+                      setFirstPerson(false);
+                      setMarkupTool('pen');
+                    }
+                    setNavCommand(cmd);
+                  }}
+                  onHome={handleHome}
+                  onFit={handleFit}
+                  onZoomSelection={handleZoomSelection}
+                  hasSelection={!!selection}
+                  sectionType={sectionType}
+                  onSelectSectionType={setSectionType}
+                  explode={explode}
+                  onExplodeChange={setExplode}
+                  is2D={is2D}
+                  measureUnit={measureUnit}
+                  onMeasureUnitChange={setMeasureUnit}
+                  measurePrecision={measurePrecision}
+                  onMeasurePrecisionChange={setMeasurePrecision}
+                  measureState={measureState}
+                  onFinishMeasure={() => viewerRef.current?.finishMeasure?.()}
+                  onDeleteSelectedMeasure={() => viewerRef.current?.deleteSelectedMeasure?.()}
+                  onClearAllMeasures={() => viewerRef.current?.clearAllMeasures?.()}
+                  onSaveViewpoint={handleSaveViewpoint}
+                  onSelectOrientation={dir => {
+                    setFirstPerson(false);
+                    viewerRef.current?.setOrientation?.(dir);
+                  }}
+                />
+              ))}
+            </>
+          )}
         </div>
         {!compareMode && (
           <>
-        {activeTab === 'sheets' && target && (
-          <SidePanelContainer activeTab="sheets" onClose={() => setActiveTab(null)}>
-            <SheetsPanel
-              fileName={source ?? primaryLayer?.name ?? ''}
-              versions={activeFile?.versions ?? []}
-              activeVersionFileId={target.versionFileId}
-              models={modelList}
-              modelsError={models?.versionFileId === target.versionFileId ? models.error : undefined}
-              activeModelId={activeModelId}
-              onSelectVersion={selectVersion}
-              onSelectModel={selectModel}
-            onDownloadVersion={(vid, label) => {
-              if (!target) return;
-              startDownloadVsfx(`ver:${vid}`, vid, `${(source ?? 'model').replace(/\.[^./\\]+$/, '')} - ${label}`);
-            }}
-            onDownloadModel={(mid, label) => {
-              if (!target) return;
-              startDownloadVsfx(`model:${target.versionFileId}:${mid}`, target.versionFileId, `${(source ?? 'model').replace(/\.[^./\\]+$/, '')} - ${label}`, mid);
-            }}
-            downloads={downloads}
-            onDismissDownload={dismissDownload}
-            />
-          </SidePanelContainer>
-        )}
+            {activeTab === 'sheets' && target && (
+              <SidePanelContainer activeTab="sheets" onClose={() => setActiveTab(null)}>
+                <SheetsPanel
+                  fileName={source ?? primaryLayer?.name ?? ''}
+                  versions={activeFile?.versions ?? []}
+                  activeVersionFileId={target.versionFileId}
+                  models={modelList}
+                  modelsError={models?.versionFileId === target.versionFileId ? models.error : undefined}
+                  activeModelId={activeModelId}
+                  onSelectVersion={selectVersion}
+                  onSelectModel={selectModel}
+                  onDownloadVersion={(vid, label) => {
+                    if (!target) return;
+                    startDownloadVsfx(`ver:${vid}`, vid, `${(source ?? 'model').replace(/\.[^./\\]+$/, '')} - ${label}`);
+                  }}
+                  onDownloadModel={(mid, label) => {
+                    if (!target) return;
+                    startDownloadVsfx(`model:${target.versionFileId}:${mid}`, target.versionFileId, `${(source ?? 'model').replace(/\.[^./\\]+$/, '')} - ${label}`, mid);
+                  }}
+                  downloads={downloads}
+                  onDismissDownload={dismissDownload}
+                />
+              </SidePanelContainer>
+            )}
 
-        {activeTab === 'viewpoints' && (
-          <SidePanelContainer activeTab="viewpoints" onClose={() => setActiveTab(null)}>
-            <ViewpointsPanel
-              fileId={primaryFileId}
-              modelName={primaryName ?? undefined}
-              viewpoints={viewpoints}
-              loading={viewpointsLoading}
-              error={viewpointsError}
-              onSelect={vp => {
-                const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
-                viewerRef.current?.applyViewpoint?.(vp, primaryLayer?.summary?.unitMM);
-                setFirstPerson(isPersp);
-                setSelectedMarkupId(null);
-                setMarkups(vp.viewer_state?.markups ?? []);
-                if (vp.viewer_state) {
-                  setSectionType(vp.viewer_state.section?.type ?? null);
-                  setExplode(vp.viewer_state.explode ?? 0);
-                } else {
-                  setSectionType(null);
-                }
-              }}
-              onSave={handleSaveViewpoint}
-              onDelete={guid => setViewpoints(prev => prev.filter(v => v.guid !== guid))}
-            />
-          </SidePanelContainer>
-        )}
+            {activeTab === 'viewpoints' && (
+              <SidePanelContainer activeTab="viewpoints" onClose={() => setActiveTab(null)}>
+                <ViewpointsPanel
+                  fileId={primaryFileId}
+                  modelName={primaryName ?? undefined}
+                  viewpoints={viewpoints}
+                  loading={viewpointsLoading}
+                  error={viewpointsError}
+                  onSelect={vp => {
+                    const isPersp = !!vp.perspective_camera && !vp.orthogonal_camera;
+                    viewerRef.current?.applyViewpoint?.(vp, primaryLayer?.summary?.unitMM);
+                    setFirstPerson(isPersp);
+                    setSelectedMarkupId(null);
+                    setMarkups(vp.viewer_state?.markups ?? []);
+                    if (vp.viewer_state) {
+                      setSectionType(vp.viewer_state.section?.type ?? null);
+                      setExplode(vp.viewer_state.explode ?? 0);
+                    } else {
+                      setSectionType(null);
+                    }
+                  }}
+                  onSave={handleSaveViewpoint}
+                  onDelete={guid => setViewpoints(prev => prev.filter(v => v.guid !== guid))}
+                />
+              </SidePanelContainer>
+            )}
 
-        {activeTab === 'overlay' && (
-          <SidePanelContainer activeTab="overlay" onClose={() => setActiveTab(null)}>
-            <OverlayPanel
-              layers={panelLayers}
-              highlightKey={highlightKey}
-              onHighlight={highlightLayer}
-              onToggleVisible={toggleLayerVisible}
-              onRemove={removeLayer}
-              samples={READY_SAMPLES}
-              onAddSample={addSample}
-              onAddFile={addFile}
-            />
-          </SidePanelContainer>
-        )}
+            {activeTab === 'overlay' && (
+              <SidePanelContainer activeTab="overlay" onClose={() => setActiveTab(null)}>
+                <OverlayPanel
+                  layers={panelLayers}
+                  highlightKey={highlightKey}
+                  onHighlight={highlightLayer}
+                  onToggleVisible={toggleLayerVisible}
+                  onRemove={removeLayer}
+                  samples={READY_SAMPLES}
+                  onAddSample={addSample}
+                  onAddFile={addFile}
+                />
+              </SidePanelContainer>
+            )}
 
-        {activeTab === 'modelBrowser' && (
-          <SidePanelContainer activeTab="modelBrowser" onClose={() => setActiveTab(null)}>
-            <ModelTreePanel
-              layers={panelLayers}
-              activeLayerKey={activeTreeLayerKey ?? primaryLayer?.key ?? null}
-              onSelectLayer={setActiveTreeLayerKey}
-              meshDataMap={meshDataMap}
-              selectedEntityId={selection?.id ?? null}
-              onSelectEntity={handleSelectEntityFromTree}
-            />
-          </SidePanelContainer>
-        )}
+            {activeTab === 'modelBrowser' && (
+              <SidePanelContainer activeTab="modelBrowser" onClose={() => setActiveTab(null)}>
+                <ModelTreePanel
+                  layers={panelLayers}
+                  activeLayerKey={activeTreeLayerKey ?? primaryLayer?.key ?? null}
+                  onSelectLayer={setActiveTreeLayerKey}
+                  meshDataMap={meshDataMap}
+                  selectedEntityId={selection?.id ?? null}
+                  onSelectEntity={handleSelectEntityFromTree}
+                />
+              </SidePanelContainer>
+            )}
 
-        {activeTab === 'properties' && (
-          <SidePanelContainer activeTab="properties" onClose={() => setActiveTab(null)}>
-            <PropertiesPanel
-              selection={selection}
-              fileId={selectionFileId}
-              activeLayer={primaryLayer}
-              fillColor={fillColor}
-              onFillColorChange={setFillColor}
-              onFillSelected={hex => viewerRef.current?.fillSelected?.(parseInt(hex.slice(1), 16))}
-              onClearSelectedColor={() => viewerRef.current?.clearSelectedColor?.()}
-              onHideSelected={() => viewerRef.current?.hideSelected()}
-              onIsolateSelected={() => viewerRef.current?.isolateSelected()}
-              onClearSelection={() => viewerRef.current?.clearSelection()}
-            />
-          </SidePanelContainer>
-        )}
+            {activeTab === 'properties' && (
+              <SidePanelContainer activeTab="properties" onClose={() => setActiveTab(null)}>
+                <PropertiesPanel
+                  selection={selection}
+                  fileId={selectionFileId}
+                  activeLayer={primaryLayer}
+                  fillColor={fillColor}
+                  onFillColorChange={setFillColor}
+                  onFillSelected={hex => viewerRef.current?.fillSelected?.(parseInt(hex.slice(1), 16))}
+                  onClearSelectedColor={() => viewerRef.current?.clearSelectedColor?.()}
+                  onHideSelected={() => viewerRef.current?.hideSelected()}
+                  onIsolateSelected={() => viewerRef.current?.isolateSelected()}
+                  onClearSelection={() => viewerRef.current?.clearSelection()}
+                />
+              </SidePanelContainer>
+            )}
 
-        {activeTab === 'settings' && (
-          <SidePanelContainer activeTab="settings" onClose={() => setActiveTab(null)}>
-            <SettingsPanel
-              options={options}
-              onOptionsChange={setOptions}
-              measureUnit={measureUnit}
-              onMeasureUnitChange={setMeasureUnit}
-              measurePrecision={measurePrecision}
-              onMeasurePrecisionChange={setMeasurePrecision}
-            />
-          </SidePanelContainer>
-        )}
+            {activeTab === 'settings' && (
+              <SidePanelContainer activeTab="settings" onClose={() => setActiveTab(null)}>
+                <SettingsPanel
+                  options={options}
+                  onOptionsChange={setOptions}
+                  measureUnit={measureUnit}
+                  onMeasureUnitChange={setMeasureUnit}
+                  measurePrecision={measurePrecision}
+                  onMeasurePrecisionChange={setMeasurePrecision}
+                />
+              </SidePanelContainer>
+            )}
           </>
         )}
       </main>
@@ -1083,17 +1094,24 @@ export default function App() {
       {/* Help Modal */}
       <HelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
 
-      {/* Confirm Close Modify Modal */}
+      {/* Confirm Close / Clear Modify Modal */}
       <ConfirmModal
-        isOpen={confirmCloseModify}
-        title="Thoát chế độ Modify?"
+        isOpen={modifyConfirm !== null}
+        title={modifyConfirm === 'clear' ? 'Xoá toàn bộ chỉnh sửa?' : 'Thoát chế độ Modify?'}
         message="Mọi chỉnh sửa (di chuyển, xoay, tỉ lệ, nhân bản, xoá) sẽ bị hoàn tác về mô hình gốc ban đầu."
-        confirmLabel="Hoàn tác & Thoát"
+        confirmLabel={modifyConfirm === 'clear' ? 'Xoá tất cả' : 'Hoàn tác & Thoát'}
         cancelLabel="Tiếp tục chỉnh sửa"
         danger
         instant
-        onConfirm={closeModifyAndReset}
-        onCancel={() => setConfirmCloseModify(false)}
+        onConfirm={() => {
+          if (modifyConfirm === 'clear') {
+            viewerRef.current?.clearModifyChanges?.();
+            setModifyConfirm(null);
+          } else {
+            closeModifyAndReset();
+          }
+        }}
+        onCancel={() => setModifyConfirm(null)}
       />
     </div>
   );

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { ModifyMode, ModifyState } from 'vsfx-viewer';
-import { CloseIcon, DownloadIcon, DuplicateIcon, MoveIcon, OrbitIcon, PanIcon, RedoIcon, RotateIcon, SaveIcon, ScaleIcon, TrashIcon, UndoIcon, ZoomIcon } from '../ui/Icons';
+import { CloseIcon, DownloadIcon, DuplicateIcon, MarkupClearIcon, MoveIcon, OrbitIcon, PanIcon, RedoIcon, RotateIcon, SaveIcon, ScaleIcon, TrashIcon, UndoIcon, ZoomIcon } from '../ui/Icons';
 
 export type ModifyNav = 'orbit' | 'pan' | 'zoom' | null;
 
@@ -22,6 +22,7 @@ interface ModifyToolbarProps {
   onDelete: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  onClearAll: () => void;
   canSaveIfc?: boolean;
   ifcCacheState?: IfcCacheStatus;
   savingIfc?: boolean;
@@ -75,6 +76,7 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
   onDelete,
   onUndo,
   onRedo,
+  onClearAll,
   canSaveIfc = false,
   ifcCacheState,
   savingIfc = false,
@@ -86,6 +88,7 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
   const disabled = count === 0;
   const canUndo = !!state?.canUndo;
   const canRedo = !!state?.canRedo;
+  const hasEdits = !!state?.hasEdits;
   const ifcReady = ifcCacheState?.status === 'ready';
   const canSave = canSaveIfc && ifcReady && !!state?.hasEdits && !savingIfc;
   const pct = Math.round((ifcCacheState?.progress ?? 0) * 100);
@@ -106,17 +109,19 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
 
   return (
     <div className="autodesk-bottom-bar-wrapper">
-      {/* Thanh thông số toạ độ / góc xoay / tỉ lệ */}
-      <div className="section-sub-toolbar modify-sub-toolbar">
-        <div className={`modify-fields${disabled ? ' disabled' : ''}`}>
-          {AXES.map((axis, i) => (
-            <NumField key={`${mode}-${axis}`} axis={axis} value={v[i]} step={step} digits={digits} disabled={disabled} onCommit={val => commit(i, val)} />
-          ))}
-          <span className="modify-unit">{unit}</span>
-        </div>
+      {/* Thanh thông số toạ độ / góc xoay / tỉ lệ (chỉ hiện khi đang ở Move/Rotate/Scale và có đối tượng được chọn) */}
+      {nav === null && count > 0 && (
+        <div className="section-sub-toolbar modify-sub-toolbar">
+          <div className={`modify-fields${disabled ? ' disabled' : ''}`}>
+            {AXES.map((axis, i) => (
+              <NumField key={`${mode}-${axis}`} axis={axis} value={v[i]} step={step} digits={digits} disabled={disabled} onCommit={val => commit(i, val)} />
+            ))}
+            <span className="modify-unit">{unit}</span>
+          </div>
 
-        {count > 0 && <span className="modify-count">{count} đối tượng</span>}
-      </div>
+          <span className="modify-count">{count} đối tượng</span>
+        </div>
+      )}
 
       {/* Thanh dock chính của chế độ Modify (giống MarkupToolbar) */}
       <div className="dock-groups-row">
@@ -233,6 +238,18 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
           >
             <RedoIcon size={20} />
             <span className="cmd-label">Redo</span>
+          </button>
+
+          <button
+            type="button"
+            className="tool-cmd-btn"
+            disabled={!hasEdits}
+            onClick={onClearAll}
+            style={{ opacity: hasEdits ? 1 : 0.4 }}
+            title="Xoá toàn bộ chỉnh sửa về mô hình gốc"
+          >
+            <MarkupClearIcon size={20} />
+            <span className="cmd-label">Clear</span>
           </button>
         </div>
 

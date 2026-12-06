@@ -22,8 +22,12 @@ export interface ModifyChange {
   handle: string;
   sourceHandle: string;
   name: string;
-  /** Ma trận biến đổi delta 4×4 (column-major, hệ Three.js Y-up, mét) so với vị trí gốc ban đầu. */
+  /** Ma trận biến đổi delta 4×4 (column-major, hệ Three.js Z-up, mét) so với vị trí gốc ban đầu (chỉ gồm tịnh tiến + xoay). */
   matrix?: number[];
+  /** Tỷ lệ Scale [sx, sy, sz] theo hệ local của đối tượng quanh `initCenter` (chỉ có khi khác [1, 1, 1]). */
+  scale?: [number, number, number];
+  /** Tâm ban đầu [x, y, z] của đối tượng trong không gian world (mét) để làm gốc Scale. */
+  initCenter?: [number, number, number];
 }
 
 export interface ModifyState {

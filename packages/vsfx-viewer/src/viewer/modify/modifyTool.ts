@@ -12,6 +12,7 @@ export interface ModifiedItem {
   handle: string;
   sourceHandle: string;
   group: THREE.Group;
+  initPos: THREE.Vector3;
   meshes: THREE.Mesh[];
   highlights: THREE.Object3D[];
 }
@@ -377,6 +378,7 @@ export function createModifyTool(
       handle: l.model.entityHandles[entityId] || `#${entityId}`,
       sourceHandle: l.model.entityHandles[entityId] || `#${entityId}`,
       group,
+      initPos: center.clone(),
       meshes,
       highlights: [],
     };
@@ -594,6 +596,7 @@ export function createModifyTool(
       handle: `${baseHandle}-${seq}`,
       sourceHandle: src.sourceHandle,
       group,
+      initPos: src.initPos.clone(),
       meshes,
       highlights: [],
     };
@@ -1109,22 +1112,35 @@ export function createModifyTool(
       const out: ModifyChange[] = [];
       const extractedKeys = new Set<string>();
       const ident = new THREE.Matrix4();
+      const invInit = new THREE.Matrix4();
+      const rigidMat = new THREE.Matrix4();
+      const unitScale = new THREE.Vector3(1, 1, 1);
+      const delta = new THREE.Matrix4();
       for (const it of items.values()) {
         it.group.updateMatrix();
+        invInit.makeTranslation(-it.initPos.x, -it.initPos.y, -it.initPos.z);
+        // IfcLocalPlacement chỉ biểu diễn tịnh tiến + xoay; tách scale ra để không làm lệch Location khi nhân với T(-initPos)
+        rigidMat.compose(it.group.position, it.group.quaternion, unitScale);
+        delta.multiplyMatrices(rigidMat, invInit);
+        const s = it.group.scale;
+        const hasScale = Math.abs(s.x - 1) > 1e-5 || Math.abs(s.y - 1) > 1e-5 || Math.abs(s.z - 1) > 1e-5;
+        const scaleArr: [number, number, number] | undefined = hasScale ? [s.x, s.y, s.z] : undefined;
+        const centerArr: [number, number, number] | undefined = hasScale ? [it.initPos.x, it.initPos.y, it.initPos.z] : undefined;
         if (it.entityId >= 0) {
           extractedKeys.add(`${it.layerKey}:${it.entityId}`);
-          const d = it.group.matrix.elements;
+          const d = delta.elements;
           const id = ident.elements;
           let same = true;
           for (let k = 0; k < 16; k++) if (Math.abs(d[k] - id[k]) > 1e-6) { same = false; break; }
-          if (!same) {
+          if (!same || hasScale) {
             out.push({
               kind: 'transform',
               layerKey: it.layerKey,
               handle: it.handle,
               sourceHandle: it.sourceHandle,
               name: it.name,
-              matrix: it.group.matrix.toArray([] as number[]),
+              matrix: delta.toArray([] as number[]),
+              ...(scaleArr ? { scale: scaleArr, initCenter: centerArr } : {}),
             });
           }
         } else {
@@ -1134,7 +1150,8 @@ export function createModifyTool(
             handle: it.handle,
             sourceHandle: it.sourceHandle,
             name: it.name,
-            matrix: it.group.matrix.toArray([] as number[]),
+            matrix: delta.toArray([] as number[]),
+            ...(scaleArr ? { scale: scaleArr, initCenter: centerArr } : {}),
           });
         }
       }

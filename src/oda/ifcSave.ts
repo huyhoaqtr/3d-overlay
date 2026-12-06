@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as WebIFC from 'web-ifc';
 import type { ModifyChange } from 'vsfx-viewer';
-import { getOdaProperties, toOdaHandle, triggerBlobDownload } from './odaApi';
+import { triggerBlobDownload } from './odaApi';
 
 let apiPromise: Promise<WebIFC.IfcAPI> | null = null;
 
@@ -17,18 +17,9 @@ async function getIfcApi(): Promise<WebIFC.IfcAPI> {
   return apiPromise;
 }
 
-// Hệ toạ độ BIM/IFC (Z-up) -> Three.js (Y-up): X_three = X_ifc, Y_three = Z_ifc, Z_three = -Y_ifc
-const B_IFC_TO_THREE = new THREE.Matrix4().set(
-  1, 0, 0, 0,
-  0, 0, 1, 0,
-  0, -1, 0, 0,
-  0, 0, 0, 1,
-);
-const B_THREE_TO_IFC = B_IFC_TO_THREE.clone().invert();
-
+// Hệ toạ độ của VSFX viewer (c.world) đã là Z-up trùng hệ IFC (chỉ khác đơn vị mét -> đơn vị file IFC)
 function threeMatrixToIfc(mThreeArr: number[], metersToIfc: number): THREE.Matrix4 {
-  const mThree = new THREE.Matrix4().fromArray(mThreeArr);
-  const mIfc = B_THREE_TO_IFC.clone().multiply(mThree).multiply(B_IFC_TO_THREE);
+  const mIfc = new THREE.Matrix4().fromArray(mThreeArr);
   mIfc.elements[12] *= metersToIfc;
   mIfc.elements[13] *= metersToIfc;
   mIfc.elements[14] *= metersToIfc;
@@ -54,6 +45,35 @@ function generateIfcGuid(): string {
   return out.slice(0, 22);
 }
 
+function getLengthUnitToMeters(api: WebIFC.IfcAPI, modelID: number, unitId: number, depth = 0): number | null {
+  if (!unitId || depth > 4) return null;
+  const u = api.GetLine(modelID, unitId);
+  if (!u || u?.UnitType?.value !== 'LENGTHUNIT') return null;
+  if (u?.Name?.value === 'METRE') {
+    const p = u?.Prefix?.value;
+    if (p === 'MILLI') return 0.001;
+    if (p === 'CENTI') return 0.01;
+    if (p === 'DECI') return 0.1;
+    if (p === 'KILO') return 1000;
+    if (p === 'MICRO') return 1e-6;
+    if (p === 'NANO') return 1e-9;
+    return 1;
+  }
+  if (u?.ConversionFactor?.value) {
+    const cf = api.GetLine(modelID, u.ConversionFactor.value);
+    const vc = cf?.ValueComponent;
+    const val = Number(vc?._representationValue ?? vc?.value ?? vc?._internalValue ?? 0);
+    const base = cf?.UnitComponent?.value ? (getLengthUnitToMeters(api, modelID, cf.UnitComponent.value, depth + 1) ?? 1) : 1;
+    if (Number.isFinite(val) && val > 0 && base > 0) return val * base;
+  }
+  const name = String(u?.Name?.value ?? '').toUpperCase();
+  if (name === 'FOOT' || name === 'FEET' || name === 'FT') return 0.3048;
+  if (name === 'INCH' || name === 'INCHES' || name === 'IN') return 0.0254;
+  if (name === 'YARD' || name === 'YARDS' || name === 'YD') return 0.9144;
+  if (name === 'MILE' || name === 'MILES') return 1609.344;
+  return null;
+}
+
 function getMetersToIfcFactor(api: WebIFC.IfcAPI, modelID: number): number {
   try {
     const unitAssignIds = api.GetLineIDsWithType(modelID, WebIFC.IFCUNITASSIGNMENT);
@@ -63,15 +83,8 @@ function getMetersToIfcFactor(api: WebIFC.IfcAPI, modelID: number): number {
       for (const uRef of units) {
         const uid = uRef?.value;
         if (!uid) continue;
-        const u = api.GetLine(modelID, uid);
-        if (u?.UnitType?.value === 'LENGTHUNIT' && u?.Name?.value === 'METRE') {
-          const p = u?.Prefix?.value;
-          if (p === 'MILLI') return 1000;
-          if (p === 'CENTI') return 100;
-          if (p === 'DECI') return 10;
-          if (p === 'KILO') return 0.001;
-          return 1;
-        }
+        const unitToMeters = getLengthUnitToMeters(api, modelID, uid);
+        if (unitToMeters && unitToMeters > 0) return 1 / unitToMeters;
       }
     }
   } catch {
@@ -113,7 +126,12 @@ function getLocalPlacementWorldMatrix(api: WebIFC.IfcAPI, modelID: number, place
   return parentM.multiply(relM);
 }
 
-function createAxis2Placement3DFromMatrix(api: WebIFC.IfcAPI, modelID: number, m: THREE.Matrix4): number {
+function createAxis2Placement3DFromMatrix(
+  api: WebIFC.IfcAPI,
+  modelID: number,
+  m: THREE.Matrix4,
+  allocId: () => number,
+): number {
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   const scale = new THREE.Vector3();
@@ -121,49 +139,192 @@ function createAxis2Placement3DFromMatrix(api: WebIFC.IfcAPI, modelID: number, m
   const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(quat).normalize();
   const zAxis = new THREE.Vector3(0, 0, 1).applyQuaternion(quat).normalize();
 
-  const pt = api.CreateIfcEntity(modelID, WebIFC.IFCCARTESIANPOINT, [
-    { type: 4, value: pos.x, name: 'IFCLENGTHMEASURE' },
-    { type: 4, value: pos.y, name: 'IFCLENGTHMEASURE' },
-    { type: 4, value: pos.z, name: 'IFCLENGTHMEASURE' },
-  ]);
-  api.WriteLine(modelID, pt);
+  const ptId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: ptId,
+    type: WebIFC.IFCCARTESIANPOINT,
+    arguments: [[
+      new WebIFC.IFC4.IfcLengthMeasure(pos.x),
+      new WebIFC.IFC4.IfcLengthMeasure(pos.y),
+      new WebIFC.IFC4.IfcLengthMeasure(pos.z),
+    ]],
+  });
 
-  const dirZ = api.CreateIfcEntity(modelID, WebIFC.IFCDIRECTION, [
-    { type: 4, value: zAxis.x, name: 'IFCREAL' },
-    { type: 4, value: zAxis.y, name: 'IFCREAL' },
-    { type: 4, value: zAxis.z, name: 'IFCREAL' },
-  ]);
-  api.WriteLine(modelID, dirZ);
+  const dzId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: dzId,
+    type: WebIFC.IFCDIRECTION,
+    arguments: [[
+      new WebIFC.IFC4.IfcReal(zAxis.x),
+      new WebIFC.IFC4.IfcReal(zAxis.y),
+      new WebIFC.IFC4.IfcReal(zAxis.z),
+    ]],
+  });
 
-  const dirX = api.CreateIfcEntity(modelID, WebIFC.IFCDIRECTION, [
-    { type: 4, value: xAxis.x, name: 'IFCREAL' },
-    { type: 4, value: xAxis.y, name: 'IFCREAL' },
-    { type: 4, value: xAxis.z, name: 'IFCREAL' },
-  ]);
-  api.WriteLine(modelID, dirX);
+  const dxId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: dxId,
+    type: WebIFC.IFCDIRECTION,
+    arguments: [[
+      new WebIFC.IFC4.IfcReal(xAxis.x),
+      new WebIFC.IFC4.IfcReal(xAxis.y),
+      new WebIFC.IFC4.IfcReal(xAxis.z),
+    ]],
+  });
 
-  const p3d = api.CreateIfcEntity(
-    modelID,
-    WebIFC.IFCAXIS2PLACEMENT3D,
-    new WebIFC.Handle(pt.expressID),
-    new WebIFC.Handle(dirZ.expressID),
-    new WebIFC.Handle(dirX.expressID),
-  );
-  api.WriteLine(modelID, p3d);
-  return p3d.expressID;
+  const p3dId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: p3dId,
+    type: WebIFC.IFCAXIS2PLACEMENT3D,
+    arguments: [
+      { type: 5, value: ptId },
+      { type: 5, value: dzId },
+      { type: 5, value: dxId },
+    ],
+  });
+  return p3dId;
 }
 
-function extractGlobalIdFromProps(props: Record<string, any> | null): string | null {
-  if (!props) return null;
-  for (const group of Object.values(props)) {
-    if (!group || typeof group !== 'object') continue;
-    for (const [k, v] of Object.entries(group)) {
-      if (/global\s*id|guid/i.test(k) && typeof v === 'string' && v.trim().length >= 20) {
-        return v.trim();
-      }
-    }
+function sanitizeRawArg(a: any): any {
+  if (Array.isArray(a)) return a.map(sanitizeRawArg);
+  if (a && typeof a === 'object' && a.type === 4 && !a.name) {
+    const num = Number(a.value ?? a._representationValue ?? a._internalValue ?? 0);
+    return new WebIFC.IFC4.IfcReal(Number.isFinite(num) ? num : 0);
   }
-  return null;
+  return a;
+}
+
+function isIdentityMatrix(m: THREE.Matrix4, eps = 1e-6): boolean {
+  const e = m.elements;
+  for (let i = 0; i < 16; i++) {
+    const expected = i % 5 === 0 ? 1 : 0;
+    if (Math.abs(e[i] - expected) > eps) return false;
+  }
+  return true;
+}
+
+/**
+ * Bọc mỗi IfcShapeRepresentation của IfcProductDefinitionShape trong IfcRepresentationMap + IfcMappedItem
+ * với IfcCartesianTransformationOperator3DnonUniform để áp dụng Scale [sx, sy, sz] quanh tâm đối tượng.
+ */
+function createScaledProductDefinitionShape(
+  api: WebIFC.IfcAPI,
+  modelID: number,
+  pdsId: number,
+  mWorldOld: THREE.Matrix4,
+  initCenterMeters: [number, number, number],
+  scaleVec: [number, number, number],
+  metersToIfc: number,
+  allocId: () => number,
+): number | null {
+  const pds = api.GetLine(modelID, pdsId);
+  const reps: any[] = pds?.Representations ?? [];
+  if (!reps.length) return null;
+
+  const [sx, sy, sz] = scaleVec;
+  const cWorldIfc = new THREE.Vector3(
+    initCenterMeters[0] * metersToIfc,
+    initCenterMeters[1] * metersToIfc,
+    initCenterMeters[2] * metersToIfc,
+  );
+  const cLocal = cWorldIfc.applyMatrix4(mWorldOld.clone().invert());
+
+  const zeroPtId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: zeroPtId,
+    type: WebIFC.IFCCARTESIANPOINT,
+    arguments: [[
+      new WebIFC.IFC4.IfcLengthMeasure(0),
+      new WebIFC.IFC4.IfcLengthMeasure(0),
+      new WebIFC.IFC4.IfcLengthMeasure(0),
+    ]],
+  });
+  const originP3dId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: originP3dId,
+    type: WebIFC.IFCAXIS2PLACEMENT3D,
+    arguments: [{ type: 5, value: zeroPtId }, null, null],
+  });
+
+  const locPtId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: locPtId,
+    type: WebIFC.IFCCARTESIANPOINT,
+    arguments: [[
+      new WebIFC.IFC4.IfcLengthMeasure((1 - sx) * cLocal.x),
+      new WebIFC.IFC4.IfcLengthMeasure((1 - sy) * cLocal.y),
+      new WebIFC.IFC4.IfcLengthMeasure((1 - sz) * cLocal.z),
+    ]],
+  });
+  const xformOpId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: xformOpId,
+    type: WebIFC.IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM,
+    arguments: [
+      null,
+      null,
+      { type: 5, value: locPtId },
+      new WebIFC.IFC4.IfcReal(sx),
+      null,
+      new WebIFC.IFC4.IfcReal(sy),
+      new WebIFC.IFC4.IfcReal(sz),
+    ],
+  });
+
+  const newRepRefs: { type: number; value: number }[] = [];
+  for (const repRef of reps) {
+    const rid = repRef?.value as number | undefined;
+    if (!rid) continue;
+    const repRaw = api.GetRawLineData(modelID, rid);
+    if (!repRaw?.arguments?.[0]) {
+      newRepRefs.push({ type: 5, value: rid });
+      continue;
+    }
+    const repMapId = allocId();
+    api.WriteRawLineData(modelID, {
+      ID: repMapId,
+      type: WebIFC.IFCREPRESENTATIONMAP,
+      arguments: [
+        { type: 5, value: originP3dId },
+        { type: 5, value: rid },
+      ],
+    });
+    const mappedItemId = allocId();
+    api.WriteRawLineData(modelID, {
+      ID: mappedItemId,
+      type: WebIFC.IFCMAPPEDITEM,
+      arguments: [
+        { type: 5, value: repMapId },
+        { type: 5, value: xformOpId },
+      ],
+    });
+    const newRepId = allocId();
+    api.WriteRawLineData(modelID, {
+      ID: newRepId,
+      type: WebIFC.IFCSHAPEREPRESENTATION,
+      arguments: [
+        repRaw.arguments[0], // ContextOfItems
+        repRaw.arguments[1] ?? { type: 1, value: 'Body' },
+        { type: 1, value: 'MappedRepresentation' },
+        [{ type: 5, value: mappedItemId }],
+      ],
+    });
+    newRepRefs.push({ type: 5, value: newRepId });
+  }
+  if (!newRepRefs.length) return null;
+
+  const pdsRaw = api.GetRawLineData(modelID, pdsId);
+  const newPdsId = allocId();
+  api.WriteRawLineData(modelID, {
+    ID: newPdsId,
+    type: WebIFC.IFCPRODUCTDEFINITIONSHAPE,
+    arguments: [
+      pdsRaw?.arguments?.[0] ?? null,
+      pdsRaw?.arguments?.[1] ?? null,
+      newRepRefs,
+    ],
+  });
+  return newPdsId;
 }
 
 export interface SaveIfcResult {
@@ -174,25 +335,40 @@ export interface SaveIfcResult {
 
 export async function applyModifyChangesToIfc(
   ifcBuffer: ArrayBuffer,
-  fileId: string,
   changes: ModifyChange[],
 ): Promise<SaveIfcResult> {
+  let stage = 'init';
   const api = await getIfcApi();
+  stage = 'openModel';
   const modelID = api.OpenModel(new Uint8Array(ifcBuffer));
   try {
+    stage = 'units';
     const metersToIfc = getMetersToIfcFactor(api, modelID);
 
-    // Lập bảng GlobalId -> expressID cho mọi IfcProduct
+    // Lập bảng GlobalId -> expressID cho mọi IfcProduct và đếm ref của IfcLocalPlacement
+    stage = 'indexProducts';
     const guidToExpress = new Map<string, number>();
+    const placementRefCount = new Map<number, number>();
+    const bumpPlacementRef = (pid: number | undefined) => {
+      if (!pid) return;
+      placementRefCount.set(pid, (placementRefCount.get(pid) ?? 0) + 1);
+    };
     const prodIds = api.GetLineIDsWithType(modelID, WebIFC.IFCPRODUCT, true);
     for (let i = 0; i < prodIds.size(); i++) {
       const id = prodIds.get(i);
       const line = api.GetLine(modelID, id);
       const g = line?.GlobalId?.value;
       if (typeof g === 'string' && g) guidToExpress.set(g, id);
+      bumpPlacementRef(line?.ObjectPlacement?.value);
+    }
+    const lpIds = api.GetLineIDsWithType(modelID, WebIFC.IFCLOCALPLACEMENT);
+    for (let i = 0; i < lpIds.size(); i++) {
+      const lp = api.GetLine(modelID, lpIds.get(i));
+      bumpPlacementRef(lp?.PlacementRelTo?.value);
     }
 
     // Lập bảng expressID -> các quan hệ chứa nó (để duplicate/delete)
+    stage = 'indexRels';
     const relSpatialMap = new Map<number, number[]>();
     const relSpatialIds = api.GetLineIDsWithType(modelID, WebIFC.IFCRELCONTAINEDINSPATIALSTRUCTURE);
     for (let i = 0; i < relSpatialIds.size(); i++) {
@@ -218,120 +394,200 @@ export async function applyModifyChangesToIfc(
       }
     }
 
-    // Tra GlobalId từ ODA properties cho các handle nguồn (chỉ gọi 1 lần mỗi sourceHandle)
+    // Khớp trực tiếp theo expressID (#78008) hoặc GlobalId ngay trong web-ifc (không gọi API ODA)
+    stage = 'resolveHandles';
     const handleToExpress = new Map<string, number | null>();
     const uniqueHandles = [...new Set(changes.map(c => c.sourceHandle))];
-    await Promise.all(uniqueHandles.map(async srcH => {
+    for (const srcH of uniqueHandles) {
       if (guidToExpress.has(srcH)) {
         handleToExpress.set(srcH, guidToExpress.get(srcH)!);
-        return;
-      }
-      const odaH = toOdaHandle(srcH);
-      if (odaH) {
-        try {
-          const props = await getOdaProperties(fileId, odaH);
-          const guid = extractGlobalIdFromProps(props);
-          if (guid && guidToExpress.has(guid)) {
-            handleToExpress.set(srcH, guidToExpress.get(guid)!);
-            return;
-          }
-        } catch {
-          // bỏ qua nếu không lấy được properties
-        }
+        continue;
       }
       const numMatch = srcH.match(/^#?(\d+)$/);
       if (numMatch) {
         const eid = Number(numMatch[1]);
-        const line = api.GetLine(modelID, eid);
-        if (line && line.GlobalId) {
-          handleToExpress.set(srcH, eid);
-          return;
+        try {
+          const line = api.GetLine(modelID, eid);
+          if (line && line.GlobalId) {
+            handleToExpress.set(srcH, eid);
+            continue;
+          }
+        } catch {
+          // không tìm thấy theo expressID
         }
       }
       handleToExpress.set(srcH, null);
-    }));
+    }
 
+    let nextId = api.GetMaxExpressID(modelID) + 1;
+    const allocId = () => nextId++;
     let applied = 0;
     let skipped = 0;
 
-    for (const ch of changes) {
+    // Snapshot thông tin gốc trước khi sửa, đồng thời chạy duplicate -> transform -> delete
+    // để bản gốc bị Move/Rotate/Scale/Delete không làm sai lệch bản Duplicate.
+    const kindOrder: Record<ModifyChange['kind'], number> = { duplicate: 0, transform: 1, delete: 2 };
+    const orderedChanges = [...changes].sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind]);
+
+    const origSnapshot = new Map<number, {
+      oldPlacementId?: number;
+      mWorldOld: THREE.Matrix4;
+      parentId?: number;
+      mParent: THREE.Matrix4;
+      repId?: number;
+    }>();
+    for (const srcH of uniqueHandles) {
+      const eid = handleToExpress.get(srcH);
+      if (!eid) continue;
+      const prod = api.GetLine(modelID, eid);
+      if (!prod) continue;
+      const oldPlacementId = prod.ObjectPlacement?.value as number | undefined;
+      const mWorldOld = getLocalPlacementWorldMatrix(api, modelID, oldPlacementId);
+      const oldLp = oldPlacementId ? api.GetLine(modelID, oldPlacementId) : null;
+      const parentId = oldLp?.PlacementRelTo?.value as number | undefined;
+      const mParent = parentId ? getLocalPlacementWorldMatrix(api, modelID, parentId) : new THREE.Matrix4();
+      origSnapshot.set(eid, {
+        oldPlacementId,
+        mWorldOld,
+        parentId,
+        mParent,
+        repId: prod.Representation?.value as number | undefined,
+      });
+    }
+
+    for (const ch of orderedChanges) {
+      stage = `apply:${ch.kind}:${ch.sourceHandle}`;
       const expressID = handleToExpress.get(ch.sourceHandle) ?? null;
       if (!expressID) { skipped++; continue; }
+      const snap = origSnapshot.get(expressID);
       const prod = api.GetLine(modelID, expressID);
-      if (!prod) { skipped++; continue; }
+      if (!prod || !snap) { skipped++; continue; }
 
       if (ch.kind === 'transform' && ch.matrix) {
         const mDelta = threeMatrixToIfc(ch.matrix, metersToIfc);
-        const oldPlacementId = prod.ObjectPlacement?.value as number | undefined;
-        const mWorldOld = getLocalPlacementWorldMatrix(api, modelID, oldPlacementId);
-        const mWorldNew = mDelta.clone().multiply(mWorldOld);
-        const oldLp = oldPlacementId ? api.GetLine(modelID, oldPlacementId) : null;
-        const parentId = oldLp?.PlacementRelTo?.value as number | undefined;
-        const mParent = parentId ? getLocalPlacementWorldMatrix(api, modelID, parentId) : new THREE.Matrix4();
-        const mRelNew = mParent.clone().invert().multiply(mWorldNew);
-        const newP3dId = createAxis2Placement3DFromMatrix(api, modelID, mRelNew);
-        const newLp = api.CreateIfcEntity(
-          modelID,
-          WebIFC.IFCLOCALPLACEMENT,
-          parentId ? new WebIFC.Handle(parentId) : null,
-          new WebIFC.Handle(newP3dId),
-        );
-        api.WriteLine(modelID, newLp);
-        prod.ObjectPlacement = new WebIFC.Handle(newLp.expressID);
-        api.WriteLine(modelID, prod);
+        const { oldPlacementId, mWorldOld, parentId, mParent, repId } = snap;
+
+        let newLpIdToAssign: number | null = null;
+        if (!isIdentityMatrix(mDelta)) {
+          const mWorldNew = mDelta.clone().multiply(mWorldOld);
+          const mRelNew = mParent.clone().invert().multiply(mWorldNew);
+          const newP3dId = createAxis2Placement3DFromMatrix(api, modelID, mRelNew, allocId);
+
+          if (oldPlacementId && (placementRefCount.get(oldPlacementId) ?? 0) <= 1) {
+            api.WriteRawLineData(modelID, {
+              ID: oldPlacementId,
+              type: WebIFC.IFCLOCALPLACEMENT,
+              arguments: [
+                parentId ? { type: 5, value: parentId } : null,
+                { type: 5, value: newP3dId },
+              ],
+            });
+          } else {
+            const newLpId = allocId();
+            api.WriteRawLineData(modelID, {
+              ID: newLpId,
+              type: WebIFC.IFCLOCALPLACEMENT,
+              arguments: [
+                parentId ? { type: 5, value: parentId } : null,
+                { type: 5, value: newP3dId },
+              ],
+            });
+            newLpIdToAssign = newLpId;
+          }
+        }
+
+        let newPdsIdToAssign: number | null = null;
+        if (ch.scale && ch.initCenter && repId) {
+          newPdsIdToAssign = createScaledProductDefinitionShape(
+            api,
+            modelID,
+            repId,
+            mWorldOld,
+            ch.initCenter,
+            ch.scale,
+            metersToIfc,
+            allocId,
+          );
+        }
+
+        if (newLpIdToAssign !== null || newPdsIdToAssign !== null) {
+          const prodRaw = api.GetRawLineData(modelID, expressID);
+          prodRaw.arguments = prodRaw.arguments.map(sanitizeRawArg);
+          if (newLpIdToAssign !== null) prodRaw.arguments[5] = { type: 5, value: newLpIdToAssign };
+          if (newPdsIdToAssign !== null) prodRaw.arguments[6] = { type: 5, value: newPdsIdToAssign };
+          api.WriteRawLineData(modelID, prodRaw);
+        }
         applied++;
       } else if (ch.kind === 'duplicate' && ch.matrix) {
         const mDelta = threeMatrixToIfc(ch.matrix, metersToIfc);
-        const oldPlacementId = prod.ObjectPlacement?.value as number | undefined;
-        const mWorldOld = getLocalPlacementWorldMatrix(api, modelID, oldPlacementId);
+        const { mWorldOld, parentId, mParent, repId } = snap;
         const mWorldNew = mDelta.clone().multiply(mWorldOld);
-        const newP3dId = createAxis2Placement3DFromMatrix(api, modelID, mWorldNew);
-        const newLp = api.CreateIfcEntity(
-          modelID,
-          WebIFC.IFCLOCALPLACEMENT,
-          null,
-          new WebIFC.Handle(newP3dId),
-        );
-        api.WriteLine(modelID, newLp);
+        const mRelNew = mParent.clone().invert().multiply(mWorldNew);
+        const newP3dId = createAxis2Placement3DFromMatrix(api, modelID, mRelNew, allocId);
+        const newLpId = allocId();
+        api.WriteRawLineData(modelID, {
+          ID: newLpId,
+          type: WebIFC.IFCLOCALPLACEMENT,
+          arguments: [
+            parentId ? { type: 5, value: parentId } : null,
+            { type: 5, value: newP3dId },
+          ],
+        });
 
-        const cloneLine = { ...prod };
-        cloneLine.expressID = api.GetMaxExpressID(modelID) + 1;
-        cloneLine.GlobalId = { ...prod.GlobalId, value: generateIfcGuid() };
-        cloneLine.ObjectPlacement = new WebIFC.Handle(newLp.expressID);
-        api.WriteLine(modelID, cloneLine);
+        let newPdsIdToAssign: number | null = null;
+        if (ch.scale && ch.initCenter && repId) {
+          newPdsIdToAssign = createScaledProductDefinitionShape(
+            api,
+            modelID,
+            repId,
+            mWorldOld,
+            ch.initCenter,
+            ch.scale,
+            metersToIfc,
+            allocId,
+          );
+        }
+
+        const prodRaw = api.GetRawLineData(modelID, expressID);
+        const cloneId = allocId();
+        const cloneArgs = prodRaw.arguments.map(sanitizeRawArg);
+        cloneArgs[0] = new WebIFC.IFC4.IfcGloballyUniqueId(generateIfcGuid());
+        cloneArgs[5] = { type: 5, value: newLpId };
+        if (newPdsIdToAssign !== null) cloneArgs[6] = { type: 5, value: newPdsIdToAssign };
+        api.WriteRawLineData(modelID, { ID: cloneId, type: prodRaw.type, arguments: cloneArgs });
 
         const spatialRels = relSpatialMap.get(expressID) ?? [];
         for (const rid of spatialRels) {
-          const rel = api.GetLine(modelID, rid);
-          if (rel && Array.isArray(rel.RelatedElements)) {
-            rel.RelatedElements.push(new WebIFC.Handle(cloneLine.expressID));
-            api.WriteLine(modelID, rel);
+          const relRaw = api.GetRawLineData(modelID, rid);
+          if (relRaw && Array.isArray(relRaw.arguments[4])) {
+            relRaw.arguments[4].push({ type: 5, value: cloneId });
+            api.WriteRawLineData(modelID, relRaw);
           }
         }
         const aggRels = relAggMap.get(expressID) ?? [];
         for (const rid of aggRels) {
-          const rel = api.GetLine(modelID, rid);
-          if (rel && Array.isArray(rel.RelatedObjects)) {
-            rel.RelatedObjects.push(new WebIFC.Handle(cloneLine.expressID));
-            api.WriteLine(modelID, rel);
+          const relRaw = api.GetRawLineData(modelID, rid);
+          if (relRaw && Array.isArray(relRaw.arguments[5])) {
+            relRaw.arguments[5].push({ type: 5, value: cloneId });
+            api.WriteRawLineData(modelID, relRaw);
           }
         }
         applied++;
       } else if (ch.kind === 'delete') {
         const spatialRels = relSpatialMap.get(expressID) ?? [];
         for (const rid of spatialRels) {
-          const rel = api.GetLine(modelID, rid);
-          if (rel && Array.isArray(rel.RelatedElements)) {
-            rel.RelatedElements = rel.RelatedElements.filter((r: any) => r?.value !== expressID);
-            api.WriteLine(modelID, rel);
+          const relRaw = api.GetRawLineData(modelID, rid);
+          if (relRaw && Array.isArray(relRaw.arguments[4])) {
+            relRaw.arguments[4] = relRaw.arguments[4].filter((r: any) => r?.value !== expressID);
+            api.WriteRawLineData(modelID, relRaw);
           }
         }
         const aggRels = relAggMap.get(expressID) ?? [];
         for (const rid of aggRels) {
-          const rel = api.GetLine(modelID, rid);
-          if (rel && Array.isArray(rel.RelatedObjects)) {
-            rel.RelatedObjects = rel.RelatedObjects.filter((r: any) => r?.value !== expressID);
-            api.WriteLine(modelID, rel);
+          const relRaw = api.GetRawLineData(modelID, rid);
+          if (relRaw && Array.isArray(relRaw.arguments[5])) {
+            relRaw.arguments[5] = relRaw.arguments[5].filter((r: any) => r?.value !== expressID);
+            api.WriteRawLineData(modelID, relRaw);
           }
         }
         api.DeleteLine(modelID, expressID);
@@ -339,8 +595,11 @@ export async function applyModifyChangesToIfc(
       }
     }
 
+    stage = 'saveModel';
     const data = api.SaveModel(modelID);
     return { data, applied, skipped };
+  } catch (err) {
+    throw new Error(`[${stage}] ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     api.CloseModel(modelID);
   }
