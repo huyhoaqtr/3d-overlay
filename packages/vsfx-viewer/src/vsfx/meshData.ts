@@ -190,6 +190,120 @@ function dashSeg(p: number[], q: number[], dash: number, gap: number, out: numbe
   for (let d = 0; d < len; d += dash + gap) out.push(...at(d), ...at(Math.min(len, d + dash)));
 }
 
+/** Tô xám nhạt (#dcdcdc) bên trong các vòng cắt kín của tường/cột trên mặt bằng (fromRecords) để phân biệt rõ khối bê tông cắt với khoảng trống và lưới trục.
+ *  Cắt các ngã ba (T-junction), khử đoạn trùng, rồi dùng nửa cạnh có hướng (half-edge) rẽ trái gắt nhất để tách đúng từng mặt kín. */
+function fillPlanCut(segs: [number[], number[]][], fo: number[], fcol: number[], c3: THREE.Color) {
+  if (segs.length < 3) return;
+  const key = (p: number[]) => `${Math.round(p[0] * 1e5)},${Math.round(p[1] * 1e5)}`;
+  const pts = new Map<string, number[]>(), rawSegs: [string, string][] = [];
+  for (const [p0, p1] of segs) {
+    const k0 = key(p0), k1 = key(p1);
+    if (k0 === k1) continue;
+    pts.set(k0, p0); pts.set(k1, p1);
+    rawSegs.push([k0, k1]);
+  }
+  // Tách đoạn nếu có đỉnh khác nằm trên đoạn (ngã ba T giữa 2 tường chạm nhau)
+  const splitSegs: [string, string][] = [], allPts = [...pts.entries()];
+  for (const [ka, kb] of rawSegs) {
+    const a = pts.get(ka)!, b = pts.get(kb)!, dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
+    if (len2 < 1e-12) continue;
+    const minx = Math.min(a[0], b[0]) - 2e-5, maxx = Math.max(a[0], b[0]) + 2e-5;
+    const miny = Math.min(a[1], b[1]) - 2e-5, maxy = Math.max(a[1], b[1]) + 2e-5;
+    const mids: { k: string; t: number }[] = [];
+    for (const [kc, c] of allPts) {
+      if (kc === ka || kc === kb || c[0] < minx || c[0] > maxx || c[1] < miny || c[1] > maxy) continue;
+      const t = ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / len2;
+      if (t <= 1e-4 || t >= 1 - 1e-4) continue;
+      const px = a[0] + t * dx - c[0], py = a[1] + t * dy - c[1];
+      if (px * px + py * py < 4e-10) mids.push({ k: kc, t });
+    }
+    if (!mids.length) { splitSegs.push([ka, kb]); continue; }
+    mids.sort((u, v) => u.t - v.t);
+    let prev = ka;
+    for (const m of mids) { if (m.k !== prev) { splitSegs.push([prev, m.k]); prev = m.k; } }
+    if (kb !== prev) splitSegs.push([prev, kb]);
+  }
+  type HalfEdge = { to: string; ang: number; used: boolean };
+  const adj = new Map<string, HalfEdge[]>(), seen = new Set<string>();
+  for (const [k0, k1] of splitSegs) {
+    if (k0 === k1) continue;
+    const ek = k0 < k1 ? `${k0}|${k1}` : `${k1}|${k0}`;
+    if (seen.has(ek)) continue;
+    seen.add(ek);
+    const p0 = pts.get(k0)!, p1 = pts.get(k1)!;
+    let l0 = adj.get(k0); if (!l0) adj.set(k0, l0 = []);
+    let l1 = adj.get(k1); if (!l1) adj.set(k1, l1 = []);
+    l0.push({ to: k1, ang: Math.atan2(p1[1] - p0[1], p1[0] - p0[0]), used: false });
+    l1.push({ to: k0, ang: Math.atan2(p0[1] - p1[1], p0[0] - p1[0]), used: false });
+  }
+  const tau = Math.PI * 2;
+  const outers: { poly: number[][]; area: number }[] = [];
+  const inners: { poly: number[][]; area: number }[] = [];
+  for (const [start, edges] of adj) {
+    for (const e0 of edges) {
+      if (e0.used) continue;
+      const poly: number[][] = [pts.get(start)!];
+      let prev = start, cur = e0.to, closed = false;
+      e0.used = true;
+      for (let step = 0; step < 2000; step++) {
+        poly.push(pts.get(cur)!);
+        if (cur === start) { closed = true; break; }
+        const list = adj.get(cur);
+        if (!list || !list.length) break;
+        const pPrev = pts.get(prev)!, pCur = pts.get(cur)!;
+        const backAng = Math.atan2(pPrev[1] - pCur[1], pPrev[0] - pCur[0]);
+        let best: HalfEdge | null = null, bestDelta = Infinity;
+        for (const e of list) {
+          if (e.used || e.to === prev) continue;
+          let d = (backAng - e.ang) % tau;
+          if (d <= 1e-9) d += tau;
+          if (d < bestDelta) { bestDelta = d; best = e; }
+        }
+        if (!best) break;
+        best.used = true;
+        prev = cur; cur = best.to;
+      }
+      if (!closed || poly.length < 4) continue;
+      poly.pop();
+      let area = 0;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+      area *= 0.5;
+      if (area > 1e-6 && area < 0.5) outers.push({ poly, area });
+      else if (area < -1e-6 && -area < 0.5) inners.push({ poly, area: -area });
+    }
+  }
+  if (!outers.length) return;
+  const pip = (pt: number[], poly: number[][]) => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  outers.sort((a, b) => a.area - b.area);
+  const holesFor = outers.map(() => [] as number[][][]);
+  for (const h of inners) {
+    for (let i = 0; i < outers.length; i++) {
+      if (h.area < outers[i].area * 0.99 && h.poly.every(pt => pip(pt, outers[i].poly))) { holesFor[i].push(h.poly); break; }
+    }
+  }
+  c3.setHex(0xdcdcdc, THREE.SRGBColorSpace);
+  for (let i = 0; i < outers.length; i++) {
+    const contour = outers[i].poly.map(p => new THREE.Vector2(p[0], p[1]));
+    const holes = holesFor[i].map(h => h.map(p => new THREE.Vector2(p[0], p[1])));
+    const tris = THREE.ShapeUtils.triangulateShape(contour, holes);
+    const all = [contour, ...holes].flat();
+    for (const [a, b, c] of tris) for (const v of [all[a], all[b], all[c]]) {
+      fo.push(v.x, v.y, -0.001);
+      fcol.push(c3.r, c3.g, c3.b);
+    }
+  }
+}
+
 /** Nhân 100 phần tuyến tính 3×3 của ma trận chú thích (giữ nguyên tịnh tiến) khi ở chế độ 3D và ma trận chưa được phóng tỉ lệ in. */
 function scaleAnn3D(mat: THREE.Matrix4): THREE.Matrix4 {
   const e = mat.elements;
@@ -876,7 +990,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     }
     let best = -Infinity, bestA = 0;
     for (const [z, a] of area) if (a > bestA) { bestA = a; best = z; }
-    if (bestA > 0) planFloor.set(vw, best);
+    if (bestA > 0 && vw.y0 - best >= 2) planFloor.set(vw, best);
   }
 
   // thẻ chú thích mặt đứng (view đọc từ bản ghi): vòng tròn cỡ giấy + số + tay dẫn có khi nằm ở các instance KHÁC NHAU cùng handle -> handle của thẻ
@@ -959,7 +1073,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (view.rcp) return hi >= view.y0 - 0.05;   // mặt bằng trần (D.z < 0): nhìn lên trên -> giữ phần nằm trên mặt cắt y0
         if ((stairs.get(ii) ?? Infinity) <= view.y0) return true;   // cầu thang bắt đầu dưới mặt cắt: vẽ cả đoạn thang (bậc nằm trên mặt cắt cũng có, như ảnh gốc)
         const fz = planFloor.get(view);
-        if (fz !== undefined && lo >= fz - 0.05 && hi < view.y0 - 0.05) return true;   // dưới mặt cắt, trên sàn của view: vẽ nét viền chiếu từ trên xuống
+        if ((fz === undefined ? view.fromRecords : lo >= fz - 0.05) && hi < view.y0 - 0.05) return true;   // dưới mặt cắt, trên sàn của view (hoặc không có sàn che dưới mặt cắt như mặt bằng móng S100): vẽ nét viền chiếu từ trên xuống
         return (lo <= view.y0 && hi >= view.y0 - 0.05) || (view.hatchZ !== undefined && lo <= view.hatchZ + 0.05 && hi >= view.hatchZ - 0.05) || (view.stripeZ !== undefined && lo <= view.stripeZ + 0.05 && hi >= view.stripeZ - 0.05);   // hoặc chạm mặt sàn (rải chấm)
       }
       if ((view.nearClip || view.cutGeo) && !ins.viewAnn && !keynoteHandles.has(ins.handle ?? '') && !sh.text && !sh.circle && !(sh.line && vv.length === 6 && Math.abs(vv[view.axis === 'x' ? 0 : 1] - vv[3 + (view.axis === 'x' ? 0 : 1)]) < 1e-3 && Math.abs(vv[view.axis === 'x' ? 0 : 1] - view.y0) <= 2.5 && Math.hypot(vv[3] - vv[0], vv[4] - vv[1], vv[5] - vv[2]) >= 15)) {   // chỉ giữ hình học TRƯỚC camera (D hướng từ đích về camera: phía trước = −D); shell nằm trọn sau mặt phẳng camera thì bỏ
@@ -1075,6 +1189,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       const idxOpaque: number[] = [];
       const fcol: number[] = [];
       const alpha = part.opacity ?? -1;     // ≥ 0: vật liệu trong file có độ đục < 1 (kính, khối trong suốt)
+      const cutSegs: [number[], number[]][] = [];
       for (const sh of part.shells) {
         if (!(sh.text?.abs) && !yIn(sh)) continue;
         if (collect && (sh.text || sh.line || sh.image)) continue;
@@ -1160,15 +1275,15 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             // đường quanh gốc (cánh cửa: local ±3 ft) thì ma trận là thật
             const cx = (Math.min(sh.verts[0], sh.verts[sh.verts.length - 3]) + Math.max(sh.verts[0], sh.verts[sh.verts.length - 3])) / 2, cy = (sh.verts[1] + sh.verts[sh.verts.length - 2]) / 2;
             const absolute = Math.hypot(cx, cy) > 20 && (Math.abs(ins.M.elements[12]) > 20 || Math.abs(ins.M.elements[13]) > 20);
-            if (inside(new THREE.Matrix4()) && (!inside(ins.M) || len > 20 || absolute)) {
+            if (inside(new THREE.Matrix4()) && (!inside(ins.M) || (!view.fromRecords && len > 20) || absolute)) {
               Ml = viewMatrix(view, new THREE.Matrix4());
               gridLine = len > 20 && ins.M.elements.some((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) > 1e-9);
-              // view đọc từ bản ghi (111_sheet_05): đường lưới vẽ LIỀN nét như ảnh gốc (gạch-chấm chỉ là hiệu chỉnh của school_sheet_1)
               if (view.fromRecords) gridLine = false;
               leader = !gridLine && absolute && vv.length === 9;   // đường lưới mang ma trận bậy; dây kích thước (ma trận đơn vị) thì liền nét
             }
+            if (view.fromRecords && !sh.circle && vv.length === 6 && Math.abs(vv[2] - vv[5]) < 1e-3 && ins.M.elements.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < 1e-9) && Math.hypot(vv[3] - vv[0], vv[4] - vv[1]) > 80) gridLine = true;   // đường lưới dài (> 80 ft, 2 điểm, ma trận đơn vị như S100/S101): vẽ gạch-chấm
           }
-          if (view?.plan && view.fromRecords && Ml === M && !sh.circle && !sh.recOnly && !ins.parts.some(pp => pp.shells.some(q => q.recOnly && !q.circle))) {   // instance có cung mở cửa: cánh cửa (đường thẳng z ≈ 7 ft) cũng hiện   // nét mô hình nằm trên mặt cắt (đèn trần, thiết bị treo trần) không hiện trong mặt bằng
+          if (view?.plan && view.fromRecords && (Ml === M || ins.M.elements.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < 1e-9)) && !sh.circle && !sh.recOnly && !ins.parts.some(pp => pp.shells.some(q => q.recOnly && !q.circle))) {   // instance có cung mở cửa: cánh cửa (đường thẳng z ≈ 7 ft) cũng hiện   // nét mô hình nằm trên mặt cắt (đèn trần, thiết bị treo trần) không hiện trong mặt bằng
             const e = ins.M.elements;
             let lo = Infinity, hi = -Infinity;
             for (let k = 0; k + 2 < vv.length; k += 3) { const z = e[2] * vv[k] + e[6] * vv[k + 1] + e[10] * vv[k + 2] + e[14]; if (z < lo) lo = z; if (z > hi) hi = z; }
@@ -1338,7 +1453,16 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             if (view.hatchZ !== undefined && P.every(q => Math.abs(q[2] - view.hatchZ!) < 0.05)) stipple(P, view, (ii * 7919 + k) | 0, w);
             if (hit.length !== 2) continue;
             const seg = clipSeg(vp(view, hit[0][0], hit[0][1]), vp(view, hit[1][0], hit[1][1]), view.crop);
-            if (seg) w.push(...seg[0], ...seg[1]);
+            if (seg) {
+              if (view.fromRecords && !glass) {
+                cutSegs.push([seg[0], seg[1]]);
+                for (const [dx, dy] of [[0, 0], [0.0004, 0], [-0.0004, 0], [0, 0.0004], [0, -0.0004]]) {
+                  w.push(seg[0][0] + dx, seg[0][1] + dy, seg[0][2], seg[1][0] + dx, seg[1][1] + dy, seg[1][2]);
+                }
+              } else {
+                w.push(...seg[0], ...seg[1]);
+              }
+            }
           }
           continue;
         }
@@ -1447,6 +1571,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           spans[faceColors ? 'faceCol' : glass ? 'glass' : 'opaque'].push(out.length);
         }
       }
+      if (view?.plan && view.fromRecords && cutSegs.length) fillPlanCut(cutSegs, buckets.faceCol, fcol, c3);
       if (collect) return;
       for (const kind of ['opaque', 'glass', 'faceCol', 'wire'] as const) {
         const arr = buckets[kind];

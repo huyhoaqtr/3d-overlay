@@ -96,9 +96,9 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
       }
     let cut: number | undefined;
     for (let q = o + 560; q <= o + 760 && q + 32 <= raw.length; q++) {
-      if (raw[q + 7] !== 0x40 || f64(q + 24) !== -1) continue;
+      if ((raw[q + 7] !== 0x40 && raw[q + 7] !== 0xc0) || f64(q + 24) !== -1) continue;
       const c = f64(q);
-      if (c > 1 && c < 1e4) { cut = c; break; }
+      if (Math.abs(c) > 1 && Math.abs(c) < 1e4 && (c > 0 || (f64(q + 8) === 0 && f64(q + 16) === 0))) { cut = c; break; }
     }
     const key = [h, w, cx, cy, ...p, ...d, ...rect].join();
     if (seen.has(key)) continue;
