@@ -1188,6 +1188,8 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       const hideBehind = !!view && !view.plan && hsr && !ins.viewAnn && !ins.paper && !gridOnPlane && !ins.parts.some(pp => pp.shells.some(q => q.text || q.circle));
       const occ = hideBehind ? occs.get(view!) : undefined;
       const spans: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };   // vị trí (số float) cuối mỗi shell trong bucket, để lọc cạnh theo từng shell
+      const skipEdge: Record<ChunkKind, [number, number][]> = { opaque: [], glass: [], faceCol: [], wire: [] };
+      const evEdges: Record<ChunkKind, number[]> = { opaque: [], glass: [], faceCol: [], wire: [] };
       const idxOpaque: number[] = [];
       const fcol: number[] = [];
       const alpha = part.opacity ?? -1;     // ≥ 0: vật liệu trong file có độ đục < 1 (kính, khối trong suốt)
@@ -1416,7 +1418,21 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         }
         const glass = glassOn && !debugColors && (alpha >= 0 || (!(view?.fromRecords && !view.plan) && (isGlass(part.color, sh, unitMM) || framedPanes(part, unitMM).has(sh))));   // mặt đứng/cắt của bản vẽ: chỉ vật liệu có độ đục trong file mới là kính (heuristic màu của IFC làm vách eff7f7 thành kính che thiết bị phía sau)
         const faceColors = debugColors ? null : sh.faceColors;
-        const tri = hsr ? (triCache.get(sh) ?? (triCache.set(sh, triangulateShell(sh)), triCache.get(sh)!)) : triangulateShell(sh), out = buckets[faceColors ? 'faceCol' : glass ? 'glass' : 'opaque'];
+        // Sheet không có viewport (vd S600): mặt cắt chi tiết (thép I, móng bê tông, cốt thép: ≥ 12 đỉnh, kích thước trên giấy ≥ 0.08 ft) lưu màu trắng nên chìm vào nền;
+        // tô xám nhạt (#dcdcdc) như fillPlanCut và đặt z = -0.0015 (trên nền che trắng -0.002, dưới nét vẽ 0).
+        let flatCut = false;
+        if (!view && model.sheet && !model.views?.length && !debugColors && !faceColors && !glass && color === 0xffffff && sh.verts.length >= 36) {
+          const e = M.elements;
+          let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+          for (let q = 0; q + 2 < sh.verts.length; q += 3) {
+            const vx = sh.verts[q], vy = sh.verts[q + 1], vz = sh.verts[q + 2];
+            const wx = e[0] * vx + e[4] * vy + e[8] * vz + e[12], wy = e[1] * vx + e[5] * vy + e[9] * vz + e[13];
+            if (wx < x0) x0 = wx; if (wx > x1) x1 = wx;
+            if (wy < y0) y0 = wy; if (wy > y1) y1 = wy;
+          }
+          flatCut = Math.max(x1 - x0, y1 - y0) >= 0.08;
+        }
+        const tri = hsr ? (triCache.get(sh) ?? (triCache.set(sh, triangulateShell(sh)), triCache.get(sh)!)) : triangulateShell(sh), out = buckets[faceColors || flatCut ? 'faceCol' : glass ? 'glass' : 'opaque'];
         const triFace = sh.triFace ?? [];
         if (view?.plan && view.fromRecords && sh.fill !== undefined) {   // màu tô phòng / ô Room Legend LƯU TRONG FILE (scanShells fill, scanFills): chiếu đa giác phẳng xuống giấy, nằm dưới nét
           // ĐO ĐƯỢC (A102): toạ độ local của ô tô là TUYỆT ĐỐI, ma trận instance là ma trận "bậy" (xoay 180°/dời) như đường lưới -> dùng ma trận đơn vị (khít tường/lưới, ô Legend khớp chữ)
@@ -1540,7 +1556,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         // IfcSite (mặt đất) thường CÙNG độ cao với mặt trên sàn nhà -> hai mặt đồng phẳng, depth test z-fight.
         // Hạ mặt đất xuống một khoảng vi mô: tối đa 2mm quy đổi theo đơn vị, nhưng KHÔNG ĐƯỢC vượt quá 0.05% chiều cao mô hình
         // để tránh file có đơn vị nhỏ (như file_10.vsfx) bị nền tụt xuống quá sâu làm nhà bay lơ lửng.
-        let dz = model.sheet && !view ? 0.002 : 0;
+        let dz = model.sheet && !view ? (flatCut ? 0.0015 : 0.002) : 0;
         if (ins.name.endsWith('::IfcSite')) {
           const offsetUnit = 5 / unitMM;
           const maxOffset = modelHeight > 0 ? modelHeight * 0.0005 : offsetUnit;
@@ -1559,7 +1575,10 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         }
         const me = Ms.elements;
         const tx = me[12] - ox, ty = me[13] - oy, tz = me[14] - dz - oz;
-        if (indexed && !faceColors && !glass) {
+        const ev = !view && model.sheet && !model.views?.length && sh.edgeVis && sh.edgeVis.length === tri.length ? sh.edgeVis : null;
+        const kindKey: ChunkKind = faceColors || flatCut ? 'faceCol' : glass ? 'glass' : 'opaque';
+        const outStart = out.length;
+        if (indexed && !faceColors && !glass && !flatCut && !ev) {
           const base = out.length / 3;
           const remap = new Int32Array(sh.verts.length / 3).fill(-1);
           let uCount = 0;
@@ -1580,13 +1599,34 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             const x = sh.verts[vi * 3], y = sh.verts[vi * 3 + 1], z = sh.verts[vi * 3 + 2];
             // = Vector3.applyMatrix4 (hàng cuối ma trận afin là 0 0 0 1 nên w = 1): bỏ cấp phát/lời gọi cho mỗi đỉnh
             out.push(me[0] * x + me[4] * y + me[8] * z + tx, me[1] * x + me[5] * y + me[9] * z + ty, me[2] * x + me[6] * y + me[10] * z + tz);
-            if (faceColors) {
-              const fc = faceColors[triFace[(k / 3) | 0]];
-              c3.setHex(fc !== undefined ? tone3D(fc) : color, THREE.SRGBColorSpace);
+            if (faceColors || flatCut) {
+              const fc = faceColors ? faceColors[triFace[(k / 3) | 0]] : 0xdcdcdc;
+              c3.setHex(fc !== undefined ? (flatCut ? fc : tone3D(fc)) : color, THREE.SRGBColorSpace);
               fcol.push(c3.r, c3.g, c3.b);
             }
           });
-          spans[faceColors ? 'faceCol' : glass ? 'glass' : 'opaque'].push(out.length);
+          spans[kindKey].push(out.length);
+          if (ev) {
+            skipEdge[kindKey].push([outStart, out.length]);
+            if (!noEdges) {
+              const seenE = new Set<string>(), w = evEdges[kindKey];
+              for (let k = 0; k + 2 < tri.length; k += 3) {
+                for (let e = 0; e < 3; e++) {
+                  if (!ev[k + e]) continue;
+                  const a = tri[k + e], b = tri[k + (e + 1) % 3];
+                  const ek = a < b ? `${a}|${b}` : `${b}|${a}`;
+                  if (seenE.has(ek)) continue;
+                  seenE.add(ek);
+                  const ax = sh.verts[a * 3], ay = sh.verts[a * 3 + 1], az = sh.verts[a * 3 + 2];
+                  const bx = sh.verts[b * 3], by = sh.verts[b * 3 + 1], bz = sh.verts[b * 3 + 2];
+                  w.push(
+                    me[0] * ax + me[4] * ay + me[8] * az + tx, me[1] * ax + me[5] * ay + me[9] * az + ty, 0,
+                    me[0] * bx + me[4] * by + me[8] * bz + tx, me[1] * bx + me[5] * by + me[9] * bz + ty, 0,
+                  );
+                }
+              }
+            }
+          }
         }
       }
       if (view?.plan && view.fromRecords && cutSegs.length) fillPlanCut(cutSegs, buckets.faceCol, fcol, c3);
@@ -1624,9 +1664,11 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           g.dispose();
         }
         let edges: Float32Array;
-        const sp = spans[kind];
+        const sp = spans[kind], sk = skipEdge[kind], evE = evEdges[kind];
         if (noEdges) {
           edges = new Float32Array(0);
+        } else if (sk.length && sk.length === sp.length && sk[0][0] === 0 && sk[sk.length - 1][1] === positions.length) {
+          edges = new Float32Array(evE);
         } else if (edgeMaxTris) {
           // model rất lớn: cạnh từng shell, chỉ shell ít tam giác (xem BuildOptions.edgeMaxTris)
           let edgeSrc = positions;

@@ -38,6 +38,8 @@ export interface Shell {
   tri?: Int32Array | Uint16Array;
   /** chỉ số face của từng tam giác (song song với tri / 3) */
   triFace?: Int32Array | Uint16Array;
+  /** cờ hiển thị từng nửa cạnh (3 byte / tam giác: 1 = hiện, 0 = ẩn) từ khối `02 00 01 <3*nTri>` của shell trên sheet 2D */
+  edgeVis?: Uint8Array;
 }
 
 /** Một nhóm shell dùng chung một màu (0 = không có màu). */

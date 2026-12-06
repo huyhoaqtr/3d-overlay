@@ -565,6 +565,31 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     for (const ins of live) for (const p of ins.parts) p.shells = p.shells.filter(s => !s.recOnly);
     for (const ins of live) ins.parts = ins.parts.filter(p => p.shells.length);
   }
+  if (sheet && !views?.length) {
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    for (const ins of live) for (const p of ins.parts) for (const sh of p.shells) {
+      if (sh.line || sh.text || sh.image || !sh.faces.length) continue;
+      let nTri = 0, allTri = true;
+      for (let i = 0; i < sh.faces.length; ) {
+        const k = sh.faces[i];
+        if (k !== 3) { allTri = false; break; }
+        nTri++; i += 4;
+      }
+      if (!allTri || !nTri) continue;
+      const target = nTri * 3, lim = Math.min(raw.length - 7 - target * 2, sh.end + 6000);
+      for (let i = sh.end; i <= lim; i++) {
+        if (raw[i] === 2 && raw[i + 1] === 0 && raw[i + 2] === 1 && dv.getUint32(i + 3, true) === target) {
+          let ok = true;
+          for (let j = 0; j < target; j++) if (raw[i + 7 + j * 2] !== 1) { ok = false; break; }
+          if (!ok) continue;
+          const ev = new Uint8Array(target);
+          for (let j = 0; j < target; j++) ev[j] = raw[i + 7 + j * 2 + 1];
+          sh.edgeVis = ev;
+          break;
+        }
+      }
+    }
+  }
   const fullJoin = !!views?.some(v => v.fromRecords);
   if (fullJoin || sheet || plan) {   // file không có view đọc từ bản ghi: chỉ nối chữ ngắt giữa từ (`wrapped`), các luật nối khác giữ riêng cho `fromRecords`
     // Chữ ngắt dòng của Revit: khung chữ hẹp làm "X-X断面" bị tách thành "X-X断" + "面", hoặc ô bảng tách "GB-Rｔ" + "9.5" / "タイルカーペッ" + "トｔ7.0"
