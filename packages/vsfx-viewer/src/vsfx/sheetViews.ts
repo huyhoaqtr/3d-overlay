@@ -51,7 +51,7 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
     const cx = f64(o), cy = f64(o + 8), p: [number, number, number] = [f64(o + 16), f64(o + 24), f64(o + 32)], d: [number, number, number] = [f64(o + 40), f64(o + 48), f64(o + 56)];
     if (!ok(cx, 1e6) || !ok(cy, 1e6) || !p.every(x => ok(x, 1e6)) || !d.every(x => ok(x, 2)) || Math.abs(Math.hypot(d[0], d[1], d[2]) - 1) > 1e-6) continue;
     if (f64(o + 72) !== 50) continue;   // khoảng cắt xa (50) đứng cuối bản ghi — loại các bộ 4 số trùng hợp
-    let rect: [number, number, number, number] | null = null, s = 0;
+    let rect: [number, number, number, number] | null = null, s = 0, zeroRect: [number, number, number, number] | null = null, zeroS = 0;
     for (let k = 0; k < 1206 && !rect; k++) {
       const q = k < 653 ? o + 48 + k : o - 600 + (k - 653);   // sau bản ghi trước, rồi tới trước
       if (q < 0 || q + 32 > raw.length) continue;
@@ -61,8 +61,10 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
       if (!(dw > 1e-3 && dh > 1e-3 && dw < 100)) continue;
       const sx = dw / w, sy = dh / h, n = Math.round(1 / sx);
       if (Math.abs(sx / sy - 1) > 0.03 || n < 1 || n > 1e4 || Math.abs(n * sx - 1) > 0.01) continue;
+      if (Math.abs(r[0]) < 1e-6 && Math.abs(r[1]) < 1e-6 && !zeroRect) { zeroRect = r; zeroS = 1 / n; continue; }   // P203: [0, 0, x0, y0] đứng ngay trước [x0, y0, x1, y1] tình cờ khớp tỉ lệ (n=803) -> ưu tiên khung có gốc khác (0,0) nếu có
       rect = r; s = 1 / n;
     }
+    if (!rect && zeroRect) { rect = zeroRect; s = zeroS; }
     if (!rect) continue;
     // KHUNG CẮT thật (ĐO ĐƯỢC trên 11 - 展開図(1): 12 view, mỗi view 1 cái): ngay sau khung cửa sổ có vòng chữ nhật khép kín `x1 y0 | x1 y1 | x0 y1 | x0 y0 | x1 y0` (5 cặp f64 liền nhau, trục thẳng)
     // nằm trọn trong khung cửa sổ và nhỏ hơn nó — chính là vùng viewport hiển thị trên giấy (cửa sổ là cả khung nhìn 16:9 của camera, rộng hơn nhiều).

@@ -1136,7 +1136,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       if (extMax >= 0.5 && !symbol) annot = false;
       // mặt bằng: instance CHỈ có đường/cung (không chữ/vòng tròn) cạnh local 0.06–0.5 ft là ký hiệu cỡ MÔ HÌNH (đầu dây điện: vòng 33 điểm r 0.28, hình thoi 0.1 ft…), không phải chú thích cỡ giấy
       // (chú thích giấy thật < 0.03–0.06 ft) → chiếu theo tỉ lệ s, nếu giữ 1:1 giấy sẽ phình 100× thành cung/hình thoi lớn (E201)
-      else if (view.plan && extMax >= 0.06 && !(globalThis as any).__noSz && !ins.parts.some(p => p.shells.some(q => !q.line || q.text || q.circle))) annot = false;
+      else if (view.plan && extMax >= 0.06 && !(globalThis as any).__noSz && !ins.parts.some(p => p.shells.some(q => !q.line || q.text || (q.circle && q.circle.r < 0.05)))) annot = false;
     }
     const isPaperSized = (sh: Shell) => annot && isPaperSizedShell(sh);
     const id = idOf[ii];
