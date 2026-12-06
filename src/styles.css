@@ -3692,6 +3692,56 @@ body {
   border-color: #b91c1c;
 }
 
+/* Modify toolbar */
+.modify-sub-toolbar {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+}
+.modify-fields {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.modify-fields.disabled {
+  opacity: 0.5;
+}
+.modify-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.modify-field.axis-x > span { color: #ef4444; }
+.modify-field.axis-y > span { color: #22c55e; }
+.modify-field.axis-z > span { color: #3b82f6; }
+.modify-field input {
+  width: 66px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--surface-drawer);
+  color: var(--text-main);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.modify-field input:focus {
+  outline: none;
+  border-color: var(--autodesk-blue-active);
+}
+.modify-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.modify-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+
 /* nút tải trong panel Views & Sheets */
 .sheets-item .item-action-btn { margin-left: auto; flex-shrink: 0; opacity: 0; }
 .sheets-item:hover .item-action-btn, .sheets-item.selected .item-action-btn, .sheets-item .item-action-btn:disabled { opacity: 1; }

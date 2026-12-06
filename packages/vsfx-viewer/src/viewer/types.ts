@@ -13,6 +13,17 @@ import type { FirstPersonController } from './firstPerson/controller';
 import type { SectionTool } from './section/sectionTool';
 import type { ExplodeTool } from './explode';
 import type { CursorManager } from './cursors';
+import type { ModifyTool } from './modify/modifyTool';
+
+export type ModifyMode = 'translate' | 'rotate' | 'scale';
+export interface ModifyState {
+  active: boolean;
+  mode: ModifyMode;
+  selectedCount: number;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+}
 
 /** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
 export interface ViewLayer {
@@ -65,6 +76,13 @@ export interface ViewerHandle {
   clearAllMeasures?(): void;
   /** xoá mọi công cụ/hành động đang bật trong khung nhìn: số đo, mặt phẳng cắt, đối tượng đang chọn (dùng khi đổi model) */
   resetTools?(): void;
+  setModifyMode?(mode: ModifyMode): void;
+  setModifyNav?(nav: 'orbit' | 'pan' | 'zoom' | null): void;
+  setModifyPosition?(x: number, y: number, z: number): void;
+  setModifyRotation?(rx: number, ry: number, rz: number): void;
+  setModifyScale?(sx: number, sy: number, sz: number): void;
+  duplicateSelected?(): void;
+  deleteSelectedEntities?(): void;
 }
 
 /** Props của component `<Viewer>` (`vsfx-viewer/react`). */
@@ -106,6 +124,7 @@ export interface ViewerProps {
   onFaceAlignedChange?: (face: string | null) => void;
   onMeasureStateChange?: (state: MeasureState) => void;
   onCameraSync?: (snap: CameraSnapshot) => void;
+  onModifyStateChange?: (state: ModifyState) => void;
 }
 
 /** Callback sự kiện của khung nhìn (chọn, ẩn, kích thước layer, đo, đồng bộ camera). */
@@ -116,6 +135,7 @@ export interface ViewerCallbacks {
   onFaceAlignedChange?: ViewerProps['onFaceAlignedChange'];
   onMeasureStateChange?: ViewerProps['onMeasureStateChange'];
   onCameraSync?: ViewerProps['onCameraSync'];
+  onModifyStateChange?: ViewerProps['onModifyStateChange'];
 }
 
 export interface LayerState {
@@ -227,6 +247,8 @@ export interface ViewerContext {
   updateSectionCaps: (opts?: { interactive?: boolean }) => void;
   /** mặt phẳng cắt có tay nắm (kéo / xoay) — X, Y, Z theo trục file */
   section: SectionTool;
+  /** chỉnh sửa vị trí / xoay / tỉ lệ / nhân bản / xoá đối tượng */
+  modify: ModifyTool;
   /** bung mô hình theo slider */
   explode: ExplodeTool;
   snapView: (dirWorld: THREE.Vector3, upOverride?: THREE.Vector3, duration?: number, to?: ViewAnimTarget) => void;

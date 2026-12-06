@@ -39,6 +39,8 @@ function selectionBox(c: ViewerContext): THREE.Box3 {
     }
     if (!local.isEmpty()) box.union(local.clone().applyMatrix4(l.model.group.matrixWorld));
   }
+  const modBox = c.modify.getSelectedBounds();
+  if (modBox) box.union(modBox);
   return box;
 }
 

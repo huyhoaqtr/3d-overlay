@@ -239,6 +239,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   };
 
   const onDown = (e: PointerEvent) => {
+    if (c.modify.isDragging()) { down = null; return; }
     activePointers.add(e.pointerId);
     controlsLastY = e.clientY;
     if (activePointers.size > 1) {
@@ -338,6 +339,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   };
 
   const onMove = (e: PointerEvent) => {
+    if (c.modify.isDragging()) return;
     const rect = dom.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -495,6 +497,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       controls.enabled = true;
       boxEl.style.display = 'none';
     }
+    if (c.modify.isDragging()) { down = null; return; }
     if (wasOrbit) return;
     if (!d || e.button !== 0) return;
 
@@ -526,8 +529,18 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     }
     measure.clearSelection();
 
+    const modHit = !touch ? c.modify.pickModified(e.clientX, e.clientY) : null;
     const best = touch ? pickTouch(x, y, rect) : pickAt(x, y, rect);
-    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+    const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+    if (modHit && (!best || modHit.distance <= best.distance)) {
+      if (!additive) {
+        for (const l of c.layers.values()) l.selection.select(null);
+      }
+      c.modify.selectModified(modHit.item, additive);
+      selection.reportSelection();
+      return;
+    }
+    if (additive) {
       if (best) selection.toggleIn(best.l, best.id);
     } else {
       selection.selectIn(best?.l ?? null, best?.id ?? null);

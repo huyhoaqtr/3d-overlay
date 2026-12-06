@@ -1,0 +1,681 @@
+import * as THREE from 'three';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import type { SelectionInfo } from '../../vsfx';
+import type { ModifyMode, ModifyState, ViewerContext } from '../types';
+import { applyNavMode } from '../navMode';
+
+export interface ModifiedItem {
+  uid: string;
+  layerKey: number;
+  entityId: number;
+  name: string;
+  handle: string;
+  group: THREE.Group;
+  meshes: THREE.Mesh[];
+  highlights: THREE.Object3D[];
+}
+
+export interface ModifyTool {
+  setActive(on: boolean): void;
+  isActive(): boolean;
+  setMode(mode: ModifyMode): void;
+  setNav(nav: 'orbit' | 'pan' | 'zoom' | null): void;
+  isDragging(): boolean;
+  setPosition(x: number, y: number, z: number): void;
+  setRotation(rx: number, ry: number, rz: number): void;
+  setScale(sx: number, sy: number, sz: number): void;
+  duplicate(): void;
+  deleteSelected(): void;
+  syncFromSelection(): void;
+  syncCamera(): void;
+  pickModified(clientX: number, clientY: number): { item: ModifiedItem; distance: number; point: THREE.Vector3 } | null;
+  selectModified(item: ModifiedItem, additive: boolean): void;
+  clearModifiedSelection(silent?: boolean): void;
+  getSelectedSelectionInfo(): SelectionInfo | null;
+  getSelectedBounds(target?: THREE.Box3): THREE.Box3 | null;
+  clearAll(): void;
+  dispose(): void;
+}
+
+const RAD2DEG = 180 / Math.PI;
+const DEG2RAD = Math.PI / 180;
+const HIGHLIGHT_COLOR = 0xff9800;
+
+export function createModifyTool(
+  c: ViewerContext,
+  onStateChange: (state: ModifyState) => void,
+  onSelectionChange: () => void,
+): ModifyTool {
+  let active = false;
+  let mode: ModifyMode = 'translate';
+  let nav: 'orbit' | 'pan' | 'zoom' | null = null;
+  let nextUid = 1;
+  let internalSync = false;
+
+  const items = new Map<string, ModifiedItem>();
+  const selectedUids = new Set<string>();
+
+  const pivot = new THREE.Group();
+  c.world.add(pivot);
+
+  const tc = new TransformControls(c.camera, c.renderer.domElement);
+  tc.size = 0.5;
+  const tcHelper = tc.getHelper();
+  const helperMats: THREE.Material[] = [];
+  tcHelper.traverse(obj => {
+    if ((obj as { tag?: string }).tag !== 'helper') return;
+    const m = (obj as { material?: THREE.Material }).material;
+    if (!m) return;
+    const cloned = m.clone() as THREE.LineBasicMaterial;
+    const color = obj.name === 'X' ? 0xff0000 : obj.name === 'Y' ? 0x00ff00 : obj.name === 'Z' ? 0x0000ff : 0xf59e0b;
+    cloned.color.setHex(color);
+    cloned.opacity = 0.75;
+    (obj as THREE.Mesh | THREE.Line).material = cloned;
+    helperMats.push(cloned);
+  });
+  // Giữ nguyên màu trục đang chọn (không tô vàng) và làm mờ các trục còn lại
+  const gizmoObj = tcHelper.children.find(ch => 'gizmo' in ch) as
+    | (THREE.Object3D & { gizmo: Record<string, THREE.Object3D> })
+    | undefined;
+  if (gizmoObj) {
+    const origUpdate = gizmoObj.updateMatrixWorld.bind(gizmoObj);
+    gizmoObj.updateMatrixWorld = (force?: boolean) => {
+      origUpdate(force);
+      if (!tc.enabled || !tc.axis) return;
+      const activeAxes = tc.axis.split('');
+      const handles = gizmoObj.gizmo[mode]?.children ?? [];
+      for (const h of handles) {
+        const mat = (h as THREE.Mesh | THREE.Line).material as (THREE.Material & { color?: THREE.Color; _color?: THREE.Color; _opacity?: number }) | undefined;
+        if (!mat || !mat._color || !mat.color) continue;
+        mat.color.copy(mat._color);
+        const isMatch = h.name === tc.axis || activeAxes.includes(h.name);
+        mat.opacity = isMatch ? 1.0 : Math.min(mat._opacity ?? 1, 0.2);
+      }
+    };
+  }
+  tcHelper.visible = false;
+  c.scene.add(tcHelper);
+  tc.attach(pivot);
+
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+
+  // Snapshot for delta transform during gizmo drag
+  let pivotStartInv = new THREE.Matrix4();
+  let itemStartMats = new Map<string, THREE.Matrix4>();
+
+  const applyTcSettings = () => {
+    tc.setMode(mode);
+    tc.showX = true;
+    tc.showY = true;
+    tc.showZ = true;
+    tc.showXY = true;
+    tc.showYZ = true;
+    tc.showXZ = true;
+    tc.showXYZE = false;
+  };
+  applyTcSettings();
+
+  const hasAnySelection = () => {
+    if (selectedUids.size > 0) return true;
+    for (const l of c.layers.values()) if (l.selection.getSelectedIds().length > 0) return true;
+    return false;
+  };
+
+  const getSelectionCount = () => {
+    let n = selectedUids.size;
+    for (const l of c.layers.values()) n += l.selection.getSelectedIds().length;
+    return n;
+  };
+
+  const emitState = () => {
+    const count = getSelectionCount();
+    const rot = pivot.rotation;
+    onStateChange({
+      active,
+      mode,
+      selectedCount: count,
+      position: count ? [pivot.position.x, pivot.position.y, pivot.position.z] : [0, 0, 0],
+      rotation: count ? [rot.x * RAD2DEG, rot.y * RAD2DEG, rot.z * RAD2DEG] : [0, 0, 0],
+      scale: count ? [pivot.scale.x, pivot.scale.y, pivot.scale.z] : [1, 1, 1],
+    });
+  };
+
+  const setItemHighlight = (item: ModifiedItem, on: boolean) => {
+    for (const h of item.highlights) {
+      h.parent?.remove(h);
+      const m = h as THREE.Mesh;
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+    item.highlights = [];
+    if (!on) return;
+    const mat = new THREE.MeshBasicMaterial({
+      color: HIGHLIGHT_COLOR,
+      transparent: true,
+      opacity: 0.35,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    for (const src of item.meshes) {
+      const ov = new THREE.Mesh(src.geometry.clone(), mat.clone());
+      ov.raycast = () => { };
+      item.group.add(ov);
+      item.highlights.push(ov);
+    }
+    mat.dispose();
+  };
+
+  const updatePivotFromSelection = () => {
+    const count = getSelectionCount();
+    if (!count) {
+      tcHelper.visible = false;
+      pivot.position.set(0, 0, 0);
+      pivot.rotation.set(0, 0, 0);
+      pivot.scale.set(1, 1, 1);
+      pivot.updateMatrixWorld();
+      emitState();
+      c.invalidate();
+      return;
+    }
+
+    if (selectedUids.size === 1 && count === 1) {
+      const item = items.get([...selectedUids][0])!;
+      pivot.position.copy(item.group.position);
+      pivot.quaternion.copy(item.group.quaternion);
+      pivot.scale.copy(item.group.scale);
+    } else {
+      const box = new THREE.Box3();
+      const tmp = new THREE.Box3();
+      c.world.updateMatrixWorld(true);
+      for (const uid of selectedUids) {
+        const it = items.get(uid);
+        if (!it) continue;
+        tmp.setFromObject(it.group);
+        box.union(tmp);
+      }
+      for (const l of c.layers.values()) {
+        const lb = l.selection.getSelectionBox();
+        if (!lb) continue;
+        const s = l.holder.scale.x;
+        tmp.min.copy(lb.min).multiplyScalar(s);
+        tmp.max.copy(lb.max).multiplyScalar(s);
+        box.union(tmp);
+      }
+      if (!box.isEmpty()) {
+        const centerWorld = box.getCenter(new THREE.Vector3());
+        c.world.worldToLocal(centerWorld);
+        // If only SceneModel items were added, tmp was already in c.world local space; recompute cleanly:
+        const localBox = new THREE.Box3();
+        for (const uid of selectedUids) {
+          const it = items.get(uid);
+          if (!it) continue;
+          const b = new THREE.Box3().setFromObject(it.group);
+          b.min.sub(c.world.position);
+          b.max.sub(c.world.position);
+          localBox.union(b);
+        }
+        for (const l of c.layers.values()) {
+          const lb = l.selection.getSelectionBox();
+          if (!lb) continue;
+          const s = l.holder.scale.x;
+          localBox.expandByPoint(lb.min.clone().multiplyScalar(s));
+          localBox.expandByPoint(lb.max.clone().multiplyScalar(s));
+        }
+        if (!localBox.isEmpty()) localBox.getCenter(pivot.position);
+      }
+      pivot.rotation.set(0, 0, 0);
+      pivot.scale.set(1, 1, 1);
+    }
+    pivot.updateMatrixWorld();
+    tcHelper.visible = active && nav === null;
+    emitState();
+    c.invalidate();
+  };
+
+  const extractEntity = (layerKey: number, entityId: number): ModifiedItem | null => {
+    const l = c.layers.get(layerKey);
+    if (!l) return null;
+    const rawParts = l.model.extractEntityParts(entityId);
+    if (!rawParts.length) return null;
+
+    const s = l.holder.scale.x;
+    const box = new THREE.Box3();
+    const scaledParts = rawParts.map(p => {
+      const verts = new Float32Array(p.verts.length);
+      for (let i = 0; i < p.verts.length; i++) {
+        verts[i] = p.verts[i] * s;
+      }
+      const edges = new Float32Array(p.edges.length);
+      for (let i = 0; i < p.edges.length; i++) {
+        edges[i] = p.edges[i] * s;
+      }
+      for (let i = 0; i + 2 < verts.length; i += 3) {
+        box.expandByPoint(new THREE.Vector3(verts[i], verts[i + 1], verts[i + 2]));
+      }
+      for (let i = 0; i + 2 < edges.length; i += 3) {
+        box.expandByPoint(new THREE.Vector3(edges[i], edges[i + 1], edges[i + 2]));
+      }
+      return { ...p, verts, edges };
+    });
+
+    const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    const group = new THREE.Group();
+    group.position.copy(center);
+
+    const meshes: THREE.Mesh[] = [];
+    for (const p of scaledParts) {
+      for (let i = 0; i + 2 < p.verts.length; i += 3) {
+        p.verts[i] -= center.x; p.verts[i + 1] -= center.y; p.verts[i + 2] -= center.z;
+      }
+      for (let i = 0; i + 2 < p.edges.length; i += 3) {
+        p.edges[i] -= center.x; p.edges[i + 1] -= center.y; p.edges[i + 2] -= center.z;
+      }
+      if (p.verts.length && p.kind !== 'wire') {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(p.verts, 3));
+        if (p.colors) g.setAttribute('color', new THREE.BufferAttribute(p.colors, 3, p.colorsNormalized));
+        if (p.kind === 'glass') g.computeVertexNormals();
+        g.computeBoundingSphere();
+        const srcMat = p.material as THREE.MeshLambertMaterial & THREE.MeshStandardMaterial;
+        const mat = p.kind === 'glass'
+          ? new THREE.MeshStandardMaterial({
+              color: srcMat.color?.clone() ?? 0xffffff,
+              emissive: srcMat.emissive?.clone() ?? 0x000000,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: srcMat.opacity ?? 0.5,
+              roughness: srcMat.roughness ?? 0.3,
+              metalness: srcMat.metalness ?? 0,
+              depthWrite: false,
+            })
+          : new THREE.MeshLambertMaterial({
+              ...(p.colors ? { vertexColors: true } : { color: srcMat.color?.clone() ?? 0xffffff }),
+              side: THREE.DoubleSide,
+              flatShading: true,
+              polygonOffset: true,
+              polygonOffsetFactor: 1,
+              polygonOffsetUnits: 1,
+            });
+        const m = new THREE.Mesh(g, mat);
+        group.add(m);
+        meshes.push(m);
+      }
+      if (p.edges.length) {
+        const eg = new THREE.BufferGeometry();
+        eg.setAttribute('position', new THREE.BufferAttribute(p.edges, 3));
+        eg.computeBoundingSphere();
+        const srcEdgeMat = p.edgeMaterial as THREE.LineBasicMaterial;
+        const edgeMat = new THREE.LineBasicMaterial({
+          color: srcEdgeMat.color?.clone() ?? 0x1a1a1a,
+          transparent: srcEdgeMat.transparent,
+          opacity: srcEdgeMat.opacity,
+          depthWrite: srcEdgeMat.depthWrite,
+        });
+        const lines = new THREE.LineSegments(eg, edgeMat);
+        lines.raycast = () => { };
+        group.add(lines);
+      }
+    }
+
+    c.world.add(group);
+    group.updateMatrixWorld(true);
+    const uid = `mod_${nextUid++}`;
+    const item: ModifiedItem = {
+      uid,
+      layerKey,
+      entityId,
+      name: l.model.entityNames[entityId] || `Object #${entityId}`,
+      handle: l.model.entityHandles[entityId] || `#${entityId}`,
+      group,
+      meshes,
+      highlights: [],
+    };
+    items.set(uid, item);
+    return item;
+  };
+
+  /** Chuyển các entity gốc đang chọn sang ModifiedItem (ẩn bản gốc) để biến đổi trực tiếp. */
+  const ensureExtracted = (): boolean => {
+    let extractedAny = false;
+    internalSync = true;
+    try {
+      for (const l of c.layers.values()) {
+        const ids = l.selection.getSelectedIds();
+        if (!ids.length) continue;
+        for (const id of ids) {
+          const item = extractEntity(l.key, id);
+          if (item) {
+            selectedUids.add(item.uid);
+            setItemHighlight(item, true);
+            extractedAny = true;
+          }
+        }
+        l.model.setSuperseded(ids, true);
+        l.selection.select(null);
+      }
+    } finally {
+      internalSync = false;
+    }
+    if (extractedAny) {
+      updatePivotFromSelection();
+      onSelectionChange();
+    }
+    return extractedAny;
+  };
+
+  const snapshotSelected = () => {
+    pivot.updateMatrix();
+    pivotStartInv.copy(pivot.matrix).invert();
+    itemStartMats.clear();
+    for (const uid of selectedUids) {
+      const it = items.get(uid);
+      if (!it) continue;
+      it.group.updateMatrix();
+      itemStartMats.set(uid, it.group.matrix.clone());
+    }
+  };
+
+  const applyPivotDelta = () => {
+    pivot.updateMatrix();
+    const delta = pivot.matrix.clone().multiply(pivotStartInv);
+    for (const [uid, startM] of itemStartMats) {
+      const it = items.get(uid);
+      if (!it) continue;
+      const next = delta.clone().multiply(startM);
+      next.decompose(it.group.position, it.group.quaternion, it.group.scale);
+      it.group.updateMatrixWorld(true);
+    }
+  };
+
+  tc.addEventListener('dragging-changed', (e: { value: unknown }) => {
+    const dragging = !!e.value;
+    c.controls.enabled = !dragging;
+    if (dragging) {
+      ensureExtracted();
+      snapshotSelected();
+    } else {
+      emitState();
+    }
+    c.invalidate();
+  });
+
+  tc.addEventListener('objectChange', () => {
+    applyPivotDelta();
+    emitState();
+    c.invalidate();
+  });
+
+  const setNdFromClient = (clientX: number, clientY: number) => {
+    const rect = c.renderer.domElement.getBoundingClientRect();
+    ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  };
+
+  const cloneModifiedItem = (src: ModifiedItem): ModifiedItem => {
+    const group = new THREE.Group();
+    group.position.copy(src.group.position);
+    group.quaternion.copy(src.group.quaternion);
+    group.scale.copy(src.group.scale);
+    const meshes: THREE.Mesh[] = [];
+    for (const child of src.group.children) {
+      if (src.highlights.includes(child)) continue;
+      if (child instanceof THREE.Mesh) {
+        const m = new THREE.Mesh(
+          child.geometry.clone(),
+          (child.material as THREE.Material).clone(),
+        );
+        group.add(m);
+        meshes.push(m);
+      } else if (child instanceof THREE.LineSegments) {
+        const l = new THREE.LineSegments(
+          child.geometry.clone(),
+          (child.material as THREE.Material).clone(),
+        );
+        l.raycast = () => { };
+        group.add(l);
+      }
+    }
+    c.world.add(group);
+    group.updateMatrixWorld(true);
+    const uid = `mod_${nextUid++}`;
+    const item: ModifiedItem = {
+      uid,
+      layerKey: src.layerKey,
+      entityId: -1,
+      name: `${src.name} (Copy)`,
+      handle: `${src.handle}-copy`,
+      group,
+      meshes,
+      highlights: [],
+    };
+    items.set(uid, item);
+    return item;
+  };
+
+  const removeModifiedItem = (item: ModifiedItem) => {
+    setItemHighlight(item, false);
+    item.group.parent?.remove(item.group);
+    for (const child of item.group.children) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        (child.material as THREE.Material).dispose();
+      } else if (child instanceof THREE.LineSegments) {
+        child.geometry.dispose();
+        (child.material as THREE.Material).dispose();
+      }
+    }
+    items.delete(item.uid);
+    selectedUids.delete(item.uid);
+  };
+
+  return {
+    setActive(on) {
+      if (active === on) return;
+      active = on;
+      if (!on) nav = null;
+      tc.enabled = on && nav === null;
+      tcHelper.visible = on && nav === null && hasAnySelection();
+      c.cursors.setModifyMode(on && nav === null ? mode : null);
+      emitState();
+      c.invalidate();
+    },
+    isActive: () => active,
+    setMode(m) {
+      mode = m;
+      nav = null;
+      tc.enabled = active;
+      tcHelper.visible = active && hasAnySelection();
+      applyTcSettings();
+      if (active) applyNavMode(c, 'modify', c.state.fpActive, 'orbit');
+      c.cursors.setModifyMode(active ? mode : null);
+      emitState();
+      c.invalidate();
+    },
+    setNav(n) {
+      nav = n;
+      tc.enabled = active && nav === null;
+      tcHelper.visible = active && nav === null && hasAnySelection();
+      if (active) applyNavMode(c, 'modify', c.state.fpActive, nav ?? 'orbit');
+      c.cursors.setModifyMode(active && nav === null ? mode : null);
+      c.invalidate();
+    },
+    isDragging: () => (active && nav === null && !!tc.axis) || !c.controls.enabled,
+    setPosition(x, y, z) {
+      if (!hasAnySelection()) return;
+      ensureExtracted();
+      snapshotSelected();
+      pivot.position.set(x, y, z);
+      applyPivotDelta();
+      emitState();
+      c.invalidate();
+    },
+    setRotation(rx, ry, rz) {
+      if (!hasAnySelection()) return;
+      ensureExtracted();
+      snapshotSelected();
+      pivot.rotation.set(rx * DEG2RAD, ry * DEG2RAD, rz * DEG2RAD);
+      applyPivotDelta();
+      emitState();
+      c.invalidate();
+    },
+    setScale(sx, sy, sz) {
+      if (!hasAnySelection()) return;
+      ensureExtracted();
+      snapshotSelected();
+      pivot.scale.set(
+        Math.abs(sx) < 1e-4 ? 1e-4 : sx,
+        Math.abs(sy) < 1e-4 ? 1e-4 : sy,
+        Math.abs(sz) < 1e-4 ? 1e-4 : sz,
+      );
+      applyPivotDelta();
+      emitState();
+      c.invalidate();
+    },
+    duplicate() {
+      if (!hasAnySelection()) return;
+      ensureExtracted();
+      const clones: ModifiedItem[] = [];
+      for (const uid of [...selectedUids]) {
+        const it = items.get(uid);
+        if (it) clones.push(cloneModifiedItem(it));
+      }
+      for (const uid of selectedUids) {
+        const it = items.get(uid);
+        if (it) setItemHighlight(it, false);
+      }
+      selectedUids.clear();
+      for (const cl of clones) {
+        selectedUids.add(cl.uid);
+        setItemHighlight(cl, true);
+      }
+      updatePivotFromSelection();
+      onSelectionChange();
+    },
+    deleteSelected() {
+      if (!hasAnySelection()) return;
+      internalSync = true;
+      try {
+        for (const l of c.layers.values()) {
+          const ids = l.selection.getSelectedIds();
+          if (ids.length) {
+            l.model.setSuperseded(ids, true);
+            l.selection.select(null);
+          }
+        }
+        for (const uid of [...selectedUids]) {
+          const it = items.get(uid);
+          if (it) removeModifiedItem(it);
+        }
+      } finally {
+        internalSync = false;
+      }
+      updatePivotFromSelection();
+      onSelectionChange();
+    },
+    syncFromSelection() {
+      if (internalSync) return;
+      updatePivotFromSelection();
+    },
+    syncCamera() {
+      tc.camera = c.camera;
+    },
+    pickModified(clientX, clientY) {
+      if (!items.size) return null;
+      setNdFromClient(clientX, clientY);
+      raycaster.setFromCamera(ndc, c.camera);
+      const targets: THREE.Object3D[] = [];
+      for (const it of items.values()) targets.push(...it.meshes);
+      if (!targets.length) return null;
+      const hits = raycaster.intersectObjects(targets, false);
+      if (!hits.length) return null;
+      const hit = hits[0];
+      for (const it of items.values()) {
+        if (it.meshes.includes(hit.object as THREE.Mesh)) {
+          return { item: it, distance: hit.distance, point: hit.point };
+        }
+      }
+      return null;
+    },
+    selectModified(item, additive) {
+      if (!additive) {
+        for (const uid of selectedUids) {
+          const it = items.get(uid);
+          if (it) setItemHighlight(it, false);
+        }
+        selectedUids.clear();
+      }
+      if (additive && selectedUids.has(item.uid)) {
+        selectedUids.delete(item.uid);
+        setItemHighlight(item, false);
+      } else {
+        selectedUids.add(item.uid);
+        setItemHighlight(item, true);
+      }
+      updatePivotFromSelection();
+    },
+    clearModifiedSelection(silent = false) {
+      if (!selectedUids.size) return;
+      for (const uid of selectedUids) {
+        const it = items.get(uid);
+        if (it) setItemHighlight(it, false);
+      }
+      selectedUids.clear();
+      if (!silent) updatePivotFromSelection();
+    },
+    getSelectedSelectionInfo() {
+      if (!selectedUids.size) return null;
+      const list = [...selectedUids].map(uid => items.get(uid)).filter((x): x is ModifiedItem => !!x);
+      if (!list.length) return null;
+      let tris = 0, lines = 0;
+      const box = new THREE.Box3();
+      const tmp = new THREE.Box3();
+      for (const it of list) {
+        for (const m of it.meshes) tris += (m.geometry.getAttribute('position')?.count ?? 0) / 3;
+        tmp.setFromObject(it.group);
+        box.union(tmp);
+      }
+      const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
+      const first = list[0];
+      const layerName = c.layers.get(first.layerKey)?.name;
+      return {
+        id: first.entityId,
+        handle: list.length === 1 ? first.handle : `${list.length} đối tượng`,
+        name: list.length === 1 ? first.name : 'Nhiều đối tượng',
+        triangles: tris,
+        lines,
+        size: [size.x, size.z, size.y],
+        handles: list.map(x => x.handle),
+        ...(list.length > 1 ? { count: list.length } : {}),
+        ...(layerName ? { file: layerName } : {}),
+      };
+    },
+    getSelectedBounds(target = new THREE.Box3()) {
+      if (!selectedUids.size) return null;
+      target.makeEmpty();
+      const tmp = new THREE.Box3();
+      for (const uid of selectedUids) {
+        const it = items.get(uid);
+        if (!it) continue;
+        tmp.setFromObject(it.group);
+        target.union(tmp);
+      }
+      return target.isEmpty() ? null : target;
+    },
+    clearAll() {
+      for (const it of [...items.values()]) removeModifiedItem(it);
+      updatePivotFromSelection();
+    },
+    dispose() {
+      this.clearAll();
+      for (const m of helperMats) m.dispose();
+      tc.dispose();
+      c.scene.remove(tcHelper);
+      c.world.remove(pivot);
+    },
+  };
+}

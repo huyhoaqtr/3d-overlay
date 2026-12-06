@@ -161,6 +161,45 @@ export const VIEWER_CURSORS = {
     'default',
   ),
 
+  /** Modify Move: tam giác mũi nhọn + mũi tên 4 hướng */
+  modifyMove: svgCursor(
+    withCorner(
+      outlinedPath(
+        'M18 7.5L21 10.8H19.1V15.9H24.2V14L27.5 17L24.2 20V18.1H19.1V23.2H21L18 26.5L15 23.2H16.9V18.1H11.8V20L8.5 17L11.8 14V15.9H16.9V10.8H15Z',
+        FILL,
+        1.3,
+      ),
+    ),
+    2,
+    2,
+    'move',
+  ),
+
+  /** Modify Rotate: tam giác mũi nhọn + mũi tên xoay tròn */
+  modifyRotate: svgCursor(
+    withCorner(
+      outlinedPath(
+        'M25.5 12.2A8.5 8.5 0 1 0 26.2 18.8L24.1 18.1A6.3 6.3 0 1 1 23.6 13.8L21.2 14.6L26.8 16.5L27.4 10.6Z',
+        FILL,
+        1.3,
+      ),
+    ),
+    2,
+    2,
+    'grab',
+  ),
+
+  /** Modify Scale: tam giác mũi nhọn + ô vuông & mũi tên phóng to chéo */
+  modifyScale: svgCursor(
+    withCorner(
+      outlinedPath('M9.5 17.5H17.5V25.5H9.5Z', FILL, 1.35) +
+        outlinedPath('M18.5 15.5L23.5 10.5L21.5 8.5H27.5V14.5L25.5 12.5L20.5 17.5Z', ACTIVE_FILL, 1.3),
+    ),
+    2,
+    2,
+    'nwse-resize',
+  ),
+
   /** Section Move: rê/kéo mũi tên đẩy mặt phẳng cắt (mũi tên khối 2 đầu + đường mặt cắt ngang) */
   sectionMove: svgCursor(
     `<path d="M5 16H27" stroke="${FILL}" stroke-width="3.6" stroke-linecap="round"/>` +
@@ -328,9 +367,11 @@ export function getMarkupCursor(tool: MarkupTool, strokeColor = ACCENT): string 
 
 export type ActiveDragCursor = 'orbit' | 'pan' | 'zoom' | 'zoom-in' | 'zoom-out' | null;
 export type SectionHandleCursor = 'arrow' | 'rotU' | 'rotV' | null;
+export type ModifyCursorMode = 'translate' | 'rotate' | 'scale' | null;
 
 export interface CursorManager {
   setMode(navCommand: NavCommand, firstPerson: boolean): void;
+  setModifyMode(mode: ModifyCursorMode): void;
   setFirstPerson(on: boolean): void;
   setCubeHover(hover: boolean): void;
   setSectionHandle(handle: SectionHandleCursor): void;
@@ -344,6 +385,7 @@ export interface CursorManager {
 export function createCursorManager(dom: HTMLElement): CursorManager {
   let navCommand: NavCommand = 'orbit';
   let firstPerson = false;
+  let modifyMode: ModifyCursorMode = null;
   let cubeHover = false;
   let sectionHandle: SectionHandleCursor = null;
   let boxSelecting = false;
@@ -362,6 +404,9 @@ export function createCursorManager(dom: HTMLElement): CursorManager {
     if (activeDrag === 'zoom-out') return VIEWER_CURSORS.zoomOut;
     if (activeDrag === 'zoom') return VIEWER_CURSORS.zoom;
     if (cubeHover) return 'pointer';
+    if (modifyMode === 'translate') return VIEWER_CURSORS.modifyMove;
+    if (modifyMode === 'rotate') return VIEWER_CURSORS.modifyRotate;
+    if (modifyMode === 'scale') return VIEWER_CURSORS.modifyScale;
     if (navCommand === 'measure') return VIEWER_CURSORS.measure;
     if (firstPerson) return VIEWER_CURSORS.firstPerson;
     switch (navCommand) {
@@ -389,6 +434,11 @@ export function createCursorManager(dom: HTMLElement): CursorManager {
     setMode(cmd, fp) {
       navCommand = cmd;
       firstPerson = fp;
+      sync();
+    },
+    setModifyMode(mode) {
+      if (modifyMode === mode) return;
+      modifyMode = mode;
       sync();
     },
     setFirstPerson(on) {

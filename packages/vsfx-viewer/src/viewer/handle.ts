@@ -56,11 +56,20 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       c.measure.clearAll();
       c.section.setType(null);
       c.explode.set(0);
+      c.modify.clearAll();
+      c.modify.setActive(false);
       c.renderer.clippingPlanes = [];
       c.updateSectionCaps();
       selection.selectIn(null, null);
       c.invalidate();
     },
+    setModifyMode: mode => { getCtx()?.modify.setMode(mode); },
+    setModifyNav: nav => { getCtx()?.modify.setNav(nav); },
+    setModifyPosition: (x, y, z) => { getCtx()?.modify.setPosition(x, y, z); },
+    setModifyRotation: (rx, ry, rz) => { getCtx()?.modify.setRotation(rx, ry, rz); },
+    setModifyScale: (sx, sy, sz) => { getCtx()?.modify.setScale(sx, sy, sz); },
+    duplicateSelected: () => { getCtx()?.modify.duplicate(); },
+    deleteSelectedEntities: () => { getCtx()?.modify.deleteSelected(); },
     fitToView: () => {
       const c = getCtx();
       if (c) fitView(c);

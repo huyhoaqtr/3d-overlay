@@ -10,6 +10,7 @@ import type {
   MeasureUnit,
   MeshData,
   ModelSummary,
+  ModifyState,
   SelectionInfo,
   Vec3,
   Viewpoint,
@@ -20,6 +21,7 @@ import { useResetScrollOnKeyboardClose } from './hooks/useResetScrollOnKeyboardC
 import { Header } from './components/layout/Header';
 import { BottomToolbar } from './components/layout/BottomToolbar';
 import { MarkupToolbar } from './components/layout/MarkupToolbar';
+import { ModifyToolbar, type ModifyNav } from './components/layout/ModifyToolbar';
 import { MarkupOverlay } from './components/viewport/MarkupOverlay';
 import { SidePanelContainer } from './components/panels/SidePanelContainer';
 import { ViewsPanel, type SampleInfo } from './components/panels/ViewsPanel';
@@ -220,6 +222,8 @@ export default function App() {
   const [markupTool, setMarkupTool] = useState<MarkupTool>('pen');
   const [markupStyle, setMarkupStyle] = useState<MarkupStyle>({ color: '#ff0000', width: 2.5, lineType: 'solid' });
   const [selectedMarkupId, setSelectedMarkupId] = useState<string | null>(null);
+  const [modifyState, setModifyState] = useState<ModifyState | null>(null);
+  const [modifyNav, setModifyNav] = useState<ModifyNav>(null);
 
   const viewerRef = useRef<ViewerHandle>(null);
   const clients = useRef(new Map<number, VsfxWorkerClient>());
@@ -553,6 +557,26 @@ export default function App() {
     setViewpoints(prev => [...prev, vp]);
   }, [viewpoints.length, markups]);
 
+  useEffect(() => {
+    if (navCommand !== 'modify') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape') {
+        setModifyNav(null);
+        setNavCommand(is2D ? 'pan' : 'orbit');
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        viewerRef.current?.deleteSelectedEntities?.();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        viewerRef.current?.duplicateSelected?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navCommand, is2D]);
+
   const activeNavForViewer = navCommand === 'markup' ? (markupTool === 'pan' ? 'pan' : 'orbit') : navCommand;
 
   return (
@@ -663,6 +687,7 @@ export default function App() {
           onSelect={setSelection}
           onHiddenChange={setHasHidden}
           onMeasureStateChange={setMeasureState}
+          onModifyStateChange={setModifyState}
         />
 
         <LoadingOverlay layers={panelLayers} view={loadingView} />
@@ -725,7 +750,7 @@ export default function App() {
           />
         )}
 
-        {/* Autodesk Bottom Toolbar / Markup Toolbar (ẩn khi chưa có mô hình) */}
+        {/* Autodesk Bottom Toolbar / Markup Toolbar / Modify Toolbar (ẩn khi chưa có mô hình) */}
         {hasModel && (navCommand === 'markup' ? (
           <MarkupToolbar
             is2D={is2D}
@@ -769,6 +794,19 @@ export default function App() {
               setSelectedMarkupId(null);
               setNavCommand(is2D ? 'pan' : 'orbit');
             }}
+          />
+        ) : navCommand === 'modify' && !is2D ? (
+          <ModifyToolbar
+            state={modifyState}
+            nav={modifyNav}
+            onNavChange={n => { setModifyNav(n); viewerRef.current?.setModifyNav?.(n); }}
+            onModeChange={m => viewerRef.current?.setModifyMode?.(m)}
+            onPositionChange={(x, y, z) => viewerRef.current?.setModifyPosition?.(x, y, z)}
+            onRotationChange={(rx, ry, rz) => viewerRef.current?.setModifyRotation?.(rx, ry, rz)}
+            onScaleChange={(sx, sy, sz) => viewerRef.current?.setModifyScale?.(sx, sy, sz)}
+            onDuplicate={() => viewerRef.current?.duplicateSelected?.()}
+            onDelete={() => viewerRef.current?.deleteSelectedEntities?.()}
+            onClose={() => { setModifyNav(null); setNavCommand(is2D ? 'pan' : 'orbit'); }}
           />
         ) : (
           <BottomToolbar

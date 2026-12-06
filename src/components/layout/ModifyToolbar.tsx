@@ -1,0 +1,204 @@
+import React, { useEffect, useState } from 'react';
+import type { ModifyMode, ModifyState } from 'vsfx-viewer';
+import { CloseIcon, DuplicateIcon, MoveIcon, OrbitIcon, PanIcon, RotateIcon, ScaleIcon, TrashIcon, ZoomIcon } from '../ui/Icons';
+
+export type ModifyNav = 'orbit' | 'pan' | 'zoom' | null;
+
+interface ModifyToolbarProps {
+  state: ModifyState | null;
+  nav: ModifyNav;
+  onNavChange: (nav: ModifyNav) => void;
+  onModeChange: (mode: ModifyMode) => void;
+  onPositionChange: (x: number, y: number, z: number) => void;
+  onRotationChange: (rx: number, ry: number, rz: number) => void;
+  onScaleChange: (sx: number, sy: number, sz: number) => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+}
+
+const AXES = ['X', 'Y', 'Z'] as const;
+
+const NumField: React.FC<{ axis: string; value: number; step: number; digits: number; disabled: boolean; onCommit: (v: number) => void }> = ({
+  axis, value, step, digits, disabled, onCommit,
+}) => {
+  const [text, setText] = useState(value.toFixed(digits));
+  const [editing, setEditing] = useState(false);
+  useEffect(() => { if (!editing) setText(value.toFixed(digits)); }, [value, digits, editing]);
+  const commit = () => {
+    setEditing(false);
+    const v = Number(text);
+    if (Number.isFinite(v)) onCommit(v); else setText(value.toFixed(digits));
+  };
+  return (
+    <label className={`modify-field axis-${axis.toLowerCase()}`}>
+      <span>{axis}</span>
+      <input
+        type="number"
+        step={step}
+        value={text}
+        disabled={disabled}
+        onFocus={() => setEditing(true)}
+        onChange={e => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={e => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          if (e.key === 'Escape') { setEditing(false); setText(value.toFixed(digits)); (e.target as HTMLInputElement).blur(); }
+          e.stopPropagation();
+        }}
+      />
+    </label>
+  );
+};
+
+export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
+  state,
+  nav,
+  onNavChange,
+  onModeChange,
+  onPositionChange,
+  onRotationChange,
+  onScaleChange,
+  onDuplicate,
+  onDelete,
+  onClose,
+}) => {
+  const mode = state?.mode ?? 'translate';
+  const count = state?.selectedCount ?? 0;
+  const disabled = count === 0;
+
+  const values = mode === 'translate' ? state?.position : mode === 'rotate' ? state?.rotation : state?.scale;
+  const v = values ?? (mode === 'scale' ? [1, 1, 1] : [0, 0, 0]);
+  const unit = mode === 'translate' ? 'm' : mode === 'rotate' ? '°' : '×';
+  const step = mode === 'translate' ? 0.1 : mode === 'rotate' ? 5 : 0.1;
+  const digits = mode === 'rotate' ? 1 : 3;
+
+  const commit = (idx: number, val: number) => {
+    const next: [number, number, number] = [v[0], v[1], v[2]];
+    next[idx] = val;
+    if (mode === 'translate') onPositionChange(...next);
+    else if (mode === 'rotate') onRotationChange(...next);
+    else onScaleChange(...next);
+  };
+
+  return (
+    <div className="autodesk-bottom-bar-wrapper">
+      {/* Thanh thông số toạ độ / góc xoay / tỉ lệ */}
+      <div className="section-sub-toolbar modify-sub-toolbar">
+        <div className={`modify-fields${disabled ? ' disabled' : ''}`}>
+          {AXES.map((axis, i) => (
+            <NumField key={`${mode}-${axis}`} axis={axis} value={v[i]} step={step} digits={digits} disabled={disabled} onCommit={val => commit(i, val)} />
+          ))}
+          <span className="modify-unit">{unit}</span>
+        </div>
+
+        {count > 0 && <span className="modify-count">{count} đối tượng</span>}
+      </div>
+
+      {/* Thanh dock chính của chế độ Modify (giống MarkupToolbar) */}
+      <div className="dock-groups-row">
+        <div className="autodesk-main-toolbar dock-group">
+          <button
+            type="button"
+            className={`tool-cmd-btn ${nav === 'pan' ? 'active' : ''}`}
+            onClick={() => onNavChange('pan')}
+            title="Trượt tịnh tiến khung nhìn (Pan)"
+          >
+            <PanIcon size={20} />
+            <span className="cmd-label">Pan</span>
+          </button>
+
+          <button
+            type="button"
+            className={`tool-cmd-btn ${nav === 'orbit' ? 'active' : ''}`}
+            onClick={() => onNavChange('orbit')}
+            title="Xoay mô hình (Orbit)"
+          >
+            <OrbitIcon size={20} />
+            <span className="cmd-label">Orbit</span>
+          </button>
+
+          <button
+            type="button"
+            className={`tool-cmd-btn ${nav === 'zoom' ? 'active' : ''}`}
+            onClick={() => onNavChange('zoom')}
+            title="Phóng to / Thu nhỏ (Zoom)"
+          >
+            <ZoomIcon size={20} />
+            <span className="cmd-label">Zoom</span>
+          </button>
+        </div>
+
+        <div className="autodesk-main-toolbar dock-group">
+          <button
+            type="button"
+            className={`tool-cmd-btn ${nav === null && mode === 'translate' ? 'active' : ''}`}
+            onClick={() => { onNavChange(null); onModeChange('translate'); }}
+            title="Di chuyển đối tượng (Move)"
+          >
+            <MoveIcon size={20} />
+            <span className="cmd-label">Move</span>
+          </button>
+
+          <button
+            type="button"
+            className={`tool-cmd-btn ${nav === null && mode === 'rotate' ? 'active' : ''}`}
+            onClick={() => { onNavChange(null); onModeChange('rotate'); }}
+            title="Xoay đối tượng (Rotate)"
+          >
+            <RotateIcon size={20} />
+            <span className="cmd-label">Rotate</span>
+          </button>
+
+          <button
+            type="button"
+            className={`tool-cmd-btn ${nav === null && mode === 'scale' ? 'active' : ''}`}
+            onClick={() => { onNavChange(null); onModeChange('scale'); }}
+            title="Phóng to / thu nhỏ đối tượng (Scale)"
+          >
+            <ScaleIcon size={20} />
+            <span className="cmd-label">Scale</span>
+          </button>
+        </div>
+
+        <div className="autodesk-main-toolbar dock-group">
+          <button
+            type="button"
+            className="tool-cmd-btn"
+            disabled={disabled}
+            onClick={onDuplicate}
+            style={{ opacity: disabled ? 0.4 : 1 }}
+            title="Nhân bản đối tượng đang chọn (Ctrl+D)"
+          >
+            <DuplicateIcon size={20} />
+            <span className="cmd-label">Duplicate</span>
+          </button>
+
+          <button
+            type="button"
+            className="tool-cmd-btn"
+            disabled={disabled}
+            onClick={onDelete}
+            style={{ opacity: disabled ? 0.4 : 1 }}
+            title="Xoá đối tượng đang chọn (Delete)"
+          >
+            <TrashIcon size={20} />
+            <span className="cmd-label">Delete</span>
+          </button>
+        </div>
+
+        <div className="autodesk-main-toolbar dock-group">
+          <button
+            type="button"
+            className="tool-cmd-btn"
+            onClick={onClose}
+            title="Thoát chế độ Modify (Esc)"
+          >
+            <CloseIcon size={20} />
+            <span className="cmd-label">Close</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

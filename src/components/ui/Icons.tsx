@@ -637,6 +637,59 @@ export function MoreVerticalIcon({ size = 20, className = '', ...props }: IconPr
   );
 }
 
+export function ModifyIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M12 3L4 7.5v9L12 21l2.5-1.4" />
+      <path d="M12 3l8 4.5v3" />
+      <path d="M4 7.5L12 12l8-4.5" />
+      <path d="M12 12v9" />
+      <path d="M19.8 13.2l1.5 1.5-5.3 5.3H14.5v-1.5l5.3-5.3z" />
+    </svg>
+  );
+}
+
+export function MoveIcon({ size = 20, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M12 13V4" />
+      <polyline points="9.5 6.5 12 4 14.5 6.5" />
+      <path d="M12 13l7.5 4.3" />
+      <polyline points="18.6 14.1 19.5 17.3 16.3 18.2" />
+      <path d="M12 13l-7.5 4.3" />
+      <polyline points="7.7 18.2 4.5 17.3 5.4 14.1" />
+    </svg>
+  );
+}
+
+export function RotateIcon({ size = 16, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+      <polyline points="20 4 20 9 15 9" />
+    </svg>
+  );
+}
+
+export function ScaleIcon({ size = 16, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="3" y="11" width="10" height="10" rx="1" />
+      <path d="M14 10l7-7" />
+      <polyline points="15 3 21 3 21 9" />
+    </svg>
+  );
+}
+
+export function DuplicateIcon({ size = 16, className = '', ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+      <rect x="8" y="8" width="13" height="13" rx="2" />
+      <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+    </svg>
+  );
+}
+
 export function CompareIcon({ size = 16, className = '', ...props }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>

@@ -10,6 +10,7 @@ import { createInteraction } from './interaction';
 import { createKeyboardShortcuts } from './keyboard';
 import { createSectionCaps } from './section/sectionCaps';
 import { createExplode } from './explode';
+import { createModifyTool } from './modify/modifyTool';
 import { createSectionTool } from './section/sectionTool';
 import { createCursorManager } from './cursors';
 import type { SelectionApi } from './selectionApi';
@@ -78,7 +79,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
 
   c.invalidate = () => { c.state.dirty = true; };
   c.setActiveCamera = cam => setActiveCamera(c, cam);
-  c.onCameraChange = setCamera;
+  c.onCameraChange = cam => { c.modify?.syncCamera(); setCamera(cam); };
 
   c.measure = new MeasureManager(
     measureEl,
@@ -98,6 +99,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
   // đăng ký TRƯỚC interaction để bắt cú nhấn lên tay nắm trước orbit / chọn
   c.section = createSectionTool(c);
   c.explode = createExplode(c);
+  c.modify = createModifyTool(c, state => callbacks().onModifyStateChange?.(state), () => selection.reportSelection());
 
   const anims = createViewAnimations(c);
   c.snapView = anims.snapView;
@@ -139,6 +141,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
       wheel.dispose();
       c.section.dispose();
       c.explode.dispose();
+      c.modify.dispose();
       c.firstPerson.dispose();
       c.measure.dispose();
       c.axisGizmo.dispose();

@@ -643,6 +643,10 @@ export class SelectionController {
     return this.selected.size ? this.info() : null;
   }
 
+  getSelectedIds(): number[] {
+    return [...this.selected];
+  }
+
   private clearHighlight() {
     for (const o of this.highlights) {
       o.parent?.remove(o);

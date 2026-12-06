@@ -322,6 +322,8 @@ export class SceneModel {
   readonly parts = new Map<number, EntityPart[]>();
   readonly unselectable = new Set<number>();
   private hidden = new Set<number>();
+  /** đối tượng gốc đã bị thay bằng bản chỉnh sửa / bị xoá trong phiên Modify (không bị showAll mở lại) */
+  private superseded = new Set<number>();
   private warmTimer: number | null = null;
   private disposed = false;
   private onTextureReady?: () => void;
@@ -855,7 +857,11 @@ export class SceneModel {
   }
 
   isHidden(entity: number): boolean {
-    return this.hidden.has(entity);
+    return this.hidden.has(entity) || this.superseded.has(entity);
+  }
+
+  private isMasked(entity: number): boolean {
+    return this.hidden.has(entity) || this.superseded.has(entity);
   }
 
   isUnselectable(entity: number): boolean {
@@ -913,7 +919,7 @@ export class SceneModel {
     if (b.kind !== 'wire' && b.vIndex) {
       const src = b.vIndex;
       let hiddenAny = false;
-      for (const r of b.ranges) if (this.hidden.has(r.entity) && (r.iCount ?? r.vCount)) { hiddenAny = true; break; }
+      for (const r of b.ranges) if (this.isMasked(r.entity) && (r.iCount ?? r.vCount)) { hiddenAny = true; break; }
       if (!hiddenAny) {
         // không ẩn gì: vẽ thẳng bố cục gốc (chung mảng với BVH), bỏ buffer vẽ riêng để trả RAM
         b.drawIndex = null;
@@ -936,7 +942,7 @@ export class SceneModel {
     const total = (b.edgeQ ?? b.edgePositions).length / 3;
     if (!total) return;
     const spans: [number, number][] = [];
-    for (const r of b.ranges) if (r.eCount && this.hidden.has(r.entity)) spans.push([r.eStart, r.eStart + r.eCount]);
+    for (const r of b.ranges) if (r.eCount && this.isMasked(r.entity)) spans.push([r.eStart, r.eStart + r.eCount]);
     if (!spans.length) {
       b.eIndex = null;
       b.lines.geometry.setIndex(null);
@@ -960,7 +966,7 @@ export class SceneModel {
       if (!('attr' in b)) { this.compactDraw(b); continue; }
       b.attr.needsUpdate = true;
       let any = false;
-      for (const id of b.entityIds) if (!this.hidden.has(id)) { any = true; break; }
+      for (const id of b.entityIds) if (!this.isMasked(id)) { any = true; break; }
       b.empty = !any;
     }
     this.applyVisibility();
@@ -969,7 +975,7 @@ export class SceneModel {
   /** Ghi ma trận đang vẽ của instance `i`: 0 nếu đối tượng ẩn, không thì ma trận gốc + offset bung hiện tại. */
   private writeInstance(g: InstGroup, i: number) {
     const a = g.attr.array as Float32Array, o = i * 16, id = g.entityIds[i];
-    if (this.hidden.has(id)) { a.fill(0, o, o + 16); return; }
+    if (this.isMasked(id)) { a.fill(0, o, o + 16); return; }
     for (let k = 0; k < 16; k++) a[o + k] = g.orig[o + k];
     const f = this.explodeApplied, v = f ? this.explodeVec?.get(id) : undefined;
     if (v) { a[o + 12] += v[0] * f; a[o + 13] += v[1] * f; a[o + 14] += v[2] * f; }
@@ -980,10 +986,86 @@ export class SceneModel {
     if (visible === !this.hidden.has(entity)) return;
     const own = dirty ?? new Set<Batch | InstGroup>();
     if (visible) this.hidden.delete(entity); else this.hidden.add(entity);
-    this.mask(entity, visible, own);
+    const vis = !this.isMasked(entity);
+    this.mask(entity, vis, own);
     const tm = this.textMeshes.get(entity);
-    if (tm) for (const m of tm) m.visible = visible;
+    if (tm) for (const m of tm) m.visible = vis;
     if (!dirty) this.flushDraw(own);
+  }
+
+  /** Ẩn/hiện vĩnh viễn đối tượng gốc khi được tách sang Modify hoặc Delete (không bị showAll khôi phục). */
+  setSuperseded(entities: Iterable<number>, on: boolean) {
+    const dirty = new Set<Batch | InstGroup>();
+    for (const entity of entities) {
+      if (on === this.superseded.has(entity)) continue;
+      if (on) this.superseded.add(entity); else this.superseded.delete(entity);
+      const vis = !this.isMasked(entity);
+      this.mask(entity, vis, dirty);
+      const tm = this.textMeshes.get(entity);
+      if (tm) for (const m of tm) m.visible = vis;
+    }
+    this.flushDraw(dirty);
+  }
+
+  /** Trích xuất hình học (trong hệ `model.group`) của một entity để dựng bản có thể di chuyển / xoay / phóng to-nhỏ / nhân bản. */
+  extractEntityParts(entity: number): {
+    verts: Float32Array;
+    edges: Float32Array;
+    kind: ChunkKind;
+    material: THREE.Material;
+    edgeMaterial: THREE.Material;
+    colors?: Float32Array | Uint16Array;
+    colorsNormalized?: boolean;
+  }[] {
+    const out: {
+      verts: Float32Array;
+      edges: Float32Array;
+      kind: ChunkKind;
+      material: THREE.Material;
+      edgeMaterial: THREE.Material;
+      colors?: Float32Array | Uint16Array;
+      colorsNormalized?: boolean;
+    }[] = [];
+    for (const p of this.parts.get(entity) ?? []) {
+      const verts = partTris(p);
+      const edges = partEdges(p);
+      if (!verts.length && !edges.length) continue;
+      let material = p.batch.mesh.material as THREE.Material;
+      let edgeMaterial = p.batch.lines.material as THREE.Material;
+      if (p.inst) {
+        const g = p.inst.group;
+        const idx = g.parts.indexOf(p.batch);
+        if (idx >= 0) {
+          if (g.meshes[idx]) material = g.meshes[idx].material as THREE.Material;
+          if (g.lines[idx]) edgeMaterial = g.lines[idx].material as THREE.Material;
+        }
+      }
+      const colAttr = p.batch.mesh.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+      let colors: Float32Array | Uint16Array | undefined;
+      if (colAttr && verts.length > 0) {
+        const src = colAttr.array as Float32Array | Uint16Array;
+        if (p.range.iCount !== undefined && p.batch.vIndex) {
+          const idx = p.batch.vIndexOrig ?? p.batch.vIndex;
+          const outC = new (src.constructor as Float32ArrayConstructor | Uint16ArrayConstructor)(p.range.iCount * 3);
+          for (let k = 0; k < p.range.iCount; k++) {
+            const vi = idx[p.range.iStart! + k] * 3, o = k * 3;
+            outC[o] = src[vi]; outC[o + 1] = src[vi + 1]; outC[o + 2] = src[vi + 2];
+          }
+          colors = outC;
+        } else {
+          colors = src.slice(p.range.vStart * 3, (p.range.vStart + p.range.vCount) * 3);
+        }
+      }
+      out.push({
+        verts: verts.slice(),
+        edges: edges.slice(),
+        kind: p.batch.kind,
+        material,
+        edgeMaterial,
+        ...(colors ? { colors, colorsNormalized: colAttr!.normalized } : {}),
+      });
+    }
+    return out;
   }
 
   hide(entities: Iterable<number>) {

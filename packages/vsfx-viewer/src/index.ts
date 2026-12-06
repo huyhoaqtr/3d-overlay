@@ -30,6 +30,8 @@ export type {
 // --- kiểu công khai
 export type {
   CameraSnapshot,
+  ModifyMode,
+  ModifyState,
   ViewLayer,
   ViewerCallbacks,
   ViewerHandle,

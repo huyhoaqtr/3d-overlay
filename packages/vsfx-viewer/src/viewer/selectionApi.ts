@@ -32,18 +32,29 @@ export function createSelectionApi(
       const info = l.selection.getSelectionInfo();
       if (info) infos.push({ l, info });
     }
-    if (!infos.length) {
+    const modInfo = c.modify.getSelectedSelectionInfo();
+    if (!infos.length && !modInfo) {
       c.active = null;
       cbs.onSelect?.(null);
+      c.modify.syncFromSelection();
+      return;
+    }
+    if (!infos.length && modInfo) {
+      c.active = null;
+      cbs.onSelect?.(modInfo);
+      c.modify.syncFromSelection();
       return;
     }
     c.active = infos[0].l;
-    if (infos.length === 1) {
+    if (infos.length === 1 && !modInfo) {
       cbs.onSelect?.({ ...infos[0].info, file: infos[0].l.name });
+      c.modify.syncFromSelection();
       return;
     }
-    let totalCount = 0, tris = 0, lines = 0;
-    const allHandles: string[] = [];
+    let totalCount = modInfo ? (modInfo.count ?? 1) : 0;
+    let tris = modInfo ? modInfo.triangles : 0;
+    let lines = modInfo ? modInfo.lines : 0;
+    const allHandles: string[] = modInfo?.handles?.length ? [...modInfo.handles] : modInfo?.handle ? [modInfo.handle] : [];
     for (const { info } of infos) {
       totalCount += info.count ?? 1;
       tris += info.triangles;
@@ -61,11 +72,13 @@ export function createSelectionApi(
       handles: allHandles,
       file: `${infos.length} mô hình`,
     });
+    c.modify.syncFromSelection();
   };
 
   const selectIn = (l: LayerState | null, id: number | null) => {
     const c = getCtx();
     if (!c) return;
+    c.modify.clearModifiedSelection(true);
     for (const other of c.layers.values()) if (other !== l) other.selection.select(null);
     c.active = l && id != null ? l : null;
     if (l) l.selection.select(id);
@@ -75,6 +88,7 @@ export function createSelectionApi(
   const selectManyIn = (l: LayerState | null, ids: Iterable<number>) => {
     const c = getCtx();
     if (!c) return;
+    c.modify.clearModifiedSelection(true);
     for (const other of c.layers.values()) if (other !== l) other.selection.select(null);
     const arr = [...ids];
     c.active = l && arr.length > 0 ? l : null;

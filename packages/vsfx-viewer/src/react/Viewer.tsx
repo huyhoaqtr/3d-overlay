@@ -8,6 +8,8 @@ const HANDLE_METHODS = [
   'rollView', 'selectEntity', 'selectEntities', 'hideEntities', 'showEntities', 'applyViewpoint', 'captureViewpoint',
   'getCameraSnapshot', 'applyCameraSnapshot', 'fillSelected', 'clearSelectedColor', 'clearAllColors', 'finishMeasure',
   'deleteSelectedMeasure', 'clearAllMeasures', 'resetTools',
+  'setModifyMode', 'setModifyNav', 'setModifyPosition', 'setModifyRotation', 'setModifyScale',
+  'duplicateSelected', 'deleteSelectedEntities',
 ] as const satisfies readonly (keyof ViewerHandle)[];
 
 /**
@@ -42,6 +44,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     onFaceAlignedChange,
     onMeasureStateChange,
     onCameraSync,
+    onModifyStateChange,
   },
   ref,
 ) {
@@ -51,7 +54,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
 
   // callback giữ mới nhất, đổi callback không dựng lại khung nhìn
   const cbs = useRef<ViewerCallbacks>({});
-  cbs.current = { onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange, onMeasureStateChange, onCameraSync };
+  cbs.current = { onSelect, onHiddenChange, onLayerSize, onFaceAlignedChange, onMeasureStateChange, onCameraSync, onModifyStateChange };
 
   const bgRef = useRef('');
   bgRef.current = light ? '#ffffff' : '#1b1e24';
@@ -81,6 +84,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
       onFaceAlignedChange: f => cbs.current.onFaceAlignedChange?.(f),
       onMeasureStateChange: s => cbs.current.onMeasureStateChange?.(s),
       onCameraSync: s => cbs.current.onCameraSync?.(s),
+      onModifyStateChange: s => cbs.current.onModifyStateChange?.(s),
     });
     viewerRef.current = v;
     setViewer(v);

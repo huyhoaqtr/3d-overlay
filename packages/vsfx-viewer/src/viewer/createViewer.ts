@@ -152,6 +152,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     onFaceAlignedChange: rest.onFaceAlignedChange,
     onMeasureStateChange: rest.onMeasureStateChange,
     onCameraSync: rest.onCameraSync,
+    onModifyStateChange: rest.onModifyStateChange,
   };
   const getCallbacks = () => callbacks;
   let layers: ViewLayer[] = [];

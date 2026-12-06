@@ -14,6 +14,7 @@ import {
   MoreDotsIcon,
   SaveViewIcon,
   OrientationCubeIcon,
+  ModifyIcon,
 } from '../ui/Icons';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import type { NavCommand, SectionType, ViewOrientation } from '../../types/ui';
@@ -84,7 +85,8 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
     navCommand === 'measure' ||
     navCommand === 'section' ||
     navCommand === 'explode' ||
-    navCommand === 'view';
+    navCommand === 'view' ||
+    navCommand === 'modify';
 
   return (
     <div className="autodesk-bottom-bar-wrapper">
@@ -324,6 +326,13 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             <OrientationCubeIcon dir="iso" size={20} />
             <span className="cmd-label">Views</span>
           </button>
+          <button
+            className={`tool-cmd-btn ${navCommand === 'modify' ? 'active' : ''}`}
+            onClick={() => { onExitFirstPerson(); onSelectCommand('modify'); setMoreOpen(false); }}
+          >
+            <ModifyIcon size={20} />
+            <span className="cmd-label">Modify</span>
+          </button>
           {onSaveViewpoint && (
             <button
               className="tool-cmd-btn"
@@ -494,6 +503,15 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
             >
               <OrientationCubeIcon dir="iso" size={20} />
               <span className="cmd-label">Views</span>
+            </button>
+
+            <button
+              className={`tool-cmd-btn ${navCommand === 'modify' ? 'active' : ''}`}
+              onClick={() => { onExitFirstPerson(); onSelectCommand(navCommand === 'modify' ? 'orbit' : 'modify'); }}
+              title="Chỉnh sửa đối tượng: di chuyển, xoay, tỉ lệ, nhân bản, xoá (Modify)"
+            >
+              <ModifyIcon size={20} />
+              <span className="cmd-label">Modify</span>
             </button>
           </div>
         )}
