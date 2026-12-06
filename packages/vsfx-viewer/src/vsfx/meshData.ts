@@ -882,6 +882,16 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   // thẻ chú thích mặt đứng (view đọc từ bản ghi): vòng tròn cỡ giấy + số + tay dẫn có khi nằm ở các instance KHÁC NHAU cùng handle -> handle của thẻ
   const tagHandles = new Set<string>();
   if (model.sheet && model.views?.some(v => v.fromRecords && !v.plan)) for (const ins of instances) if (!ins.paper && ins.handle && ins.parts.some(pp => pp.shells.some(q => q.circle && q.circle.r < 0.05))) tagHandles.add(ins.handle);
+  // keynote dạng ô chữ nhật + tay dẫn 3 điểm toạ độ tuyệt đối (A2 - Sections View 4: 07620.B1…): ô + chữ có thể đặt tại X mặt tường sau mặt phẳng cắt
+  const keynoteHandles = new Set<string>();
+  if (model.sheet && model.views?.some(v => v.fromRecords && !v.plan)) {
+    const hasTxt = new Set<string>(), hasBox = new Set<string>();
+    for (const ins of instances) if (!ins.paper && ins.handle) {
+      if (ins.parts.some(pp => pp.shells.some(q => q.text && !q.text.abs))) hasTxt.add(ins.handle);
+      if (ins.parts.some(pp => pp.shells.filter(q => q.line && !q.circle && q.verts.length === 6 && q.verts.every(x => Math.abs(x) < 0.5)).length === 4)) hasBox.add(ins.handle);
+    }
+    for (const h of hasTxt) if (hasBox.has(h)) keynoteHandles.add(h);
+  }
   // NGOẠI LỆ CÓ CHỦ Ý (người dùng 2026-12-05, A104: phần tử 812954/972953 gây nhiễu): đường gấp khúc 3D dài (≥ 9 điểm, > 100 ft — đường ranh giới/địa hình) và các shell cùng handle của chúng
   // (mũi tên, khối nêm) không vẽ trong view mặt đứng/cắt `fromRecords`; instance đường level/lưới (chỉ đoạn 2 điểm) cùng handle vẫn giữ. Không có cờ ẩn trong file.
   const junkIns = new Set<VsfxModel['instances'][number]>();
@@ -934,7 +944,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     if (view && !view.plan && !view.cam && view.fromRecords && junkIns.has(ins)) return;   // ngoại lệ A104 chỉ cho mặt đứng/cắt; view 3D (cam) giữ đường mặt trời + đất
     if (view && !view.plan && view.fromRecords && view.nearClip && !forced) { const dd = annLineDepth(ins, view.axis === 'x' ? 0 : 1); if (dd !== undefined && Math.abs(dd - view.y0) > 2.5) return; }
     const insHasText = !!view?.cam && ins.parts.some(pp => pp.shells.some(q => q.text));   // tay dẫn/ghi chú của view 3D: không cắt theo hộp
-    const annInst = !!view && !ins.paper && ins.parts.some(pp => pp.shells.some(q => (q.text && !q.text.abs) || q.circle));   // instance chú thích (thẻ/bong bóng): cắt theo khung chú thích rộng, không theo khung cắt mô hình
+    const annInst = !!view && !ins.paper && (keynoteHandles.has(ins.handle ?? '') || ins.parts.some(pp => pp.shells.some(q => (q.text && (!q.text.abs || view.annPlane === undefined)) || q.circle)));   // instance chú thích (thẻ/bong bóng/keynote): cắt theo khung chú thích rộng, không theo khung cắt mô hình
     const yIn = (sh: Shell) => {   // lát cắt độ sâu: MỌI đỉnh nằm trong [y0 − ε, y0 + depth] (Y world, trước khi chiếu)
       if (!view) return true;                // (tấm địa hình/cây chỉ chạm lát bằng một đỉnh thì loại, như ảnh gốc)
       const e = (sh.textM ?? ins.M).elements, vv = sh.verts;
@@ -952,7 +962,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (fz !== undefined && lo >= fz - 0.05 && hi < view.y0 - 0.05) return true;   // dưới mặt cắt, trên sàn của view: vẽ nét viền chiếu từ trên xuống
         return (lo <= view.y0 && hi >= view.y0 - 0.05) || (view.hatchZ !== undefined && lo <= view.hatchZ + 0.05 && hi >= view.hatchZ - 0.05) || (view.stripeZ !== undefined && lo <= view.stripeZ + 0.05 && hi >= view.stripeZ - 0.05);   // hoặc chạm mặt sàn (rải chấm)
       }
-      if ((view.nearClip || view.cutGeo) && !ins.viewAnn && !sh.text && !sh.circle && !(sh.line && vv.length === 6 && Math.abs(vv[view.axis === 'x' ? 0 : 1] - vv[3 + (view.axis === 'x' ? 0 : 1)]) < 1e-3 && Math.abs(vv[view.axis === 'x' ? 0 : 1] - view.y0) <= 2.5 && Math.hypot(vv[3] - vv[0], vv[4] - vv[1], vv[5] - vv[2]) >= 15)) {   // chỉ giữ hình học TRƯỚC camera (D hướng từ đích về camera: phía trước = −D); shell nằm trọn sau mặt phẳng camera thì bỏ
+      if ((view.nearClip || view.cutGeo) && !ins.viewAnn && !keynoteHandles.has(ins.handle ?? '') && !sh.text && !sh.circle && !(sh.line && vv.length === 6 && Math.abs(vv[view.axis === 'x' ? 0 : 1] - vv[3 + (view.axis === 'x' ? 0 : 1)]) < 1e-3 && Math.abs(vv[view.axis === 'x' ? 0 : 1] - view.y0) <= 2.5 && Math.hypot(vv[3] - vv[0], vv[4] - vv[1], vv[5] - vv[2]) >= 15)) {   // chỉ giữ hình học TRƯỚC camera (D hướng từ đích về camera: phía trước = −D); shell nằm trọn sau mặt phẳng camera thì bỏ
         const ax = view.axis === 'x' ? 0 : 1, sg = view.axis === 'x' ? -(view.dir ?? 1) : (view.dir ?? 1);
         let any = false;
         for (let k = 0; k + 2 < vv.length && !any; k += 3) any = sg * (e[ax] * vv[k] + e[4 + ax] * vv[k + 1] + e[8 + ax] * vv[k + 2] + e[12 + ax] - view.y0) >= -0.05;
@@ -1027,15 +1037,21 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
 
     // CHÚ THÍCH CỦA VIEW KHÁC (ĐO ĐƯỢC A104): mỗi bản sao mô hình chứa thẻ level/lưới của MỌI view (Roof Line, Level 2… đặt trên mặt phẳng riêng của từng view: M.x −34.74 cho West, 10.14 cho mặt cắt…),
     // nên thẻ của view khác lọt vào cửa sổ view này, chồng lên nhà. Instance chú thích (có chữ/vòng tròn) nằm lệch mặt phẳng view > 2.5 ft theo trục độ sâu thì không thuộc view này → bỏ.
-    if (view && !view.plan && view.fromRecords && view.nearClip && !ins.paper && ins.parts.some(pp => pp.shells.some(q => (q.text && !q.text.abs) || q.circle))) {
+    if (view && !view.plan && view.fromRecords && view.nearClip && !ins.paper && !ins.viewAnn) {
+      let minH = Infinity;
+      for (const pp of ins.parts) for (const q of pp.shells) if (q.text?.abs && q.text.h < minH) minH = q.text.h;
+      if (minH < Infinity && minH * view.s < 0.0055 && (model.views ?? []).some(u => u !== view && u.fromRecords && !u.plan && u.axis === view.axis && Math.abs(u.y0 - view.y0) < 0.01 && u.s > view.s * 1.5 && minH * u.s <= 0.025)) return;
+    }
+    if (view && !view.plan && view.fromRecords && view.nearClip && !ins.paper && (keynoteHandles.has(ins.handle ?? '') || ins.parts.some(pp => pp.shells.some(q => (q.text && !q.text.abs) || q.circle)))) {
       const dep = ins.M.elements[12 + (view.axis === 'x' ? 0 : 1)];
-      if (!ins.viewAnn && Math.abs(dep - view.y0) > 2.5 && Math.hypot(ins.M.elements[12], ins.M.elements[13]) > 5) return;
+      if (!ins.viewAnn && !keynoteHandles.has(ins.handle ?? '') && Math.abs(dep - view.y0) > 2.5 && Math.hypot(ins.M.elements[12], ins.M.elements[13]) > 5) return;
       // cùng mặt phẳng nhưng thẻ nằm trong khung cắt của một view NHỎ HƠN (chi tiết 1:10 / mặt cắt tường cùng mặt phẳng x = 11.14) thì thuộc view đó, không phải view lớn này
       const hh = ins.M.elements[13 + (view.axis === 'x' ? 0 : -1)], zz = ins.M.elements[14], area = (v: SheetView) => (v.crop[2] - v.crop[0]) * (v.crop[3] - v.crop[1]);
       for (const u of model.views ?? []) {
-        if (u === view || !u.fromRecords || u.plan || u.axis !== view.axis || Math.abs(u.y0 - view.y0) > 0.01 || area(u) >= area(view)) continue;
+        if (u === view || !u.fromRecords || u.plan || u.axis !== view.axis || Math.abs(u.y0 - view.y0) > 0.01 || u.s <= view.s || area(u) >= area(view)) continue;
         const px = u.a + (u.dir ?? 1) * u.s * hh, py = u.b + u.s * zz;
-        if (px >= u.crop[0] - 0.12 && px <= u.crop[2] + 0.12 && py >= u.crop[1] - 0.12 && py <= u.crop[3] + 0.12) return;
+        const cc = keynoteHandles.has(ins.handle ?? '') && u.annCrop ? u.annCrop : u.crop;
+        if (px >= cc[0] - 0.12 && px <= cc[2] + 0.12 && py >= cc[1] - 0.12 && py <= cc[3] + 0.12) return;
       }
     }
     ins.parts.forEach(part => {
@@ -1187,7 +1203,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             const absInst = ins.parts.some(pp => pp.shells.some(q => q.text?.abs));
             // ĐO ĐƯỢC (11 - 展開図(1)): nét trong dải chú thích RIÊNG của view (`viewAnn`) có toạ độ local = toạ độ MÔ HÌNH tuyệt đối (đường 1FL, dây kích thước, đường dóng: (30.27, 20.01, −1.64)…)
             // còn ma trận instance chỉ đặt đầu mũi/thẻ -> nét lớn (> 0.5 ft) dùng ma trận đơn vị; nét cỡ giấy (vòng thẻ, vạch đầu dây ~0.02 ft) giữ ma trận.
-            const absNote = !!ins.viewAnn && vv.some(x => Math.abs(x) > 0.5);
+            const absNote = (!!ins.viewAnn || (keynoteHandles.has(ins.handle ?? '') && vv[view.axis === 'x' ? 0 : 1] === 0)) && vv.some(x => Math.abs(x) > 0.5);
             // ĐO ĐƯỢC (11): chú thích thật của view nằm trên MỘT mặt phẳng độ sâu (`annPlane`: 1FL, dây kích thước, thẻ, đường dóng đều ở y = 20.01 / 9.87…); nét lệch > 2 ft là vật khác lẫn trong dải
             // (đường dài 57 ft ở y = 0.2, vòng nhỏ không chữ ở y = −1.79 — nằm sau camera / ngoài view) -> bỏ.
             if (ins.viewAnn && view.annPlane !== undefined) {

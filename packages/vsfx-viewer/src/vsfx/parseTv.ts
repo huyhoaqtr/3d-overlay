@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { views, scanTransforms, lastLE, identity } from './scan';
 import { detectUnitMM } from './units';
-import { hasPlanRecords, planViewsFromRecords, smallLegendSheets } from './sheetViews';
+import { hasPlanRecords, planViewsFromRecords, scanViewRecords, smallLegendSheets } from './sheetViews';
 import type { Instance, Part, SheetView, Shell, VsfxModel } from './types';
 
 export interface TvRecord {
@@ -549,7 +549,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
   let views = sheet ? markViews(live) : undefined;
   // Sheet không có view mặt đứng đã hiệu chỉnh: chỉ ép viewport mặt bằng khi có view mặt bằng đã hiệu chỉnh (school_sheet_1: '01 - Entry Level').
   // Các sheet khác (file_15_sheet_1, file_15_sheet_2) không ép mặt bằng để tránh đè lát cắt 3D lên toàn bộ khổ giấy.
-  const isSchoolPlan = sheet && live.some(i => i.parts.some(p => p.shells.some(s => s.text?.s?.includes('Entry Level'))));
+  const isSchoolPlan = sheet && !scanViewRecords(raw).some(r => r.s <= 0.1 && Math.abs(r.d[2]) <= 0.999) && live.some(i => i.parts.some(p => p.shells.some(s => s.text?.s?.includes('Entry Level'))));
   if (views && !views.length && isSchoolPlan) addDoorSwings(live);
   if (views && !views.length && isSchoolPlan) {
     views = [{ from: 0, to: live.length - 1, y0: PLAN_VIEW.z0, plan: true, hatchZ: PLAN_VIEW.hatchZ, stripeZ: PLAN_VIEW.stripeZ, a: PLAN_VIEW.a, b: PLAN_VIEW.b, s: 0.01, depth: 0, slab: 'cut', crop: PLAN_VIEW.crop }];
@@ -817,7 +817,7 @@ function markPaperSpace(instances: Instance[]): boolean {
         }
     }
     // nhãn view (tên view + gạch chân, 1–4 shell: school_sheet_1, sheet3, file_15_sheet_1) tô xanh lá; bảng thống kê (111_sheet_h01: 1939 nét + chữ) giữ màu đen
-    if (has2d && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = ins.parts.reduce((n, p) => n + p.shells.length, 0) <= 20 || undefined; }
+    if (has2d && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = ins.parts.reduce((n, p) => n + p.shells.length, 0) <= 20 || undefined; if (Math.abs(e[14]) > 0.5) { ins.M = ins.M.clone(); ins.M.elements[14] = 0; } }
   }
   // Các thực thể khác của trang giấy (đầu bảng sửa đổi "Description"/"Date", dòng bảng… mang ma trận đặt tờ giấy; hoặc instance chỉ gồm chữ trong khổ giấy như tiêu đề view)
   for (const ins of instances) {

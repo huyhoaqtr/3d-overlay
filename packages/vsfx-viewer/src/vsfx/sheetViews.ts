@@ -56,9 +56,9 @@ export function scanViewRecords(raw: Uint8Array): ViewRecord[] {
       const q = k < 653 ? o + 48 + k : o - 600 + (k - 653);   // sau bản ghi trước, rồi tới trước
       if (q < 0 || q + 32 > raw.length) continue;
       const r: [number, number, number, number] = [f64(q), f64(q + 8), f64(q + 16), f64(q + 24)];
-      if (!r.every(x => ok(x, 50))) continue;
+      if (!r.every(x => ok(x, 100))) continue;
       const dw = r[2] - r[0], dh = r[3] - r[1];
-      if (!(dw > 1e-3 && dh > 1e-3 && dw < 40)) continue;
+      if (!(dw > 1e-3 && dh > 1e-3 && dw < 100)) continue;
       const sx = dw / w, sy = dh / h, n = Math.round(1 / sx);
       if (Math.abs(sx / sy - 1) > 0.03 || n < 1 || n > 1e4 || Math.abs(n * sx - 1) > 0.01) continue;
       rect = r; s = 1 / n;
@@ -324,7 +324,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   const recs = scanViewRecords(raw);
   // view mặt bằng (D = (0,0,±1)), mặt đứng và view 3D tổng quát (khi allowElevation = true, không dùng VIEW_PRESETS cũ)
   const plans = recs.filter(r => r.s <= 0.1 && (Math.abs(r.d[2]) > 0.999 || allowElevation));   // allowElevation: chỉ khi markViews không có view mặt đứng hiệu chỉnh (sheet3 giữ cách cũ)
-  const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s >= 0.9 && r.s <= 1.1);
+  const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s > 0.1 && r.s <= 1.1);
   let frame: number[] | null = null, frameM = new THREE.Matrix4();   // khung giấy = instance giấy rộng nhất
   for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) { frame = b; frameM = ins.M.clone(); } }
   if (recs.length > 1 && recs.every(r => r.p[0] === 0 && r.p[1] === 0 && r.p[2] === -1 && Math.abs(r.d[2]) > 0.999) && recs.every(r => r.s < 0.9)) { if (placeSmallLegends(live, recs, frameM)) smallLegendSheets.add(live); return null; }
@@ -546,7 +546,7 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
           if (lx >= base.crop[0] - 0.2 && lx <= base.crop[2] && ly >= base.crop[1] - 0.3 && ly <= base.crop[1] + 0.02) cutGeo = true;
         }
       }
-      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', cutGeo: cutGeo || undefined, nearClip: shared || undefined, secPlane: shared || undefined, annCrop: r.clip ? (r.rect[2] - r.rect[0] > 4 ? [r.clip[0] - 0.1, r.clip[1], r.clip[2] + 0.1, r.clip[3] + 0.12] as [number, number, number, number] : r.rect) : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
+      return { ...base, crop, y0: axX ? r.p[0] : r.p[1], dir, axis: axX ? 'x' as const : 'y' as const, plan: false, a, b, slab: 'all', cutGeo: cutGeo || undefined, nearClip: shared || undefined, secPlane: shared || undefined, annCrop: r.clip ? (r.rect[2] - r.rect[0] > 4 ? [r.clip[0] - 0.15, r.clip[1] - 0.1, r.clip[2] + 0.35, r.clip[3] + 0.25] as [number, number, number, number] : r.rect) : undefined, annPlane: shared && perViewAnn && Number.isFinite(annPlanes[k]) ? annPlanes[k] : undefined };
     }
     const th = r.rot * (r.d[2] < 0 ? -1 : 1), rc = Math.cos(th), rs = Math.sin(th), qx = r.p[0] + r.cx, qy = r.p[1] + r.cy;
     let y0 = r.p[2] !== -1 ? r.p[2] : r.cut !== undefined && r.cut > 50 ? r.p[2] + r.cut : 3.9;

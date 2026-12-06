@@ -154,7 +154,7 @@ export function scanLines(raw: Uint8Array, lenient = false): Shell[] {
     }
     // Biến thể màu ACI (A101: đường mặt trời xanh dương, 366 điểm 3D): `05 00 00 02 20 00 00 00 01 00 [idx 00 00] C7 00 | 0C 00 00 00 00 | cnt`
     if (raw[o] === 5 && !raw[o + 1] && !raw[o + 2] && raw[o + 3] === 2 && raw[o + 4] === 0x20 && o + 30 <= L && raw[o + 8] === 1 && !raw[o + 9] && !raw[o + 11] && !raw[o + 12] && raw[o + 13] === 0xc7 && !raw[o + 14] &&
-        raw[o + 15] === 0x0c && !raw[o + 16] && !raw[o + 17] && !raw[o + 18] && !raw[o + 19]) {
+      raw[o + 15] === 0x0c && !raw[o + 16] && !raw[o + 17] && !raw[o + 18] && !raw[o + 19]) {
       const cnt = u32(o + 20);
       if (cnt >= 2 && cnt <= 100000 && o + 24 + cnt * 24 <= L) {
         const e = pushLine(o + 24, cnt, aciColor(raw[o + 10]));
@@ -314,7 +314,7 @@ export function scanArcs(raw: Uint8Array): Shell[] {
   };
   for (let o = 0; o + 15 + 72 <= L; o++) {
     if (raw[o] === 1 && !raw[o + 1] && !raw[o + 2] && raw[o + 3] === 2 && raw[o + 4] === 0x20 && o + 21 + 72 <= L && raw[o + 8] === 1 && !raw[o + 9] && !raw[o + 11] && !raw[o + 12] && raw[o + 13] === 0xc7 && !raw[o + 14] &&
-        raw[o + 15] === 0x0c && !raw[o + 16] && !raw[o + 17] && !raw[o + 18] && !raw[o + 19] && raw[o + 20] === 1 && pushArc3D(o + 21, aciColor(raw[o + 10]))) { o += 21 + 71; continue; }
+      raw[o + 15] === 0x0c && !raw[o + 16] && !raw[o + 17] && !raw[o + 18] && !raw[o + 19] && raw[o + 20] === 1 && pushArc3D(o + 21, aciColor(raw[o + 10]))) { o += 21 + 71; continue; }
     // Biến thể có khối thuộc tính `01 00 00 04 … 08 00 14 … 01 00 [B G R] C2 00 | 0C 00 00 00 00 01 | 9 f64` (4 góc bo tròn của ô ký hiệu A025)
     if (o >= 34 && raw[o] === 0x0c && !raw[o + 1] && !raw[o + 2] && !raw[o + 3] && !raw[o + 4] && raw[o + 5] === 1 && o + 6 + 72 <= L) {
       const b = o + 6;
@@ -466,7 +466,7 @@ export function scanTexts(raw: Uint8Array): Shell[] {
   let p3Color: number | undefined;
   for (let o = 5; o + 54 <= L; o++) {
     const absVar = o >= 12 && raw[o - 8] === 0x0c && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && (Math.abs(f64(o + 42)) === 1 || Math.abs(f64(o + 34)) === 1)   /* ±1: view nhìn ngược (C, D của 11 - 展開図) lưu +1.0 */ && f64(o + 58) > 0 && f64(o + 58) <= 4;   // biến thể tuyệt đối (rộng tỉ lệ 1.0 hoặc 0.8 như số đo kích thước của mặt cắt 09; −1.0 ở o+42 (view dọc Y, 09) hoặc o+34 (view dọc X, 10)) (8 byte trước x là một f64 = |y0| của view)
-    const lvlVar = !absVar && raw[o] === 0x0d && !raw[o - 1] && raw[o - 2] === 0x20 && raw[o - 3] === 0x46 && !raw[o - 4] && raw[o - 5] === 0x0c && !raw[o + 33] && f64(o + 50) === -1 && f64(o + 58) === 1;   // biến thể nhãn level 3D (không có f64 |y0|)
+    const lvlVar = !absVar && raw[o] === 0x0d && !raw[o - 1] && raw[o - 2] === 0x20 && raw[o - 3] === 0x46 && !raw[o - 4] && raw[o - 5] === 0x0c && !raw[o + 33] && f64(o + 58) === 1 && ((f64(o + 50) === -1) || (Math.abs(f64(o + 34)) === 1 && !f64(o + 42) && !f64(o + 50)) || (!f64(o + 34) && Math.abs(f64(o + 42)) === 1 && !f64(o + 50)));   // biến thể nhãn level / chú thích mặt cắt trục chính (không phải 3D xiên)
     // Biến thể tuyệt đối XOAY (chữ số đo dọc "18,100", "3,200" của mặt cắt 09): cờ 04 thay 0C, sau −1.0 | 0.0 là góc quay (f64) rồi rộng tỉ lệ, cao, u16, UTF-16
     if (o >= 12 && raw[o - 8] === 0x04 && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && (Math.abs(f64(o + 42)) === 1 || Math.abs(f64(o + 34)) === 1)   /* ±1: view nhìn ngược (C, D của 11 - 展開図) lưu +1.0 */ && f64(o + 58) > -7 && f64(o + 58) < 7 && f64(o + 66) > 0 && f64(o + 66) <= 4) {
       const x = f64(o + 1), y = f64(o + 9), rot = f64(o + 58), h = f64(o + 74), n = raw[o + 82] | (raw[o + 83] << 8), t0 = o + 84;
@@ -482,7 +482,7 @@ export function scanTexts(raw: Uint8Array): Shell[] {
     }
     // Chữ 3D hướng theo mặt phẳng view (A101: nhãn giờ của đường mặt trời "13:31"): `0C 00 46 20 00 0C [z f64] x y x y 00 | pháp tuyến đơn vị (3 f64) | rộng 1.0 | cao | u16 | UTF-16`; x, y, z = toạ độ mô hình 3D
     if (!absVar && !lvlVar && o >= 12 && raw[o - 8] === 0x0c && !raw[o - 9] && raw[o - 10] === 0x20 && raw[o - 11] === 0x46 && !raw[o - 12] && !raw[o + 33] && Math.abs(f64(o + 58) - 1) < 1e-9 &&
-        Math.abs(Math.hypot(f64(o + 34), f64(o + 42), f64(o + 50)) - 1) < 1e-6 && Math.abs(f64(o + 34)) < 0.999999 + 1 && Math.abs(f64(o + 42)) !== 1) {
+      Math.abs(Math.hypot(f64(o + 34), f64(o + 42), f64(o + 50)) - 1) < 1e-6 && Math.abs(f64(o + 34)) < 0.999999 + 1 && Math.abs(f64(o + 42)) !== 1) {
       const x = f64(o + 1), y = f64(o + 9), z = f64(o - 7), h = f64(o + 66), n = raw[o + 74] | (raw[o + 75] << 8), t0 = o + 76;
       if (Math.abs(x) < 1e6 && Math.abs(y) < 1e6 && Math.abs(z) < 1e6 && Math.abs(f64(o + 17) - x) < 1e-9 && Math.abs(f64(o + 25) - y) < 1e-9 && h > 0 && h < 1e3 && n >= 1 && n <= 200 && t0 + n * 2 <= L) {
         let s = '', ok = true;
@@ -500,7 +500,7 @@ export function scanTexts(raw: Uint8Array): Shell[] {
     // Chữ 3D hướng theo mặt phẳng view KHÔNG có f64 độ sâu (M601: nhãn ghi chú view 3D "Return Air Plenum", "Supply Air Flow"): `0C 00 46 20 00 (0D | 05) x y x y 00 | pháp tuyến đơn vị (3 f64) | [góc nếu 05] | rộng 1.0 | cao | u16 | UTF-16`.
     // ĐO ĐƯỢC (M601, 4 nhãn so với ảnh ODA, sai ≤ 0.03 ft): (x, y) là toạ độ trong mặt phẳng camera như chữ p3 của A101, s = 0.05.
     if (!absVar && !lvlVar && o >= 5 && (raw[o] === 0x0d || raw[o] === 0x05) && !raw[o - 1] && raw[o - 2] === 0x20 && raw[o - 3] === 0x46 && !raw[o - 4] && raw[o - 5] === 0x0c && !raw[o + 33] &&
-        Math.abs(Math.hypot(f64(o + 34), f64(o + 42), f64(o + 50)) - 1) < 1e-6) {
+      Math.abs(Math.hypot(f64(o + 34), f64(o + 42), f64(o + 50)) - 1) < 1e-6) {
       const rotated = raw[o] === 0x05, rot = rotated ? f64(o + 58) : 0, bw = rotated ? o + 66 : o + 58;
       const x = f64(o + 1), y = f64(o + 9), h = f64(bw + 8), n = raw[bw + 16] | (raw[bw + 17] << 8), t0 = bw + 18;
       if (Math.abs(x) < 1e6 && Math.abs(y) < 1e6 && Math.abs(f64(o + 17) - x) < 1e-9 && Math.abs(f64(o + 25) - y) < 1e-9 && Math.abs(f64(bw) - 1) < 1e-6 && Math.abs(rot) < 7 && h > 0 && h < 1e3 && n >= 1 && n <= 200 && t0 + n * 2 <= L) {
@@ -519,7 +519,7 @@ export function scanTexts(raw: Uint8Array): Shell[] {
       let s = '', ok = true;
       for (let i = 0; i < n; i++) { const c = raw[t0 + i * 2] | (raw[t0 + 1 + i * 2] << 8); if (c < 0x20 || (c >= 0xd800 && c < 0xe000)) { ok = false; break; } s += String.fromCharCode(c); }
       if (!ok) continue;
-      out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, 0]), faces: new Int32Array(0), faceColors: null, text: { h, s, rot: 0, ...(absVar ? { abs: true } : {}) } });
+      out.push({ off: o + 1, end: t0 + n * 2, verts: new Float64Array([x, y, 0]), faces: new Int32Array(0), faceColors: null, text: { h, s, rot: 0, ...(absVar || !f64(o + 50) ? { abs: true } : {}) } });
       o = t0 + n * 2 - 1;
       continue;
     }
