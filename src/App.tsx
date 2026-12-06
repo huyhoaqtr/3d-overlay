@@ -21,7 +21,7 @@ import { useResetScrollOnKeyboardClose } from './hooks/useResetScrollOnKeyboardC
 import { Header } from './components/layout/Header';
 import { BottomToolbar } from './components/layout/BottomToolbar';
 import { MarkupToolbar } from './components/layout/MarkupToolbar';
-import { ModifyToolbar, type ModifyNav } from './components/layout/ModifyToolbar';
+import { ModifyToolbar, type IfcCacheStatus, type ModifyNav } from './components/layout/ModifyToolbar';
 import { MarkupOverlay } from './components/viewport/MarkupOverlay';
 import { SidePanelContainer } from './components/panels/SidePanelContainer';
 import { ViewsPanel, type SampleInfo } from './components/panels/ViewsPanel';
@@ -40,6 +40,8 @@ import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
 import { deleteOdaFile, downloadOdaVsfx, listOdaFiles, listOdaModels, listOdaViewpoints, startOdaConversion, type OdaFile, type OdaModelInfo, type OdaStatus } from './oda/odaApi';
+import { clearIfcCache, ensureIfcCached } from './oda/ifcCache';
+import { applyModifyChangesToIfc, downloadModifiedIfc } from './oda/ifcSave';
 import { useOdaUploads } from './oda/useOdaUploads';
 import { useOdaDownloads } from './oda/useOdaDownloads';
 
@@ -226,6 +228,9 @@ export default function App() {
   const [modifyState, setModifyState] = useState<ModifyState | null>(null);
   const [modifyNav, setModifyNav] = useState<ModifyNav>(null);
   const [confirmCloseModify, setConfirmCloseModify] = useState(false);
+  const [savingIfc, setSavingIfc] = useState(false);
+  const [ifcCacheState, setIfcCacheState] = useState<IfcCacheStatus>({ status: 'idle', progress: 0 });
+  const [ifcNotice, setIfcNotice] = useState<string | null>(null);
 
   const viewerRef = useRef<ViewerHandle>(null);
   const clients = useRef(new Map<number, VsfxWorkerClient>());
@@ -559,8 +564,77 @@ export default function App() {
     setViewpoints(prev => [...prev, vp]);
   }, [viewpoints.length, markups]);
 
+  const isIfcModel = !!primaryFileId && !!primaryName && /\.ifc$/i.test(primaryName);
+
+  // Đổi file khác hoặc đóng model -> xoá cache .ifc trong IndexedDB
+  useEffect(() => {
+    setIfcCacheState({ status: 'idle', progress: 0 });
+    setIfcNotice(null);
+    clearIfcCache().catch(() => {});
+  }, [primaryFileId]);
+
+  useEffect(() => {
+    if (!ifcNotice) return;
+    const t = window.setTimeout(() => setIfcNotice(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [ifcNotice]);
+
+  // Khi mở Modify với file .ifc trên server -> tải trước file .ifc gốc vào IndexedDB
+  useEffect(() => {
+    if (navCommand !== 'modify' || is2D || !isIfcModel || !primaryFileId || !primaryName) {
+      setIfcCacheState({ status: 'idle', progress: 0 });
+      return;
+    }
+    const ac = new AbortController();
+    let downloaded = false;
+    setIfcCacheState({ status: 'downloading', progress: 0 });
+    ensureIfcCached(
+      primaryFileId,
+      primaryName,
+      ratio => {
+        downloaded = true;
+        setIfcCacheState({ status: 'downloading', progress: ratio });
+      },
+      ac.signal,
+    )
+      .then(() => {
+        if (!ac.signal.aborted) {
+          setIfcCacheState({ status: 'ready', progress: 1 });
+          if (downloaded) setIfcNotice('Đã tải xong file IFC gốc — sẵn sàng lưu');
+        }
+      })
+      .catch(err => {
+        if (!ac.signal.aborted) {
+          console.warn('Không tải trước được file IFC gốc:', err);
+          setIfcCacheState({ status: 'error', progress: 0, error: errorMessage(err) });
+          setIfcNotice('Không tải được file IFC gốc');
+        }
+      });
+    return () => ac.abort();
+  }, [navCommand, is2D, isIfcModel, primaryFileId, primaryName]);
+
+  const handleSaveIfc = async () => {
+    if (!isIfcModel || !primaryFileId || !primaryName || savingIfc || ifcCacheState.status !== 'ready') return;
+    const changes = viewerRef.current?.getModifyChanges?.() ?? [];
+    if (!changes.length) return;
+    setSavingIfc(true);
+    try {
+      const buf = await ensureIfcCached(primaryFileId, primaryName);
+      const { data, applied, skipped } = await applyModifyChangesToIfc(buf, primaryFileId, changes);
+      downloadModifiedIfc(data, primaryName);
+      if (skipped > 0) {
+        window.alert(`Đã xuất file IFC (${applied} thay đổi áp dụng, ${skipped} đối tượng không khớp được GlobalId/Handle).`);
+      }
+    } catch (e) {
+      window.alert(`Không xuất được file IFC: ${errorMessage(e)}`);
+    } finally {
+      setSavingIfc(false);
+    }
+  };
+
   const closeModifyAndReset = () => {
     viewerRef.current?.clearModifyChanges?.();
+    clearIfcCache().catch(() => {});
     setModifyNav(null);
     setNavCommand(is2D ? 'pan' : 'orbit');
     setConfirmCloseModify(false);
@@ -714,6 +788,8 @@ export default function App() {
           onModifyStateChange={setModifyState}
         />
 
+        {ifcNotice && <div className="modify-ifc-toast">{ifcNotice}</div>}
+
         <LoadingOverlay layers={panelLayers} view={loadingView} />
 
         {hasModel && (
@@ -832,6 +908,10 @@ export default function App() {
             onDelete={() => viewerRef.current?.deleteSelectedEntities?.()}
             onUndo={() => viewerRef.current?.modifyUndo?.()}
             onRedo={() => viewerRef.current?.modifyRedo?.()}
+            canSaveIfc={isIfcModel}
+            ifcCacheState={ifcCacheState}
+            savingIfc={savingIfc}
+            onSaveIfc={handleSaveIfc}
             onClose={requestCloseModify}
           />
         ) : (

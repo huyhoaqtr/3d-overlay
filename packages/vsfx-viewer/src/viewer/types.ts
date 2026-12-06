@@ -16,6 +16,16 @@ import type { CursorManager } from './cursors';
 import type { ModifyTool } from './modify/modifyTool';
 
 export type ModifyMode = 'translate' | 'rotate' | 'scale';
+export interface ModifyChange {
+  kind: 'transform' | 'duplicate' | 'delete';
+  layerKey: number;
+  handle: string;
+  sourceHandle: string;
+  name: string;
+  /** Ma trận biến đổi delta 4×4 (column-major, hệ Three.js Y-up, mét) so với vị trí gốc ban đầu. */
+  matrix?: number[];
+}
+
 export interface ModifyState {
   active: boolean;
   mode: ModifyMode;
@@ -89,6 +99,7 @@ export interface ViewerHandle {
   modifyUndo?(): void;
   modifyRedo?(): void;
   clearModifyChanges?(): void;
+  getModifyChanges?(): ModifyChange[];
 }
 
 /** Props của component `<Viewer>` (`vsfx-viewer/react`). */

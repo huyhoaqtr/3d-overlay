@@ -3766,6 +3766,31 @@ body {
   font-size: 11px;
   color: var(--text-muted);
   margin-left: 2px;
+  white-space: nowrap;
+}
+.modify-downloading-icon {
+  animation: modifyPulse 1.1s ease-in-out infinite;
+}
+@keyframes modifyPulse {
+  0%, 100% { opacity: 1; transform: translateY(0); }
+  50% { opacity: 0.45; transform: translateY(2px); }
+}
+.modify-ifc-toast {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-toolbar);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-subbar);
+  pointer-events: none;
+  animation: hudIn 0.15s ease;
 }
 
 /* nút tải trong panel Views & Sheets */

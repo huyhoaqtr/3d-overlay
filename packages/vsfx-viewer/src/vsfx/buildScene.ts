@@ -1011,6 +1011,10 @@ export class SceneModel {
     return this.superseded.size > 0;
   }
 
+  getSupersededIds(): number[] {
+    return [...this.superseded];
+  }
+
   /** Khôi phục toàn bộ đối tượng gốc đã bị tách/xoá trong Modify. */
   clearSuperseded() {
     if (!this.superseded.size) return;

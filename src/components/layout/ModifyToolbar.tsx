@@ -1,8 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import type { ModifyMode, ModifyState } from 'vsfx-viewer';
-import { CloseIcon, DuplicateIcon, MoveIcon, OrbitIcon, PanIcon, RedoIcon, RotateIcon, ScaleIcon, TrashIcon, UndoIcon, ZoomIcon } from '../ui/Icons';
+import { CloseIcon, DownloadIcon, DuplicateIcon, MoveIcon, OrbitIcon, PanIcon, RedoIcon, RotateIcon, SaveIcon, ScaleIcon, TrashIcon, UndoIcon, ZoomIcon } from '../ui/Icons';
 
 export type ModifyNav = 'orbit' | 'pan' | 'zoom' | null;
+
+export interface IfcCacheStatus {
+  status: 'idle' | 'downloading' | 'ready' | 'error';
+  progress: number;
+  error?: string;
+}
 
 interface ModifyToolbarProps {
   state: ModifyState | null;
@@ -16,6 +22,10 @@ interface ModifyToolbarProps {
   onDelete: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  canSaveIfc?: boolean;
+  ifcCacheState?: IfcCacheStatus;
+  savingIfc?: boolean;
+  onSaveIfc?: () => void;
   onClose: () => void;
 }
 
@@ -65,6 +75,10 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
   onDelete,
   onUndo,
   onRedo,
+  canSaveIfc = false,
+  ifcCacheState,
+  savingIfc = false,
+  onSaveIfc,
   onClose,
 }) => {
   const mode = state?.mode ?? 'translate';
@@ -72,6 +86,9 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
   const disabled = count === 0;
   const canUndo = !!state?.canUndo;
   const canRedo = !!state?.canRedo;
+  const ifcReady = ifcCacheState?.status === 'ready';
+  const canSave = canSaveIfc && ifcReady && !!state?.hasEdits && !savingIfc;
+  const pct = Math.round((ifcCacheState?.progress ?? 0) * 100);
 
   const values = mode === 'translate' ? state?.position : mode === 'rotate' ? state?.rotation : state?.scale;
   const v = values ?? (mode === 'scale' ? [1, 1, 1] : [0, 0, 0]);
@@ -220,6 +237,32 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
         </div>
 
         <div className="autodesk-main-toolbar dock-group">
+          {canSaveIfc && (
+            <button
+              type="button"
+              className="tool-cmd-btn"
+              disabled={!canSave}
+              onClick={onSaveIfc}
+              style={{ opacity: canSave ? 1 : 0.4 }}
+              title={
+                savingIfc ? 'Đang xuất file IFC…'
+                  : ifcCacheState?.status === 'downloading' ? `Đang tải file .ifc gốc (${pct}%)…`
+                  : ifcCacheState?.status === 'error' ? (ifcCacheState.error || 'Không tải được file .ifc gốc')
+                  : 'Lưu / tải về file .ifc đã chỉnh sửa'
+              }
+            >
+              {ifcCacheState?.status === 'downloading'
+                ? <DownloadIcon size={20} className="modify-downloading-icon" />
+                : <SaveIcon size={20} />}
+              <span className="cmd-label">
+                {savingIfc ? 'Saving…'
+                  : ifcCacheState?.status === 'downloading' ? (pct > 0 ? `${pct}%` : 'Loading…')
+                  : ifcCacheState?.status === 'error' ? 'IFC Error'
+                  : 'Save IFC'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             className="tool-cmd-btn"

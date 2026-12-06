@@ -389,13 +389,26 @@ export async function deleteOdaFile(fileId: string): Promise<void> {
   await odaFetch(`/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
 }
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
+export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/** Tải buffer file gốc trên server (GET /files/{id}/downloads). */
+export async function downloadOdaOriginalBuffer(
+  fileId: string,
+  onProgress?: (ratio: number) => void,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const r = await odaFetch(`/files/${encodeURIComponent(fileId)}/downloads`, { signal });
+  if (!onProgress) return r.arrayBuffer();
+  const chunks = await readResponseWithProgress(r, onProgress);
+  const blob = new Blob(chunks as BlobPart[], { type: 'application/octet-stream' });
+  return blob.arrayBuffer();
 }
 
 /** Tải file gốc trên server về máy (GET /files/{id}/downloads), giữ nguyên tên file gốc. */
@@ -405,11 +418,8 @@ export async function saveOdaOriginalFile(
   onProgress?: (ratio: number) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const r = await odaFetch(`/files/${encodeURIComponent(fileId)}/downloads`, { signal });
-  const blob = onProgress
-    ? new Blob((await readResponseWithProgress(r, onProgress)) as BlobPart[], { type: 'application/octet-stream' })
-    : await r.blob();
-  triggerBlobDownload(blob, name);
+  const buf = await downloadOdaOriginalBuffer(fileId, onProgress, signal);
+  triggerBlobDownload(new Blob([buf], { type: 'application/octet-stream' }), name);
 }
 
 /** Tải .vsfx đã convert về máy (lưu thành `<tên>.vsfx`); `modelId` = view/sheet cụ thể, bỏ trống = model mặc định của phiên bản. */

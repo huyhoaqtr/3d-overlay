@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { SelectionInfo } from '../../vsfx';
-import type { ModifyMode, ModifyState, ViewerContext } from '../types';
+import type { ModifyChange, ModifyMode, ModifyState, ViewerContext } from '../types';
 import { applyNavMode } from '../navMode';
 
 export interface ModifiedItem {
@@ -10,6 +10,7 @@ export interface ModifiedItem {
   entityId: number;
   name: string;
   handle: string;
+  sourceHandle: string;
   group: THREE.Group;
   meshes: THREE.Mesh[];
   highlights: THREE.Object3D[];
@@ -39,6 +40,7 @@ export interface ModifyTool {
   getSelectedSelectionInfo(): SelectionInfo | null;
   getSelectedBounds(target?: THREE.Box3): THREE.Box3 | null;
   clearAll(): void;
+  exportChanges(): ModifyChange[];
   dispose(): void;
 }
 
@@ -373,6 +375,7 @@ export function createModifyTool(
       entityId,
       name: l.model.entityNames[entityId] || `Object #${entityId}`,
       handle: l.model.entityHandles[entityId] || `#${entityId}`,
+      sourceHandle: l.model.entityHandles[entityId] || `#${entityId}`,
       group,
       meshes,
       highlights: [],
@@ -589,6 +592,7 @@ export function createModifyTool(
       entityId: -1,
       name: seq === 2 ? `${baseName} (Copy)` : `${baseName} (Copy ${seq - 1})`,
       handle: `${baseHandle}-${seq}`,
+      sourceHandle: src.sourceHandle,
       group,
       meshes,
       highlights: [],
@@ -1100,6 +1104,54 @@ export function createModifyTool(
       updatePivotFromSelection();
       onSelectionChange();
       c.invalidate();
+    },
+    exportChanges() {
+      const out: ModifyChange[] = [];
+      const extractedKeys = new Set<string>();
+      const ident = new THREE.Matrix4();
+      for (const it of items.values()) {
+        it.group.updateMatrix();
+        if (it.entityId >= 0) {
+          extractedKeys.add(`${it.layerKey}:${it.entityId}`);
+          const d = it.group.matrix.elements;
+          const id = ident.elements;
+          let same = true;
+          for (let k = 0; k < 16; k++) if (Math.abs(d[k] - id[k]) > 1e-6) { same = false; break; }
+          if (!same) {
+            out.push({
+              kind: 'transform',
+              layerKey: it.layerKey,
+              handle: it.handle,
+              sourceHandle: it.sourceHandle,
+              name: it.name,
+              matrix: it.group.matrix.toArray([] as number[]),
+            });
+          }
+        } else {
+          out.push({
+            kind: 'duplicate',
+            layerKey: it.layerKey,
+            handle: it.handle,
+            sourceHandle: it.sourceHandle,
+            name: it.name,
+            matrix: it.group.matrix.toArray([] as number[]),
+          });
+        }
+      }
+      for (const l of c.layers.values()) {
+        for (const id of l.model.getSupersededIds()) {
+          if (extractedKeys.has(`${l.key}:${id}`)) continue;
+          const h = l.model.entityHandles[id] || `#${id}`;
+          out.push({
+            kind: 'delete',
+            layerKey: l.key,
+            handle: h,
+            sourceHandle: h,
+            name: l.model.entityNames[id] || `Object #${id}`,
+          });
+        }
+      }
+      return out;
     },
     dispose() {
       this.clearAll();
