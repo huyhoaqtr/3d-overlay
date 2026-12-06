@@ -620,6 +620,47 @@ export function scanTransforms(raw: Uint8Array, start: number, onMatrix: (off: n
   }
 }
 
+/**
+ * Quét ma trận 4×4 (có thể mang hệ số scale ≠ 1) theo sau tiền tố `00 00 00 00 00 00 01 01`
+ * trong một phạm vi hẹp [from, to) của luồng IFC (khi `scanTransforms` bỏ qua do chuẩn cột ≠ 1).
+ */
+export function scanScaledTransform(raw: Uint8Array, from: number, to: number): THREE.Matrix4 | null {
+  const start = Math.max(0, from);
+  const end = Math.min(raw.length - 104, to);
+  if (end <= start) return null;
+  const { f64 } = views(raw);
+  let last: THREE.Matrix4 | null = null;
+  for (let i = start; i <= end; i++) {
+    if (
+      raw[i] !== 0 || raw[i + 1] !== 0 || raw[i + 2] !== 0 || raw[i + 3] !== 0 ||
+      raw[i + 4] !== 0 || raw[i + 5] !== 0 || raw[i + 6] !== 1 || raw[i + 7] !== 1
+    ) continue;
+    const o = i + 8;
+    const t0 = f64(o), t1 = f64(o + 8), t2 = f64(o + 16);
+    if (!(Number.isFinite(t0) && Number.isFinite(t1) && Number.isFinite(t2) && Math.abs(t0) < 1e11 && Math.abs(t1) < 1e11 && Math.abs(t2) < 1e11)) continue;
+    const m0 = f64(o + 24), m1 = f64(o + 32), m2 = f64(o + 40);
+    const m3 = f64(o + 48), m4 = f64(o + 56), m5 = f64(o + 64);
+    const m6 = f64(o + 72), m7 = f64(o + 80), m8 = f64(o + 88);
+    if (!(Number.isFinite(m0) && Number.isFinite(m1) && Number.isFinite(m2) &&
+          Number.isFinite(m3) && Number.isFinite(m4) && Number.isFinite(m5) &&
+          Number.isFinite(m6) && Number.isFinite(m7) && Number.isFinite(m8))) continue;
+    const n0 = Math.hypot(m0, m1, m2), n1 = Math.hypot(m3, m4, m5), n2 = Math.hypot(m6, m7, m8);
+    if (!(n0 > 1e-4 && n0 < 1e4 && n1 > 1e-4 && n1 < 1e4 && n2 > 1e-4 && n2 < 1e4)) continue;
+    const d01 = Math.abs(m0 * m3 + m1 * m4 + m2 * m5) / (n0 * n1);
+    const d02 = Math.abs(m0 * m6 + m1 * m7 + m2 * m8) / (n0 * n2);
+    const d12 = Math.abs(m3 * m6 + m4 * m7 + m5 * m8) / (n1 * n2);
+    if (d01 > 1e-4 || d02 > 1e-4 || d12 > 1e-4) continue;
+    last = new THREE.Matrix4().set(
+      m0, m3, m6, t0,
+      m1, m4, m7, t1,
+      m2, m5, m8, t2,
+      0, 0, 0, 1,
+    );
+    i += 103;
+  }
+  return last;
+}
+
 /** Vị trí cuối cùng có key ≤ x trong mảng tăng dần, hoặc -1. */
 export function lastLE<T>(arr: readonly T[], x: number, key: (v: T) => number): number {
   let lo = 0, hi = arr.length - 1, r = -1;

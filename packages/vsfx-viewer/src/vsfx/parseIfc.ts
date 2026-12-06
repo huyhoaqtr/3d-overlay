@@ -11,7 +11,7 @@
  *    Hình học của handle chỉ lưu ở lần xuất hiện đầu, các INSERT sau dùng lại.
  *    world = OCS(normal) · (pos + Rz(angle) · S · v)   (Arbitrary Axis Algorithm của AutoCAD) */
 import * as THREE from 'three';
-import { views, scanTransforms, lastLE, scanExtents, scanSourceRecords } from './scan';
+import { views, scanTransforms, scanScaledTransform, lastLE, scanExtents, scanSourceRecords } from './scan';
 import { detectUnitMM, inferUnitMM } from './units';
 import { isPanel } from './meshData';
 import type { InsertParams, Instance, Part, Shell, VsfxModel } from './types';
@@ -184,15 +184,17 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     }
     if (!parts.length) { if (e.name && !isSub(e.name)) pendingName = e; continue; }
     const owner = e.ni >= 0 ? nodes[e.ni].owner : modelOwner;
+    const findRangeM = (from: number, to: number): THREE.Matrix4 | null => {
+      let m: THREE.Matrix4 | null = null;
+      for (let k = lastLE(xfs, from - 1, x => x.off) + 1; k < xfs.length && xfs[k].off < to; k++) m = xfs[k].M;
+      return m ?? scanScaledTransform(raw, from, to);
+    };
     if (owner !== modelOwner && e.name === '') {
-      // Thân block có ma trận RIÊNG ở cuối phạm vi (Snowdon Towers IFC4x3: mọi cầu thang/sàn/tường… nằm trong block, mỗi thân mang ma trận đặt world):
-      // dùng ma trận đó. Trước đây luôn mượn ma trận của entity có hình học đứng trước (thường là một IfcMember) -> cả khối dời/xoay sai chỗ.
-      let own: THREE.Matrix4 | null = null;
-      for (let k = lastLE(xfs, e.p - 1, x => x.off) + 1; k < xfs.length && xfs[k].off < e.end; k++) own = xfs[k].M;
-      // Nếu thân block không mang ma trận riêng ở cuối phạm vi, kiểm tra xem header `pendingName` ngay trước nó có mang ma trận trong phạm vi của chính nó không
-      if (!own && pendingName) {
-        for (let k = lastLE(xfs, pendingName.p - 1, x => x.off) + 1; k < xfs.length && xfs[k].off < pendingName.end; k++) own = xfs[k].M;
-      }
+      // Thân block có ma trận RIÊNG ở cuối phạm vi (Snowdon Towers IFC4x3: mọi cầu thang/sàn/tường… nằm trong block, mỗi thân mang ma trận đặt world),
+      // hoặc vừa có ma trận ở `pendingName` vừa có ma trận (kèm scale) ở cuối thân block -> nhân M_pending * M_block.
+      const blockM = findRangeM(e.p, e.end);
+      const pendingM = pendingName ? findRangeM(pendingName.p, pendingName.end) : null;
+      const own = pendingM && blockM ? pendingM.clone().multiply(blockM) : (blockM ?? pendingM);
       if (own) {
         const named = pendingName;
         pendingName = null;
@@ -213,6 +215,7 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
     let M: THREE.Matrix4 | null = null;
     while (xi < xfs.length && xfs[xi].off < e.p) xi++;
     for (let k = xi; k < xfs.length && xfs[k].off < e.end; k++) M = xfs[k].M;
+    if (!M) M = scanScaledTransform(raw, e.p, e.end);
     lastM = M ?? new THREE.Matrix4();
     lastGroup = instances.length;
     pendingName = null;
