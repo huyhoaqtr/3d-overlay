@@ -82,7 +82,7 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
     setOrientation: dir => {
       const c = getCtx();
       if (!c) return;
-      let targetDir = new THREE.Vector3(1, 1, 1).normalize();
+      let targetDir = new THREE.Vector3(-1, 1, 1).normalize();
       switch (dir) {
         case 'top': targetDir = new THREE.Vector3(0, 1, 0); break;
         case 'bottom': targetDir = new THREE.Vector3(0, -1, 0); break;
@@ -92,7 +92,7 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
         case 'left': targetDir = new THREE.Vector3(-1, 0, 0); break;
         case 'iso':
         default:
-          targetDir = new THREE.Vector3(1, 1, 1).normalize();
+          targetDir = new THREE.Vector3(-1, 1, 1).normalize();
           break;
       }
       c.snapView(targetDir);

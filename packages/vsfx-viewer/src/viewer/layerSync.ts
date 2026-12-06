@@ -72,7 +72,7 @@ export function syncLayers(
       c.modelRadius = r;
       // file bản vẽ (sheet): nhìn thẳng từ trên xuống, trục Y của giấy hướng lên màn hình (y file = −z Three)
       if (l.data.sheet || l.data.plan) { c.camera.position.set(0, r * 1.1, r * 0.002); setSheetControls(c, true); }
-      else c.camera.position.set(1, 1, 1).normalize().multiplyScalar(r * 1.2);   // góc iso (1,1,1), cùng hướng với nút Home
+      else c.camera.position.set(-1, 1, 1).normalize().multiplyScalar(r * 1.2);   // góc iso (-1,1,1) TOP-LEFT-FRONT, cùng hướng với nút Home
       applyCameraRange(c, c.camera, r, true);
       const flat = l.data.sheet || l.data.plan;
       const fit = flat ? flatFit(size, new THREE.Vector3(), c.size[0], c.size[1]) : null;   // bản vẽ: vừa khít cả tờ trong vùng nhìn thực tế (trừ thanh công cụ)

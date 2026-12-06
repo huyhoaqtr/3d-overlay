@@ -3,7 +3,7 @@ import { partEdges, partVerts } from '../vsfx/buildScene';
 import { applyCameraRange, flatFit } from './cameraUtils';
 import type { ViewerContext } from './types';
 
-const ISO = new THREE.Vector3(1, 1, 1).normalize();
+const ISO = new THREE.Vector3(-1, 1, 1).normalize();
 const FIT_MS = 420, HOME_MS = 520;
 
 /** Mọi layer đang hiện đều là bản vẽ 2D (sheet/plan). */

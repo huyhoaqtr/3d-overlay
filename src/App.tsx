@@ -185,7 +185,7 @@ export default function App() {
     if (!id) return;
     startDownloadOriginal(id, name);
   }, [startDownloadOriginal]);
-  const deleteSampleRef = useRef<(name: string) => void>(() => {});
+  const deleteSampleRef = useRef<(name: string) => Promise<void>>(async () => {});
   const [layers, setLayers] = useState<Layer[]>([]);
   const [highlightKey, setHighlightKey] = useState<number | null>(null);
   const [options, setOptions] = useState<DisplayOptions>({
@@ -334,12 +334,18 @@ export default function App() {
   }, [openServer, showSheetsPanel]);
 
   // Xoá file khỏi server (panel đã hỏi xác nhận); đang mở file đó thì đóng mô hình trước
-  deleteSampleRef.current = (name: string) => {
+  deleteSampleRef.current = async (name: string) => {
     const id = sampleIdsRef.current.get(name);
     if (!id) return;
-    deleteOdaFile(id)
-      .then(() => { if (source === name) openSample(null); return reloadFiles(true); })
-      .catch(e => { console.error(e); setFilesError(`Không xoá được file: ${errorMessage(e)}`); });
+    try {
+      await deleteOdaFile(id);
+      if (source === name) openSample(null);
+      await reloadFiles(true);
+    } catch (e) {
+      console.error(e);
+      setFilesError(`Không xoá được file: ${errorMessage(e)}`);
+      throw e;
+    }
   };
 
   // Danh sách view 3D / sheet 2D của phiên bản đang mở

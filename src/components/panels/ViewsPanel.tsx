@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Cube3DIcon,
   ChevronDownIcon,
@@ -13,6 +14,7 @@ import type { OdaStatus } from '../../oda/odaApi';
 import type { UploadItem } from '../../oda/useOdaUploads';
 import type { DownloadItem } from '../../oda/useOdaDownloads';
 import { DownloadCards } from './DownloadCards';
+import { ConfirmModal } from '../modals/ConfirmModal';
 
 const STATUS_LABEL: Record<OdaStatus, string> = {
   none: 'Not converted',
@@ -78,7 +80,7 @@ interface ViewsPanelProps {
   /** Tải .vsfx của file về máy */
   onDownloadSample?: (name: string) => void;
   /** Xoá file khỏi server (đã xác nhận trong panel) */
-  onDeleteSample?: (name: string) => void;
+  onDeleteSample?: (name: string) => void | Promise<void>;
   /** Mở file .vsfx từ máy (không qua server) */
   onOpenFile?: (file: File) => void;
   /** Upload file lên server */
@@ -115,22 +117,51 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
 }) => {
   const [modelsOpen, setModelsOpen] = useState(true);
   const [menuSample, setMenuSample] = useState<string | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [confirmDeleteSample, setConfirmDeleteSample] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuPopupRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!menuSample) return;
+    if (!menuSample) { setMenuPos(null); return; }
     const onPointerDown = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuSample(null);
+      const t = e.target as Node;
+      if (menuPopupRef.current?.contains(t) || menuTriggerRef.current?.contains(t)) return;
+      setMenuSample(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMenuSample(null);
     };
+    const onScrollOrResize = () => setMenuSample(null);
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
     };
+  }, [menuSample]);
+
+  useLayoutEffect(() => {
+    if (!menuSample || !menuTriggerRef.current || !menuPopupRef.current) return;
+    const tr = menuTriggerRef.current.getBoundingClientRect();
+    const mr = menuPopupRef.current.getBoundingClientRect();
+    const pad = 8, gap = 4;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const spaceBelow = vh - tr.bottom - pad;
+    const spaceAbove = tr.top - pad;
+    const top = spaceBelow >= mr.height + gap || spaceBelow >= spaceAbove
+      ? Math.min(vh - mr.height - pad, tr.bottom + gap)
+      : Math.max(pad, tr.top - mr.height - gap);
+    const alignRightLeft = tr.right - mr.width;
+    const left = alignRightLeft >= pad
+      ? Math.min(vw - mr.width - pad, alignRightLeft)
+      : Math.min(vw - mr.width - pad, Math.max(pad, tr.left));
+    setMenuPos({ top, left });
   }, [menuSample]);
   const [filterText, setFilterText] = useState('');
   const localInputRef = useRef<HTMLInputElement>(null);
@@ -375,12 +406,11 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                     </div>
                     {(onDownloadSample || onDeleteSample) && (() => {
                       const menuOpen = menuSample === sample;
+                      const menuHost = (typeof document !== 'undefined' && document.querySelector('.app-container')) || document.body;
                       return (
-                        <div
-                          ref={menuOpen ? menuRef : undefined}
-                          className={`item-actions${isDownloading ? ' busy' : ''}${menuOpen ? ' open' : ''}`}
-                        >
+                        <div className={`item-actions${isDownloading ? ' busy' : ''}${menuOpen ? ' open' : ''}`}>
                           <button
+                            ref={menuOpen ? menuTriggerRef : undefined}
                             type="button"
                             className="item-action-btn"
                             title="Tuỳ chọn"
@@ -390,8 +420,14 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                           >
                             {isDownloading ? <span className="status-spinner" aria-hidden="true" /> : <MoreVerticalIcon size={15} />}
                           </button>
-                          {menuOpen && (
-                            <div className="item-more-menu" role="menu" onClick={e => e.stopPropagation()}>
+                          {menuOpen && createPortal(
+                            <div
+                              ref={menuPopupRef}
+                              className="item-more-menu"
+                              role="menu"
+                              style={menuPos ? { top: menuPos.top, left: menuPos.left } : { top: -9999, left: -9999, visibility: 'hidden' }}
+                              onClick={e => e.stopPropagation()}
+                            >
                               {onDownloadSample && (
                                 <button
                                   type="button"
@@ -411,14 +447,16 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                                   role="menuitem"
                                   onClick={() => {
                                     setMenuSample(null);
-                                    if (window.confirm(`Xoá "${sample}" khỏi server?\nKhông thể hoàn tác.`)) onDeleteSample(sample);
+                                    setConfirmDeleteSample(sample);
+                                    setConfirmDeleteOpen(true);
                                   }}
                                 >
                                   <TrashIcon size={14} />
                                   <span>Delete</span>
                                 </button>
                               )}
-                            </div>
+                            </div>,
+                            menuHost,
                           )}
                         </div>
                       );
@@ -447,6 +485,29 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={confirmDeleteOpen}
+        title="Xoá file khỏi server"
+        message={(
+          <>
+            <p className="confirm-modal-text">
+              Bạn có chắc muốn xoá <strong>{confirmDeleteSample}</strong> khỏi server?
+            </p>
+            <p className="confirm-modal-sub">Hành động này không thể hoàn tác.</p>
+          </>
+        )}
+        confirmLabel="Xoá"
+        loadingLabel="Đang xoá…"
+        successMessage={<>Đã xoá <strong>{confirmDeleteSample}</strong> khỏi server.</>}
+        cancelLabel="Huỷ"
+        danger
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={async () => {
+          const target = confirmDeleteSample;
+          if (target && onDeleteSample) await onDeleteSample(target);
+        }}
+      />
     </aside>
   );
 };
