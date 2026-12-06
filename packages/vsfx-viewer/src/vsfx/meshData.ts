@@ -990,7 +990,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
     }
     let best = -Infinity, bestA = 0;
     for (const [z, a] of area) if (a > bestA) { bestA = a; best = z; }
-    if (bestA > 0 && vw.y0 - best >= 2) planFloor.set(vw, best);
+    let floorZ = best;
+    for (const [z, a] of area) if (z < floorZ && best - z <= 3.0 && a >= bestA * 0.3) floorZ = z;   // sàn giật cấp (S102 nửa trái −6.75 thấp hơn nửa phải −4.29): lấy cao độ sàn thấp nhất trong cùng tầng
+    if (bestA > 0 && vw.y0 - floorZ >= 2) planFloor.set(vw, floorZ);
   }
 
   // thẻ chú thích mặt đứng (view đọc từ bản ghi): vòng tròn cỡ giấy + số + tay dẫn có khi nằm ở các instance KHÁC NHAU cùng handle -> handle của thẻ
@@ -1073,7 +1075,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (view.rcp) return hi >= view.y0 - 0.05;   // mặt bằng trần (D.z < 0): nhìn lên trên -> giữ phần nằm trên mặt cắt y0
         if ((stairs.get(ii) ?? Infinity) <= view.y0) return true;   // cầu thang bắt đầu dưới mặt cắt: vẽ cả đoạn thang (bậc nằm trên mặt cắt cũng có, như ảnh gốc)
         const fz = planFloor.get(view);
-        if ((fz === undefined ? view.fromRecords : lo >= fz - 0.05) && hi < view.y0 - 0.05) return true;   // dưới mặt cắt, trên sàn của view (hoặc không có sàn che dưới mặt cắt như mặt bằng móng S100): vẽ nét viền chiếu từ trên xuống
+        if ((fz === undefined ? view.fromRecords : hi >= fz - 0.05) && hi < view.y0 - 0.05) return true;   // dưới mặt cắt, chạm hoặc nằm trên sàn của view (kể cả dầm/tường giật cấp, hoặc không có sàn che như mặt bằng móng S100): vẽ nét viền chiếu từ trên xuống
         return (lo <= view.y0 && hi >= view.y0 - 0.05) || (view.hatchZ !== undefined && lo <= view.hatchZ + 0.05 && hi >= view.hatchZ - 0.05) || (view.stripeZ !== undefined && lo <= view.stripeZ + 0.05 && hi >= view.stripeZ - 0.05);   // hoặc chạm mặt sàn (rải chấm)
       }
       if ((view.nearClip || view.cutGeo) && !ins.viewAnn && !keynoteHandles.has(ins.handle ?? '') && !sh.text && !sh.circle && !(sh.line && vv.length === 6 && Math.abs(vv[view.axis === 'x' ? 0 : 1] - vv[3 + (view.axis === 'x' ? 0 : 1)]) < 1e-3 && Math.abs(vv[view.axis === 'x' ? 0 : 1] - view.y0) <= 2.5 && Math.hypot(vv[3] - vv[0], vv[4] - vv[1], vv[5] - vv[2]) >= 15)) {   // chỉ giữ hình học TRƯỚC camera (D hướng từ đích về camera: phía trước = −D); shell nằm trọn sau mặt phẳng camera thì bỏ
