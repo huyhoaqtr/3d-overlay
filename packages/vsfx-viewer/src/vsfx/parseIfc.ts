@@ -189,6 +189,10 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
       // dùng ma trận đó. Trước đây luôn mượn ma trận của entity có hình học đứng trước (thường là một IfcMember) -> cả khối dời/xoay sai chỗ.
       let own: THREE.Matrix4 | null = null;
       for (let k = lastLE(xfs, e.p - 1, x => x.off) + 1; k < xfs.length && xfs[k].off < e.end; k++) own = xfs[k].M;
+      // Nếu thân block không mang ma trận riêng ở cuối phạm vi, kiểm tra xem header `pendingName` ngay trước nó có mang ma trận trong phạm vi của chính nó không
+      if (!own && pendingName) {
+        for (let k = lastLE(xfs, pendingName.p - 1, x => x.off) + 1; k < xfs.length && xfs[k].off < pendingName.end; k++) own = xfs[k].M;
+      }
       if (own) {
         const named = pendingName;
         pendingName = null;
