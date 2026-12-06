@@ -582,7 +582,7 @@ export function isAnnotationInstance(ins: VsfxModel['instances'][number]): boole
   return false;
 }
 
-const GENERIC_NAME = /^(tv|\(block\)|OdIfcRepresentationMap)$/; export function entityIds(instances: VsfxModel['instances']): { idOf: number[]; names: string[]; handles: string[]; unselectable: number[] } {
+const GENERIC_NAME = /^(tv|Element|\(block\)|OdIfcRepresentationMap)$/; export function entityIds(instances: VsfxModel['instances']): { idOf: number[]; names: string[]; handles: string[]; unselectable: number[] } {
   const idOf: number[] = [], names: string[] = [], handles: string[] = [], unselectableIds = new Set<number>(), idByKey = new Map<string, number>();
   instances.forEach((ins, i) => {
     const annot = isAnnotationInstance(ins);

@@ -32,19 +32,22 @@ export const ModelTreePanel: React.FC<ModelTreePanelProps> = ({
   const currentLayer = layers.find(l => l.key === activeLayerKey) ?? layers[0];
   const meshData = currentLayer ? meshDataMap.get(currentLayer.key) : null;
 
-  // Lấy danh sách entity
+  // Lấy danh sách entity (ẩn các annotation vô chủ như Level #0, Grid #... không có handle thật)
   const entities = useMemo(() => {
     if (!meshData) return [];
     const names = meshData.entities;
     const handles = meshData.handles;
+    const unsel = new Set(meshData.unselectable ?? []);
     const len = Math.min(names.length, handles.length);
-    const list = new Array<{ id: number; name: string; handle: string }>(len);
+    const list: { id: number; name: string; handle: string }[] = [];
     for (let i = 0; i < len; i++) {
-      list[i] = {
+      const h = handles[i] || `#${i}`;
+      if (unsel.has(i) && h.startsWith('#')) continue;
+      list.push({
         id: i,
         name: names[i] || `Đối tượng #${i}`,
-        handle: handles[i] || `#${i}`,
-      };
+        handle: h,
+      });
     }
     return list;
   }, [meshData]);

@@ -77,6 +77,10 @@ export function scanRecords(raw: Uint8Array): TvRecord[] {
             r.h = findB(q + 5);
             if (r.h != null) break;
           }
+      // Một số bản ghi 50 00 11 01 01 có bảng dữ liệu ~1 KB (0D 00 00 00…) trước 0C 02 00 00 00 [h] (Technicalschoolcurrentm: +1042..+1091,
+      // trong đó có mái 140056 bị mất handle thành #76 tv). Chỉ quét tiếp 800..4000 nếu 2 bước trên đều chưa ra.
+      if (r.h == null)
+        for (let q = o + 800; q < Math.min(o + 4000, end - 9); q++) if (isPfx(q)) { r.h = u32(q + 5); break; }
     }
     const lim = Math.min(end, o + 4000);
     for (let q = o; q + 26 <= lim; q++) {
@@ -182,8 +186,8 @@ function lineColor(raw: Uint8Array, h: number): number {
   return -1;
 }
 
-export function scanColors(raw: Uint8Array): { o: number; c: number }[] {
-  const L = raw.length, colors: { o: number; c: number }[] = [];
+export function scanColors(raw: Uint8Array): { o: number; c: number; entity?: boolean }[] {
+  const L = raw.length, colors: { o: number; c: number; entity?: boolean }[] = [];
   for (let q = 17; q + 12 <= L; q++) {
     if (raw[q] === 0x0d && raw[q + 1] === 0x04 && !raw[q + 2] && !raw[q + 3] && !raw[q + 6] && raw[q + 10] === 0xc2) {
       const c = (raw[q + 9] << 16) | (raw[q + 8] << 8) | raw[q + 7];
@@ -197,7 +201,7 @@ export function scanColors(raw: Uint8Array): { o: number; c: number }[] {
     } else if (raw[q] === 0xff && raw[q + 1] === 0xff && raw[q + 2] === 0xff && raw[q + 3] === 0xff &&
                raw[q + 7] === 0xc2 && raw[q + 8] === 0xff) {
       const c = (raw[q + 6] << 16) | (raw[q + 5] << 8) | raw[q + 4];
-      if (c) colors.push({ o: q, c });
+      if (c) colors.push({ o: q, c, entity: true });
     }
   }
   return colors;
@@ -248,7 +252,7 @@ export interface TvPre {
   xfs?: { off: number; M: THREE.Matrix4 }[];
   materials?: Map<number, number>;
   opacity?: Map<number, number>;
-  colors?: { o: number; c: number }[];
+  colors?: { o: number; c: number; entity?: boolean }[];
   matUse?: { o: number; c: number; a: number }[];
   unitMM?: number | null;
 }
@@ -349,7 +353,10 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
         const co = colors[ci].o;
         while (csi + 1 < shells.length && shells[csi + 1].off <= co) csi++;
         if (csi < shells.length && shells[csi].off <= co && co < shells[csi].end) continue;
-        if (scopeOf(co) === sc) curColor = colors[ci].c;
+        if (scopeOf(co) === sc) {
+          curColor = colors[ci].c;
+          if (colors[ci].entity) { baseColor = 0; ownColor = 0; }
+        }
       }
       if (sc !== lastScope) { lastScope = sc; baseColor = 0; ownColor = 0; glassColor = 0; if (ci < 0 || scopeOf(colors[ci].o) !== sc) curColor = 0; }
       const ri = recAt(sh.off), g = ri >= 0 ? recs[ri].h : null;
@@ -496,7 +503,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
         instances.push({
           parts: [{ color: col, opacity: alpha < 1 ? alpha : undefined, byLayer: sh.line && lineByLayer || undefined, shells: [sh] }], M, group: grp,
           // ID hiển thị = Element ID của Revit (thập phân); không có phần tử thì dùng handle CSDL (hex)
-          name: isGridLevel ? 'Grid' : (elName || 'tv'),
+          name: isGridLevel ? 'Grid' : (elName || 'Element'),
           handle: isGridLevel ? undefined : (el ? String(el.id) : hexHandle(dbh)),
           dbHandle: isGridLevel ? undefined : dbh,
           annotation: isAnnot || undefined,
@@ -509,7 +516,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     // Nhận diện đường Level đứng trước chuỗi Level (vd ins 0 trong 123.vsfx có 9 toạ độ Z bằng nhau)
     for (let i = 0; i < live.length; i++) {
       const ins = live[i];
-      if (ins.name === 'tv' && ins.parts.some(p => p.shells.some(s => s.line && s.verts.length === 9))) {
+      if (ins.name === 'Element' && ins.parts.some(p => p.shells.some(s => s.line && s.verts.length === 9))) {
         const next = live[i + 1];
         if (next && (next.name.startsWith('Level') || next.annotation)) {
           ins.name = 'Level';
@@ -518,6 +525,7 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
       }
     }
     if (shells.some(sh => sh.text)) inheritLostMatrices(live);   // file bản vẽ
+    attachLeadingLines(live);
     const sheet = markPaperSpace(live);
     if (sheet) {
       for (const ins of live) {
@@ -618,6 +626,42 @@ export function parseTv(raw: Uint8Array, shells: Shell[], pre?: TvPre): VsfxMode
     format: 'OdTv (Revit)', sheet, plan, views, shells, instances: live, records: recs.length, transforms: nxf,
     inserts: 0, skipped: 0, unitMM: (pre?.unitMM !== undefined ? pre.unitMM : detectUnitMM(raw)) ?? 304.8, materials,
   };
+}
+
+/** Đường viền đầu file (nằm trong node Model Space trước bản ghi phần tử đầu tiên -> !handle)
+ *  nếu nằm gọn trong bbox của phần tử đầu tiên ngay sau nó thì gắn chung handle/tên phần tử đó
+ *  (Technicalschoolcurrentm: 6 đường viền địa hình trước rec[0] thuộc Surface 105545). */
+function attachLeadingLines(live: Instance[]) {
+  const firstIdx = live.findIndex(i => i.handle);
+  if (firstIdx <= 0) return;
+  const target = live[firstIdx];
+  const tb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const addBox = (ins: Instance, b: number[]) => {
+    const e = ins.M.elements;
+    for (const p of ins.parts) for (const sh of p.shells) {
+      const v = sh.verts;
+      for (let k = 0; k + 2 < v.length; k += 3)
+        for (let d = 0; d < 3; d++) {
+          const w = e[d] * v[k] + e[d + 4] * v[k + 1] + e[d + 8] * v[k + 2] + e[d + 12];
+          if (w < b[d]) b[d] = w;
+          if (w > b[d + 3]) b[d + 3] = w;
+        }
+    }
+  };
+  for (const ins of live) if (ins.handle === target.handle) addBox(ins, tb);
+  const eps = 1e-3;
+  for (let i = 0; i < firstIdx; i++) {
+    const ins = live[i];
+    if (ins.handle || ins.annotation || !ins.parts.every(p => p.shells.every(s => s.line))) continue;
+    const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    addBox(ins, b);
+    if (b[0] >= tb[0] - eps && b[1] >= tb[1] - eps && b[2] >= tb[2] - eps &&
+        b[3] <= tb[3] + eps && b[4] <= tb[4] + eps && b[5] <= tb[5] + eps) {
+      ins.handle = target.handle;
+      ins.name = target.name;
+      ins.dbHandle = target.dbHandle;
+    }
+  }
 }
 
 /* Chữ Revit (family "Model Text : …") được xuất kèm một "tấm nền" hộp ngay sau chữ: đúng 5 shell 4 đỉnh (3 mặt ngang + 2 mặt

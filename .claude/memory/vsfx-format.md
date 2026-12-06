@@ -78,6 +78,7 @@ Object model khác hẳn (`OdTvEntityImpl`, `OdTvInsertImpl`…); tên entity ki
 - **Bản ghi** bắt đầu `50 00 11`. Handle riêng:
   A `50 00 11 00 00 …(10×00) 0C 02 00 00 00 [u32 h]`; C `50 00 11 01 01 … 0C 02 00 00 00 [h]`;
   B (chứa hình học, `0C 02 6D 00 83…`): sau 4 điểm (`0B` + 3 f64) và 3 byte 0 là `[u64 h]`.
+  **Bản ghi có bảng dữ liệu ~1 KB trước handle** (`Technicalschoolcurrentm - {3D}.vsfx`, 203/204 bản ghi `h === null`): `50 00 11 01 01` chứa bảng `0D 00 00 00…` nên `0C 02 00 00 00 [h]` bị đẩy xuống offset `+1042..+1091` (vượt ngưỡng quét cũ `< 800`); thiếu → mất `h` (mái `140056` thành `#76 tv`, `0x699` bị tách khỏi cha `0x680`). `scanRecords` quét tiếp `800..4000` khi 2 bước trước vẫn `null`.
 - **Danh sách con**: `[C0..C3] FF FF 00 00 [u32 n]` rồi n × `12 00 00 00 00 08 00 00 00 00 [u64 h]`,
   sau đó `00 00` hoặc `01 01 + ma trận` của bản ghi.
 - **Handle cấp tuần tự theo DFS** ⇒ cây con của H chiếm khoảng `[H, anh-em-kế-tiếp)`.
@@ -113,6 +114,7 @@ Object model khác hẳn (`OdTvEntityImpl`, `OdTvInsertImpl`…); tên entity ki
   - `f2 = 02` + màu 000000 = lấy theo VẬT LIỆU, bỏ màu đối tượng (chỉ entourage: cây/bụi/người; từng ra cây be/vàng).
   - `CB/07` + màu = **màu nền đối tượng**: áp cho shell đó VÀ các shell sau cùng phạm vi ghi `00/00 000000` hoặc không có
     bản ghi (mặt ngoài tường nhà phụ revit.vsfx = nâu gạch 804020). Bit 0x40 của f1 KHÔNG phải "kế thừa" khi có màu.
+    **Reset khi sang màu entity mới (`FF FF FF FF [BGR] C2 FF`)**: `baseColor` và `ownColor` phải reset về `0`, nếu không `CB/07` từ đối tượng trước tràn sang các shell `unset` của đối tượng sau cùng scope (đo trên `Technicalschoolcurrentm - {3D}.vsfx`: `CB/07 c0c0c0` của `rec[681]` tràn sang 39/40 shell mặt trên mái `rec[682]`/`rec[683]` khiến tam giác đầu `81/00 7f7f7f` bị lệch màu; và `CB/07 c18145` của 5 cầu thang gỗ tràn sang 1 804 shell bê tông `bfb2ad` đứng sau).
   - `81/00` + màu = màu riêng của mặt (mặt trong trắng f9f9f9, mặt cắt lõi xám 808080) — không phải màu nền.
   - `8B/03` + màu (C2): màu của PHẦN hình học mang bản ghi, DÍNH sang các shell kế sau không có bản ghi (cùng phạm vi) cho tới
     bản ghi kế tiếp (`ownColor` trong parseTv.ts, loại trừ với màu nền CB/07). Bằng chứng (ảnh chuẩn người dùng): cửa school (cánh be
@@ -146,6 +148,7 @@ Object model khác hẳn (`OdTvEntityImpl`, `OdTvInsertImpl`…); tên entity ki
   Tên hiển thị lấy từ cây CDA: `03 04 [u64 Element ID] [u16 len] tên UTF-16` kết thúc bằng `[id]`
   (`scanElements` / `scanElementNames` trong parseTv.ts). Trước đây tên luôn là "tv".
 - Không tìm được → `#<chỉ số>`.
+- **Đường viền đầu file ở cấp Model Space (`0x78`)** (`Technicalschoolcurrentm - {3D}.vsfx`, 6 đường polyline trước `rec[0]`): nằm gọn trong bbox của phần tử đầu tiên ngay sau (`105545 Surface`) → `attachLeadingLines` (parseTv.ts) gắn chung `handle`/`name` để gộp cùng phần tử đó (hết `#0 tv`, `5420 → 5419` đối tượng).
 
 ## File BẢN VẼ (sheet3.vsfx, Revit sheet "A103 Elevations/Sections") — mới hiểu một phần (2026-11-28)
 - Bản ghi mở đầu bằng `40 00 11` (8 546 cái), KHÔNG phải `50 00 11` (chỉ 32 byte lẫn trong dữ liệu). Nhận nhầm → 0 bản ghi → mất cây,
