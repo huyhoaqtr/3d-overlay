@@ -36,8 +36,9 @@ import { DEFAULT_DEMO_SELECTION_STYLE, type ActiveTab, type DisplayOptions, type
 import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
-import { downloadOdaVsfx, listOdaFiles, listOdaModels, listOdaViewpoints, startOdaConversion, type OdaFile, type OdaModelInfo, type OdaStatus } from './oda/odaApi';
+import { deleteOdaFile, downloadOdaVsfx, listOdaFiles, listOdaModels, listOdaViewpoints, startOdaConversion, type OdaFile, type OdaModelInfo, type OdaStatus } from './oda/odaApi';
 import { useOdaUploads } from './oda/useOdaUploads';
+import { useOdaDownloads } from './oda/useOdaDownloads';
 
 /** ViewCube nằm dưới thanh panel nổi góc trên-phải (12 lề + 36 thanh + 8 khoảng) */
 const CUBE_BELOW_BAR_Y = 56;
@@ -171,6 +172,7 @@ export default function App() {
   // Upload file lên server ODA (kèm tạo job convert); xong thì làm mới danh sách để thấy trạng thái
   const { items: uploads, accept: uploadAccept, upload: uploadFiles, dismiss: dismissUpload } =
     useOdaUploads(() => reloadFiles(true));
+  const { items: downloads, downloadOriginal: startDownloadOriginal, downloadVsfx: startDownloadVsfx, dismiss: dismissDownload } = useOdaDownloads();
   const convertSample = useCallback((name: string) => {
     const id = sampleIdsRef.current.get(name);
     if (!id) return;
@@ -178,6 +180,12 @@ export default function App() {
       .then(() => reloadFiles(true))
       .catch(e => { console.error(e); setFilesError(`Không tạo được job convert: ${errorMessage(e)}`); });
   }, [reloadFiles]);
+  const downloadSample = useCallback((name: string) => {
+    const id = sampleIdsRef.current.get(name);
+    if (!id) return;
+    startDownloadOriginal(id, name);
+  }, [startDownloadOriginal]);
+  const deleteSampleRef = useRef<(name: string) => void>(() => {});
   const [layers, setLayers] = useState<Layer[]>([]);
   const [highlightKey, setHighlightKey] = useState<number | null>(null);
   const [options, setOptions] = useState<DisplayOptions>({
@@ -324,6 +332,15 @@ export default function App() {
     if (name && id) { openServer({ fileId: id, versionFileId: id }, name); showSheetsPanel(); }
     else { urlRestore.current = null; setTarget(null); setUrlTarget(null); }
   }, [openServer, showSheetsPanel]);
+
+  // Xoá file khỏi server (panel đã hỏi xác nhận); đang mở file đó thì đóng mô hình trước
+  deleteSampleRef.current = (name: string) => {
+    const id = sampleIdsRef.current.get(name);
+    if (!id) return;
+    deleteOdaFile(id)
+      .then(() => { if (source === name) openSample(null); return reloadFiles(true); })
+      .catch(e => { console.error(e); setFilesError(`Không xoá được file: ${errorMessage(e)}`); });
+  };
 
   // Danh sách view 3D / sheet 2D của phiên bản đang mở
   useEffect(() => {
@@ -579,11 +596,15 @@ export default function App() {
             samplesError={filesError}
             onReloadSamples={() => reloadFiles()}
             onConvertSample={convertSample}
+            onDownloadSample={downloadSample}
+            onDeleteSample={name => deleteSampleRef.current(name)}
             onOpenFile={openFile}
             onUploadFiles={uploadFiles}
             uploadAccept={uploadAccept}
             uploads={uploads}
             onDismissUpload={dismissUpload}
+            downloads={downloads}
+            onDismissDownload={dismissDownload}
             currentModelName={primaryLayer?.name || source || undefined}
           />
         )}
@@ -796,6 +817,16 @@ export default function App() {
               activeModelId={activeModelId}
               onSelectVersion={selectVersion}
               onSelectModel={selectModel}
+            onDownloadVersion={(vid, label) => {
+              if (!target) return;
+              startDownloadVsfx(`ver:${vid}`, vid, `${(source ?? 'model').replace(/\.[^./\\]+$/, '')} - ${label}`);
+            }}
+            onDownloadModel={(mid, label) => {
+              if (!target) return;
+              startDownloadVsfx(`model:${target.versionFileId}:${mid}`, target.versionFileId, `${(source ?? 'model').replace(/\.[^./\\]+$/, '')} - ${label}`, mid);
+            }}
+            downloads={downloads}
+            onDismissDownload={dismissDownload}
             />
           </SidePanelContainer>
         )}

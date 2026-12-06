@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Cube3DIcon, SearchIcon, SheetIcon } from '../ui/Icons';
+import { Cube3DIcon, DownloadIcon, SearchIcon, SheetIcon } from '../ui/Icons';
 import type { OdaModelInfo, OdaStatus, OdaVersion } from '../../oda/odaApi';
+import type { DownloadItem } from '../../oda/useOdaDownloads';
+import { DownloadCards } from './DownloadCards';
 
 /** Phiên bản + view 3D / sheet 2D của file server đang mở */
 export interface SheetsPanelProps {
@@ -14,6 +16,11 @@ export interface SheetsPanelProps {
   activeModelId?: string;
   onSelectVersion: (versionFileId: string) => void;
   onSelectModel: (modelId: string) => void;
+  /** Tải .vsfx của một phiên bản (model mặc định) / của một view-sheet */
+  onDownloadVersion?: (versionFileId: string, label: string) => void;
+  onDownloadModel?: (modelId: string, label: string) => void;
+  downloads?: readonly DownloadItem[];
+  onDismissDownload?: (id: number) => void;
 }
 
 const STATE_LABEL: Record<OdaStatus, string> = {
@@ -53,9 +60,18 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
   activeModelId,
   onSelectVersion,
   onSelectModel,
+  onDownloadVersion,
+  onDownloadModel,
+  downloads = [],
+  onDismissDownload,
 }) => {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
+
+  const downloadingKeys = useMemo(
+    () => new Set(downloads.filter(d => d.phase === 'downloading').map(d => d.key)),
+    [downloads],
+  );
 
   const groups = useMemo(() => {
     const list = (models ?? []).filter(m => !q || m.label.toLowerCase().includes(q));
@@ -73,6 +89,12 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
   return (
     <div className="sheets-panel">
       <div className="sheets-file" title={fileName}>{fileName}</div>
+
+      {downloads.length > 0 && (
+        <div className="upload-list">
+          <DownloadCards downloads={downloads} onDismiss={onDismissDownload} />
+        </div>
+      )}
 
       <section className="sheets-section">
         <div className="sheets-section-title">
@@ -100,6 +122,20 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
                 </span>
                 {meta && <span className="sheets-item-meta">{meta}</span>}
               </div>
+              {onDownloadVersion && ready && (() => {
+                const isDownloading = downloadingKeys.has(`ver:${v.fileId}`);
+                return (
+                  <button
+                    type="button"
+                    className="item-action-btn"
+                    disabled={isDownloading}
+                    title={isDownloading ? 'Đang tải .vsfx…' : 'Tải .vsfx của phiên bản này'}
+                    onClick={e => { e.stopPropagation(); onDownloadVersion(v.fileId, `Bản ${v.version + 1}`); }}
+                  >
+                    {isDownloading ? <span className="status-spinner" aria-hidden="true" /> : <DownloadIcon size={14} />}
+                  </button>
+                );
+              })()}
             </div>
           );
         })}
@@ -141,6 +177,20 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
                 >
                   <Icon size={15} className="item-icon" />
                   <span className="sheets-item-label">{m.label}</span>
+                  {onDownloadModel && (() => {
+                    const isDownloading = downloadingKeys.has(`model:${activeVersionFileId}:${m.id}`);
+                    return (
+                      <button
+                        type="button"
+                        className="item-action-btn"
+                        disabled={isDownloading}
+                        title={isDownloading ? `Đang tải .vsfx: ${m.label}` : `Tải .vsfx: ${m.label}`}
+                        onClick={e => { e.stopPropagation(); onDownloadModel(m.id, m.label); }}
+                      >
+                        {isDownloading ? <span className="status-spinner" aria-hidden="true" /> : <DownloadIcon size={14} />}
+                      </button>
+                    );
+                  })()}
                 </div>
               );
             })}

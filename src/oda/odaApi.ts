@@ -2,6 +2,7 @@
 //   GET  /user                          (header Authorization: <token>)  -> kiểm tra token
 //   GET  /files?limit=&ext=             -> { result: FileData[], allSize, ... }
 //   GET  /files/{id}/geometry           -> ModelData[] (database / geometry[] là tên resource .vsfx)
+//   GET  /files/{id}/downloads          -> nhị phân của file gốc
 //   GET  /files/{id}/downloads/{dataId} -> nhị phân của resource (file .vsfx đã convert)
 //   POST /files (multipart "file")      -> upload file gốc, trả về FileData
 //   POST /jobs {fileId, outputFormat, parameters} -> tạo job convert ("geometry" -> .vsfx, "properties")
@@ -69,11 +70,9 @@ interface OdaModel {
   geometry?: string[];
 }
 
-// Dev: đi qua proxy của Vite (tránh CORS + COEP require-corp). Build: gọi thẳng host ODA.
+// Gọi thẳng host ODA (dev lẫn build; không còn proxy của Vite) — server phải cho phép CORS.
 // Host + token lấy từ .env (VITE_ODA_API_HOST / VITE_ODA_TOKEN) — nằm trong bundle nên dùng token quyền hạn chế.
-const API_BASE = import.meta.env.DEV
-  ? '/oda-api'
-  : String(import.meta.env.VITE_ODA_API_HOST ?? '').replace(/\/+$/, '');
+const API_BASE = String(import.meta.env.VITE_ODA_API_HOST ?? '').replace(/\/+$/, '');
 const API_TOKEN = String(import.meta.env.VITE_ODA_TOKEN ?? '');
 
 let configPromise: Promise<OdaConfig> | null = null;
@@ -258,6 +257,27 @@ async function resolveVsfxResource(fileId: string, modelId?: string): Promise<st
   throw new Error('File trên server chưa có dữ liệu .vsfx (geometry chưa convert).');
 }
 
+async function readResponseWithProgress(
+  r: Response,
+  onProgress?: (ratio: number) => void,
+): Promise<Uint8Array[]> {
+  const total = Number(r.headers.get('X-File-Size') || r.headers.get('Content-Length') || 0);
+  if (!r.body || !onProgress || !total) {
+    return [new Uint8Array(await r.arrayBuffer())];
+  }
+  const reader = r.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    onProgress(Math.min(1, received / total));
+  }
+  return chunks;
+}
+
 /** Tải nội dung .vsfx của file (đã convert trên server) về dạng ArrayBuffer. */
 export async function downloadOdaVsfx(
   fileId: string,
@@ -271,21 +291,11 @@ export async function downloadOdaVsfx(
     `/files/${encodeURIComponent(fileId)}/downloads/${encodeURIComponent(resource)}`,
     { signal },
   );
-  const total = Number(r.headers.get('X-File-Size') || r.headers.get('Content-Length') || 0);
-  if (!r.body || !onProgress || !total) return r.arrayBuffer();
-
-  const reader = r.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    onProgress(Math.min(1, received / total));
-  }
+  const chunks = await readResponseWithProgress(r, onProgress);
+  if (chunks.length === 1) return chunks[0].buffer;
   // ghép theo số byte thực nhận (Content-Length có thể lệch khi server nén)
-  const buf = new Uint8Array(received);
+  const total = chunks.reduce((sum, c) => sum + c.length, 0);
+  const buf = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) { buf.set(c, off); off += c.length; }
   return buf.buffer;
@@ -371,4 +381,46 @@ export async function uploadOdaFile(
 
   await startOdaConversion(id);
   return id;
+}
+
+
+/** Xoá file (kèm mọi bản convert) trên server: DELETE /files/{id}. KHÔNG hoàn tác được. */
+export async function deleteOdaFile(fileId: string): Promise<void> {
+  await odaFetch(`/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/** Tải file gốc trên server về máy (GET /files/{id}/downloads), giữ nguyên tên file gốc. */
+export async function saveOdaOriginalFile(
+  fileId: string,
+  name: string,
+  onProgress?: (ratio: number) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const r = await odaFetch(`/files/${encodeURIComponent(fileId)}/downloads`, { signal });
+  const blob = onProgress
+    ? new Blob((await readResponseWithProgress(r, onProgress)) as BlobPart[], { type: 'application/octet-stream' })
+    : await r.blob();
+  triggerBlobDownload(blob, name);
+}
+
+/** Tải .vsfx đã convert về máy (lưu thành `<tên>.vsfx`); `modelId` = view/sheet cụ thể, bỏ trống = model mặc định của phiên bản. */
+export async function saveOdaVsfx(
+  fileId: string,
+  name: string,
+  onProgress?: (ratio: number) => void,
+  modelId?: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const buf = await downloadOdaVsfx(fileId, onProgress, signal, modelId);
+  const filename = /\.vsfx$/i.test(name) ? name : `${name.replace(/\.[^./\\]+$/, '')}.vsfx`;
+  triggerBlobDownload(new Blob([buf], { type: 'application/octet-stream' }), filename);
 }

@@ -4,10 +4,14 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
+  DownloadIcon,
+  TrashIcon,
   UploadIcon,
 } from '../ui/Icons';
 import type { OdaStatus } from '../../oda/odaApi';
 import type { UploadItem } from '../../oda/useOdaUploads';
+import type { DownloadItem } from '../../oda/useOdaDownloads';
+import { DownloadCards } from './DownloadCards';
 
 const STATUS_LABEL: Record<OdaStatus, string> = {
   none: 'Not converted',
@@ -70,6 +74,10 @@ interface ViewsPanelProps {
   onReloadSamples?: () => void;
   /** Convert lại file chưa có / lỗi convert */
   onConvertSample?: (name: string) => void;
+  /** Tải .vsfx của file về máy */
+  onDownloadSample?: (name: string) => void;
+  /** Xoá file khỏi server (đã xác nhận trong panel) */
+  onDeleteSample?: (name: string) => void;
   /** Mở file .vsfx từ máy (không qua server) */
   onOpenFile?: (file: File) => void;
   /** Upload file lên server */
@@ -77,6 +85,8 @@ interface ViewsPanelProps {
   uploadAccept?: string;
   uploads?: readonly UploadItem[];
   onDismissUpload?: (id: number) => void;
+  downloads?: readonly DownloadItem[];
+  onDismissDownload?: (id: number) => void;
   currentModelName?: string;
 }
 
@@ -91,11 +101,15 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
   samplesError = null,
   onReloadSamples,
   onConvertSample,
+  onDownloadSample,
+  onDeleteSample,
   onOpenFile,
   onUploadFiles,
   uploadAccept = '',
   uploads = [],
   onDismissUpload,
+  downloads = [],
+  onDismissDownload,
   currentModelName,
 }) => {
   const [modelsOpen, setModelsOpen] = useState(true);
@@ -104,6 +118,11 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const activeName = activeSample || currentModelName || null;
+
+  const downloadingKeys = useMemo(
+    () => new Set(downloads.filter(d => d.phase === 'downloading').map(d => d.key)),
+    [downloads],
+  );
 
   // File mở từ máy không nằm trong danh sách server -> hiển thị riêng
   const localName = currentModelName && !samples.includes(currentModelName) ? currentModelName : null;
@@ -217,11 +236,11 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
         </div>
       )}
 
-      {/* Tiến độ upload */}
-      {uploads.length > 0 && (
+      {/* Tiến độ upload & download */}
+      {(uploads.length > 0 || downloads.length > 0) && (
         <div className="upload-list">
           {uploads.map(u => (
-            <div key={u.id} className={`upload-card ${u.phase}`}>
+            <div key={`up-${u.id}`} className={`upload-card ${u.phase}`}>
               <div className="upload-card-head">
                 <span className="upload-card-name" title={u.name}>{u.name}</span>
                 <span className="upload-card-state">
@@ -244,6 +263,7 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
               )}
             </div>
           ))}
+          <DownloadCards downloads={downloads} onDismiss={onDismissDownload} />
         </div>
       )}
 
@@ -295,6 +315,7 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                 const sizeText = formatSize(info?.size);
                 const uploaded = parseDate(info?.uploadedAt);
                 const metaText = [sizeText, uploaded && formatDate(uploaded)].filter(Boolean).join(' · ');
+                const isDownloading = downloadingKeys.has(`orig:${sample}`);
                 return (
                   <React.Fragment key={sample}>
                   <div
@@ -333,6 +354,30 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                         </div>
                       )}
                     </div>
+                    {(onDownloadSample || onDeleteSample) && (
+                      <div className={`item-actions${isDownloading ? ' busy' : ''}`}>
+                        {onDownloadSample && (
+                          <button
+                            type="button"
+                            className="item-action-btn"
+                            disabled={isDownloading}
+                            title={isDownloading ? 'Đang tải file gốc…' : 'Tải file gốc về máy'}
+                            onClick={e => { e.stopPropagation(); onDownloadSample(sample); }}
+                          >
+                            {isDownloading ? <span className="status-spinner" aria-hidden="true" /> : <DownloadIcon size={14} />}
+                          </button>
+                        )}
+                        {onDeleteSample && (
+                          <button type="button" className="item-action-btn danger" title="Xoá file khỏi server"
+                            onClick={e => {
+                              e.stopPropagation();
+                              if (window.confirm(`Xoá "${sample}" khỏi server?\nKhông thể hoàn tác.`)) onDeleteSample(sample);
+                            }}>
+                            <TrashIcon size={14} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   </React.Fragment>
                 );
