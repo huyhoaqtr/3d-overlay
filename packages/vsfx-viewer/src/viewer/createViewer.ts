@@ -221,7 +221,13 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   const applyCube = () => { c.cubeNav.visible = !opts.hideCube && !c.state.fpActive; c.invalidate(); };
   const applyExplode = () => c.explode.set(opts.explode);
   const applySection = () => c.section.setType(opts.sectionType);
-  const applyBackground = (color: string) => { scene.background = new THREE.Color(color); c.invalidate(); };
+  let userBg = background;
+  const has2d = () => layers.some(l => l.visible && (l.data.sheet || l.data.plan));
+  const applyBackground = (color = userBg) => {
+    userBg = color;
+    scene.background = new THREE.Color(has2d() ? '#ffffff' : userBg);
+    c.invalidate();
+  };
   const applyCubeControls = (on: boolean) => { c.cubeNav.controlsEnabled = on; c.invalidate(); };
   const applyCubeTheme = (t: 'light' | 'dark') => { c.cubeNav.setControlsTheme(CUBE_CONTROLS_THEMES[t]); c.invalidate(); };
   const applyShowFps = (on: boolean) => { c.fpsMeter.setVisible(on); c.invalidate(); };
@@ -269,6 +275,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   const setLayers = (next: ViewLayer[]) => {
     layers = next;
     applyLayers();
+    applyBackground();
     applyHighlight();
     applyCube();
     applyExplode();

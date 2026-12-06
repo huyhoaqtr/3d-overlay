@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   CloseIcon,
   DownloadIcon,
+  MoreVerticalIcon,
   TrashIcon,
   UploadIcon,
 } from '../ui/Icons';
@@ -113,6 +114,24 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
   currentModelName,
 }) => {
   const [modelsOpen, setModelsOpen] = useState(true);
+  const [menuSample, setMenuSample] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuSample) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuSample(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuSample(null);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuSample]);
   const [filterText, setFilterText] = useState('');
   const localInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
@@ -354,30 +373,56 @@ export const ViewsPanel: React.FC<ViewsPanelProps> = ({
                         </div>
                       )}
                     </div>
-                    {(onDownloadSample || onDeleteSample) && (
-                      <div className={`item-actions${isDownloading ? ' busy' : ''}`}>
-                        {onDownloadSample && (
+                    {(onDownloadSample || onDeleteSample) && (() => {
+                      const menuOpen = menuSample === sample;
+                      return (
+                        <div
+                          ref={menuOpen ? menuRef : undefined}
+                          className={`item-actions${isDownloading ? ' busy' : ''}${menuOpen ? ' open' : ''}`}
+                        >
                           <button
                             type="button"
                             className="item-action-btn"
-                            disabled={isDownloading}
-                            title={isDownloading ? 'Đang tải file gốc…' : 'Tải file gốc về máy'}
-                            onClick={e => { e.stopPropagation(); onDownloadSample(sample); }}
+                            title="Tuỳ chọn"
+                            aria-haspopup="menu"
+                            aria-expanded={menuOpen}
+                            onClick={e => { e.stopPropagation(); setMenuSample(menuOpen ? null : sample); }}
                           >
-                            {isDownloading ? <span className="status-spinner" aria-hidden="true" /> : <DownloadIcon size={14} />}
+                            {isDownloading ? <span className="status-spinner" aria-hidden="true" /> : <MoreVerticalIcon size={15} />}
                           </button>
-                        )}
-                        {onDeleteSample && (
-                          <button type="button" className="item-action-btn danger" title="Xoá file khỏi server"
-                            onClick={e => {
-                              e.stopPropagation();
-                              if (window.confirm(`Xoá "${sample}" khỏi server?\nKhông thể hoàn tác.`)) onDeleteSample(sample);
-                            }}>
-                            <TrashIcon size={14} />
-                          </button>
-                        )}
-                      </div>
-                    )}
+                          {menuOpen && (
+                            <div className="item-more-menu" role="menu" onClick={e => e.stopPropagation()}>
+                              {onDownloadSample && (
+                                <button
+                                  type="button"
+                                  className="item-more-item"
+                                  role="menuitem"
+                                  disabled={isDownloading}
+                                  onClick={() => { setMenuSample(null); onDownloadSample(sample); }}
+                                >
+                                  <DownloadIcon size={14} />
+                                  <span>{isDownloading ? 'Đang tải…' : 'Download'}</span>
+                                </button>
+                              )}
+                              {onDeleteSample && (
+                                <button
+                                  type="button"
+                                  className="item-more-item danger"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setMenuSample(null);
+                                    if (window.confirm(`Xoá "${sample}" khỏi server?\nKhông thể hoàn tác.`)) onDeleteSample(sample);
+                                  }}
+                                >
+                                  <TrashIcon size={14} />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   </React.Fragment>
                 );

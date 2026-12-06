@@ -25,8 +25,8 @@
   --border-strong: rgba(255, 255, 255, 0.2);
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
-  --autodesk-blue-light: rgba(0, 176, 240, 0.15);
-  --autodesk-blue-border: rgba(0, 176, 240, 0.35);
+  --autodesk-blue-light: #173443;
+  --autodesk-blue-border: #15516b;
   --shadow-drawer: 4px 0 20px rgba(0, 0, 0, 0.35);
   --shadow-subbar: 0 4px 20px rgba(0, 0, 0, 0.4);
 }
@@ -3489,9 +3489,9 @@ body {
     bottom: 60px;
   }
 }
-/* nút tải xuống / xoá trên từng dòng file server (hiện khi rê chuột) */
-.view-item-row .item-actions { display: flex; gap: 2px; margin-left: auto; flex-shrink: 0; opacity: 0; transition: opacity .12s; }
-.view-item-row:hover .item-actions, .view-item-row.selected .item-actions { opacity: 1; }
+/* nút more (tải xuống / xoá) trên từng dòng file server (hiện khi rê chuột hoặc đang mở menu) */
+.view-item-row .item-actions { position: relative; display: flex; gap: 2px; margin-left: auto; flex-shrink: 0; opacity: 0; transition: opacity .12s; }
+.view-item-row:hover .item-actions, .view-item-row .item-actions.open, .view-item-row .item-actions.busy { opacity: 1; }
 .item-action-btn { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 .item-action-btn:hover { background: var(--autodesk-blue-light); }
 .item-action-btn.danger:hover { background: #fde8e8; color: #dc2626; }
@@ -3502,9 +3502,56 @@ body {
 .theme-dark .item-action-btn:hover { background: rgba(255, 255, 255, 0.12); }
 .theme-dark .item-action-btn.danger:hover { background: rgba(220, 38, 38, 0.25); color: #f87171; }
 .view-item-row.not-ready .item-actions { opacity: 0; }
-.view-item-row.not-ready:hover .item-actions, .view-item-row.not-ready .item-actions.busy { opacity: 1; }
+.view-item-row.not-ready:hover .item-actions, .view-item-row.not-ready .item-actions.open, .view-item-row.not-ready .item-actions.busy { opacity: 1; }
 .item-action-btn:disabled { cursor: default; opacity: 0.85; }
 .item-action-btn .status-spinner { width: 12px; height: 12px; }
+
+.item-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 128px;
+  padding: 4px;
+  background: var(--surface-drawer);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 60;
+}
+.item-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.item-more-item:hover:not(:disabled) {
+  background: var(--autodesk-blue-light);
+  color: var(--autodesk-blue-active);
+}
+.item-more-item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.item-more-item.danger:hover:not(:disabled) {
+  background: #fde8e8;
+  color: #dc2626;
+}
+.theme-dark .item-more-item.danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.25);
+  color: #f87171;
+}
 
 /* nút tải trong panel Views & Sheets */
 .sheets-item .item-action-btn { margin-left: auto; flex-shrink: 0; opacity: 0; }
