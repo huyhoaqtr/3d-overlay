@@ -817,7 +817,7 @@ function markPaperSpace(instances: Instance[]): boolean {
         }
     }
     // nhãn view (tên view + gạch chân, 1–4 shell: school_sheet_1, sheet3, file_15_sheet_1) tô xanh lá; bảng thống kê (111_sheet_h01: 1939 nét + chữ) giữ màu đen
-    if (has2d && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = ins.parts.reduce((n, p) => n + p.shells.length, 0) <= 20 || undefined; if (Math.abs(e[14]) > 0.5) { ins.M = ins.M.clone(); ins.M.elements[14] = 0; } continue; }
+    if (has2d && b[5] - b[2] < 0.5 && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = ins.parts.reduce((n, p) => n + p.shells.length, 0) <= 20 || undefined; if (Math.abs(e[14]) > 0.5) { ins.M = ins.M.clone(); ins.M.elements[14] = 0; } continue; }
     // Instance chữ giấy hỗn hợp (S000 #1299: "NOT FOR"/"CONSTRUCTION" dùng ins.M, còn "Previously on this site:"/"***An Autodesk Revit sample project***" toạ độ giấy tuyệt đối bị dính ins.M -> tách thành 2 instance giấy)
     if (has2d && ins.parts.every(p => p.shells.every(sh => (sh.text && !sh.text.abs) || sh.line))) {
       const keepM: Shell[] = [], useFr: Shell[] = [];

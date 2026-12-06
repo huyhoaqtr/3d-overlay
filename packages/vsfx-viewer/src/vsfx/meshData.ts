@@ -1244,9 +1244,18 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             if (oy <= view.crop[3]) texts.push({ entity: id, color: redKeep(sh, color) || lineInk || color, text: sh.text.s, height: sh.text.h * sy, origin: [e[0] * x + e[4] * y + e[12], oy, 0], ax: ax.clone().normalize().toArray() as [number, number, number], ay: ay.clone().normalize().toArray() as [number, number, number] });
           }
           const sx = ax.length() || 1;
+          const isPaperText = !view && ins.paper && sy < 0.9 && sh.text.h <= 0.02;
+          const th = isPaperText ? Math.min(sh.text.h, 0.0095) : sh.text.h * sy;
+          const px = e[0] * x + e[4] * y + e[12] - (view ? 0 : ox);
+          let py = e[1] * x + e[5] * y + e[13] - (view ? 0 : oy);
+          if (isPaperText && texts.length) {
+            const prev = texts[texts.length - 1];
+            const dyPaper = prev.origin[1] - py;
+            if (Math.abs(prev.origin[0] - px) < 1e-3 && prev.ax[0] > 0.99 && dyPaper > 1e-5 && dyPaper < th * 1.35) py = prev.origin[1] - th * 1.35;
+          }
           texts.push({
-            entity: id, color: redKeep(sh, color) || lineInk || (labelInk && sh.text.s.length > 3 && !sh.text.s.includes(':') ? labelInk : color), text: sh.text.s, height: sh.text.h * sy,
-            origin: [e[0] * x + e[4] * y + e[12] - (view ? 0 : ox), e[1] * x + e[5] * y + e[13] - (view ? 0 : oy), e[2] * x + e[6] * y + e[14] - (view ? 0 : oz) + (view && !view.plan && view.fromRecords ? 0.03 : 0)],   // chữ chú thích mặt đứng/mặt cắt luôn nằm trên hình học mô hình (Revit vẽ chú thích đè lên mô hình)
+            entity: id, color: redKeep(sh, color) || lineInk || (labelInk && sh.text.s.length > 3 && !sh.text.s.includes(':') ? labelInk : color), text: sh.text.s, height: th,
+            origin: [px, py, e[2] * x + e[6] * y + e[14] - (view ? 0 : oz) + (view && !view.plan && view.fromRecords ? 0.03 : 0)],   // chữ chú thích mặt đứng/mặt cắt luôn nằm trên hình học mô hình (Revit vẽ chú thích đè lên mô hình)
 
             ax: ax.normalize().toArray() as [number, number, number], ay: ay.normalize().toArray() as [number, number, number],
             ...(sh.text.center ? { center: true } : {}),
@@ -1531,7 +1540,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         // IfcSite (mặt đất) thường CÙNG độ cao với mặt trên sàn nhà -> hai mặt đồng phẳng, depth test z-fight.
         // Hạ mặt đất xuống một khoảng vi mô: tối đa 2mm quy đổi theo đơn vị, nhưng KHÔNG ĐƯỢC vượt quá 0.05% chiều cao mô hình
         // để tránh file có đơn vị nhỏ (như file_10.vsfx) bị nền tụt xuống quá sâu làm nhà bay lơ lửng.
-        let dz = 0;
+        let dz = model.sheet && !view ? 0.002 : 0;
         if (ins.name.endsWith('::IfcSite')) {
           const offsetUnit = 5 / unitMM;
           const maxOffset = modelHeight > 0 ? modelHeight * 0.0005 : offsetUnit;
@@ -1588,7 +1597,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
         if (kind === 'wire') {   // chỉ có đoạn thẳng, không có mặt: vCount = 0
           // file bản vẽ đọc từ bản ghi: nét nhạt (c3dcf0 của logo/khung tên: sáng, gần xám) trên giấy trắng ra xanh nhợt — ảnh gốc vẽ đen
           const lightInk = !view && model.views?.some(v => v.fromRecords) && ((color >> 16) & 255) >= 0xa0 && ((color >> 8) & 255) >= 0xa0 && (color & 255) >= 0xa0 && Math.max(color >> 16 & 255, color >> 8 & 255, color & 255) - Math.min(color >> 16 & 255, color >> 8 & 255, color & 255) < 0x40 && color !== 0xb0b0b0;
-          const paperLeak = !view && !!ins.paper && model.sheet && part.byLayer && Math.max(color >> 16 & 255, color >> 8 & 255, color & 255) - Math.min(color >> 16 & 255, color >> 8 & 255, color & 255) >= 0x40;   // chỉ màu bão hòa (xám/trắng giữ nguyên)   // đường ByLayer trên giấy mang màu rò (vd ffff70 của chấm mặt trời) → đen
+          const paperLeak = !view && !!ins.paper && model.sheet && part.byLayer && (Math.max(color >> 16 & 255, color >> 8 & 255, color & 255) - Math.min(color >> 16 & 255, color >> 8 & 255, color & 255) >= 0x40 || (!model.views?.length && color === 0xffffff));   // đường ByLayer trên giấy mang màu rò (vd ffff70 của chấm mặt trời, hoặc ffffff trên sheet không có view như S600) → đen
           const wc = (view?.fromRecords && (color === 0xff0000 || (view.cam && color === 0x0000ff)) ? color : 0) || keepFile(color, part.byLayer) || lineInk || labelInk || (lightInk || paperLeak ? 0x0a0a0a : color), seg = hideBehind && occ ? visibleSegs(occ, arr) : new Float32Array(arr);
           if (!seg.length) continue;
           const useVertexCol = !view && !model.sheet && !model.plan;
@@ -1835,7 +1844,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
   });
   if (quantEdges) for (const c of chunks) if (c.kind !== 'wire') quantizeChunk(c);
   if (model.sheet || model.plan) fitTextRuns(texts);
-  return { chunks, entities, handles, texts, images, sheet: !!model.sheet, plan: !!model.plan, unselectable, origin: origin ? [ox, oy, oz] : undefined };
+  return { chunks, entities, handles, texts, images, sheet: !!model.sheet, flat2d: (model.sheet && !model.views?.length) || undefined, plan: !!model.plan, unselectable, origin: origin ? [ox, oy, oz] : undefined };
 }
 
 /** Nén chunk xuống Int16 chuẩn hoá quanh bbox đỉnh của chunk (sai số ≤ kích thước chunk / 65 534: ~mm với chunk trăm mét). Mặt và cạnh dùng chung lưới lượng tử.
@@ -1908,13 +1917,13 @@ export function mergeMeshData(parts: MeshData[], entities: string[], handles: st
     }
     chunks.push({ cell: list[0].cell, kind: list[0].kind, color: list[0].color, opacity: list[0].opacity, positions, normals, colors, edges, ranges });
   }
-  return { chunks, entities, handles, texts: parts.flatMap(d => d.texts), images: parts.flatMap(d => d.images), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
+  return { chunks, entities, handles, texts: parts.flatMap(d => d.texts), images: parts.flatMap(d => d.images), sheet: parts.some(p => p.sheet), flat2d: parts.some(p => p.flat2d) || undefined, plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
 }
 
 /** Ghép danh sách MeshData KHÔNG nối chunk (không sao chép mảng): chỉ xếp các chunk của từng lát cạnh nhau. Nhiều draw call hơn (số chunk × số lát) nhưng không cần thêm bộ nhớ như mergeMeshData
  *  (đỉnh 2 × kích thước lưới) — dùng cho thiết bị ít RAM. Hiển thị giống hệt: mỗi chunk có bảng range riêng, entity trải trên nhiều chunk đã được hỗ trợ. */
 export function concatMeshData(parts: MeshData[], entities: string[], handles: string[], unselectable?: number[], origin?: Vec3): MeshData {
-  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: parts.flatMap(d => d.texts), images: parts.flatMap(d => d.images), sheet: parts.some(p => p.sheet), plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
+  return { chunks: parts.flatMap(d => d.chunks), entities, handles, texts: parts.flatMap(d => d.texts), images: parts.flatMap(d => d.images), sheet: parts.some(p => p.sheet), flat2d: parts.some(p => p.flat2d) || undefined, plan: parts.some(p => p.plan), unselectable: unselectable ?? parts.flatMap(d => d.unselectable ?? []), origin: origin ?? parts.find(p => p.origin)?.origin };
 }
 
 /* Một dòng chữ Revit bị tách thành nhiều đoạn liền nhau (đổi font giữa dòng, vd 111_sheet_00: "あい設計" + "}" + "枠を追加" + "(A1"…): vị trí đầu mỗi đoạn

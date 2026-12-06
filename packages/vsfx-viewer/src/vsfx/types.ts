@@ -258,6 +258,8 @@ export interface MeshData {
   images: ImageItem[];
   /** true = file bản vẽ: chỉ có phần trang giấy (nhìn thẳng từ trên xuống) */
   sheet: boolean;
+  /** sheet 2D phẳng không có viewport mặt bằng/mặt đứng/3D (vd S600, M100, A025) */
+  flat2d?: boolean;
   /** bản vẽ 2D không khung (xem VsfxModel.plan) */
   plan: boolean;
   /** toạ độ gốc RTC (Relative to Center) nếu model có toạ độ lớn (> 1 000 000 mm) */

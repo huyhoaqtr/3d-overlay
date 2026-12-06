@@ -199,41 +199,101 @@ function placeSmallLegends(live: Instance[], recs: ViewRecord[], frameM: THREE.M
   // Instance gộp nhiều view cùng handle (hộp bao không vừa cửa sổ nào) được tách từng shell để cắt ranh giới view giữa chừng.
   // ma trận rò = đúng ma trận đặt tờ (chỉ dời) của khung giấy: chữ (toạ độ local tuyệt đối) bỏ nó; ký hiệu hình học (local tương đối) giữ nó để đặt chỗ
   const isTrans = (m: THREE.Matrix4) => { const e = m.elements; return Math.abs(e[0] - 1) < 1e-6 && Math.abs(e[5] - 1) < 1e-6 && Math.abs(e[1]) < 1e-6 && Math.abs(e[4]) < 1e-6; };
+  const isTransOrFlip = (m: THREE.Matrix4) => { const e = m.elements; return Math.abs(Math.abs(e[0]) - 1) < 1e-6 && Math.abs(Math.abs(e[5]) - 1) < 1e-6 && Math.abs(e[1]) < 1e-6 && Math.abs(e[4]) < 1e-6; };
   const leakedM = (m: THREE.Matrix4) => { const e = m.elements, f = frameM.elements; return Math.abs(e[0] - 1) < 1e-6 && Math.abs(e[5] - 1) < 1e-6 && Math.abs(e[1]) < 1e-6 && Math.abs(e[4]) < 1e-6 && Math.abs(e[12] - f[12]) < 1e-6 && Math.abs(e[13] - f[13]) < 1e-6; };
   const items: { ins: Instance; b: number[] }[] = [];
   const paperOut: Instance[] = [];
+  const smallTs = new Map<string, { h: string; isFace: boolean }>();
+  const mKey = (m: THREE.Matrix4) => { const e = m.elements; return `${e[0].toFixed(2)},${e[5].toFixed(2)},${e[12].toFixed(3)},${e[13].toFixed(3)}`; };
+  const isLeakedFromPrev = (it: Instance, lb1: number[] | null) => {
+    if (!lb1 || !isTransOrFlip(it.M)) return false;
+    const rec = smallTs.get(mKey(it.M));
+    if (!rec) return false;
+    const lx = (lb1[0] + lb1[3]) / 2, ly = (lb1[1] + lb1[4]) / 2;
+    const isLineOrTxt = it.parts.every(pp => pp.shells.every(sh => !!sh.line || !!sh.text));
+    const thr = rec.h === it.handle ? 2.0 : 1.0;
+    return Math.hypot(lx, ly) > thr && isLineOrTxt && (rec.h !== it.handle || rec.isFace);
+  };
+  const dropLeaked = (it: Instance, bb: number[] | null, lb1: number[] | null): number[] | null => {
+    if (!bb || !lb1) return bb;
+    const l2d = [lb1[0], lb1[1], lb1[3], lb1[4]];
+    if (isLeakedFromPrev(it, lb1) || (!recs.some((_, j) => fits(bb, j)) && recs.some((_, j) => fits(l2d, j)))) {
+      it.M = new THREE.Matrix4();
+      return l2d;
+    }
+    return bb;
+  };
   for (const ins of live) {
     const lb = localBox(ins); if (!lb) continue;
-    const inFrame = !!fr && lb[0] >= fr[0] - 0.1 && lb[3] <= fr[3] + 0.1 && lb[1] >= fr[1] - 0.1 && lb[4] <= fr[4] + 0.1;
+    const wb0 = boxOf(ins);
+    const inFr = (b: number[] | null) => !!fr && !!b && b[0] >= fr[0] - 0.1 && b[2] <= fr[3] + 0.1 && b[1] >= fr[1] - 0.1 && b[3] <= fr[4] + 0.1;
+    const hasTxt0 = ins.parts.some(pp => pp.shells.some(sh => !!sh.text));
+    const inFrame = (!!fr && lb[0] >= fr[0] - 0.1 && lb[3] <= fr[3] + 0.1 && lb[1] >= fr[1] - 0.1 && lb[4] <= fr[4] + 0.1) || (hasTxt0 && inFr(wb0));
     if (ins.paper) {
       if (!fr || inFrame) continue;
       ins.M = new THREE.Matrix4();
+      ins.paper = false;
     }
     const b = boxOf(ins); if (!b) continue;
+    if (isTransOrFlip(ins.M)) {
+      const e = ins.M.elements, tx = e[12], ty = e[13];
+      const lx = (lb[0] + lb[3]) / 2, ly = (lb[1] + lb[4]) / 2;
+      const tk = mKey(ins.M);
+      const isFace0 = ins.parts.some(pp => pp.shells.some(sh => !sh.line && !sh.text && !sh.circle && !sh.image));
+      if (Math.hypot(tx, ty) > 0.5 && Math.hypot(lx, ly) < 1.0 && ins.handle && !smallTs.has(tk)) smallTs.set(tk, { h: ins.handle, isFace: isFace0 });
+    }
     if (ins.parts.reduce((n, p) => n + p.shells.length, 0) > 1) {
+      // Nếu bất kỳ shell nào của instance mang T rò (đẩy ra ngoài win nhưng local vừa win), bỏ M cho cả instance trước khi tách shell.
+      const l2dAll = [lb[0], lb[1], lb[3], lb[4]];
+      if (isLeakedFromPrev(ins, lb) || (!recs.some((_, j) => fits(b, j)) && recs.some((_, j) => fits(l2dAll, j)))) ins.M = new THREE.Matrix4();
       for (const p of ins.parts) for (const sh of p.shells) {
         const one: Instance = { ...ins, parts: [{ ...p, shells: [sh] }] };
         if (sh.text && !inFrame && (leakedM(ins.M) || (isTrans(ins.M) && Math.hypot(sh.verts[0] ?? 0, sh.verts[1] ?? 0) > 1))) one.M = new THREE.Matrix4();   // chữ toạ độ tuyệt đối (local lớn) mà M chỉ là dời → M rò (E/N của handle 617731)
+        if (sh.line && !inFrame && isTrans(ins.M) && Math.hypot(ins.M.elements[12], ins.M.elements[13]) > 0.5 && Math.hypot(sh.verts[0] ?? 0, sh.verts[1] ?? 0) > 1 && ins.parts.some(pp => pp.shells.some(q => q.text && Math.hypot(q.verts[0] ?? 0, q.verts[1] ?? 0) < 0.5))) one.M = new THREE.Matrix4();   // leader toạ độ tuyệt đối chung instance với chữ tại gốc local (S600 #112)
         if (sh.text && Math.abs(ins.M.elements[0]) < 1e-6 && Math.abs(ins.M.elements[1]) > 0.9) one.M = new THREE.Matrix4();   // chữ mang ma trận xoay 90° rò từ ô kề (toạ độ local đã là toạ độ drafting)
         if (sh.line && !inFrame && Math.abs(ins.M.elements[0]) < 1e-6 && Math.abs(ins.M.elements[1]) > 0.9 && sh.verts.length >= 6 && Math.hypot(sh.verts[0], sh.verts[1]) > 1) one.M = new THREE.Matrix4();   // nét toạ độ drafting tuyệt đối mang M xoay 90° rò (tick cạnh chữ FC/R/D)
         // nét dài (> 1 ft) có toạ độ local nằm trọn khổ giấy = đường kẻ cột/dưới tiêu đề của tờ (toạ độ giấy), không phải nội dung drafting
-        if (sh.line && fr && sh.verts.length >= 6) {
+        if (sh.line && fr && sh.verts.length >= 6 && (leakedM(ins.M) || (isTrans(ins.M) && Math.hypot(ins.M.elements[12], ins.M.elements[13]) < 0.5))) {
           let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
           for (let k = 0; k + 1 < sh.verts.length; k += 3) { x0 = Math.min(x0, sh.verts[k]); x1 = Math.max(x1, sh.verts[k]); y0 = Math.min(y0, sh.verts[k + 1]); y1 = Math.max(y1, sh.verts[k + 1]); }
           if (Math.max(x1 - x0, y1 - y0) > 1 && x0 >= fr[0] - 0.1 && x1 <= fr[3] + 0.1 && y0 >= fr[1] - 0.1 && y1 <= fr[4] + 0.1) { one.M = frameM.clone(); one.paper = true; one.annotation = true; paperOut.push(one); continue; }
         }
-        const bb = boxOf(one); if (bb) items.push({ ins: one, b: bb });
+        const bb = dropLeaked(one, boxOf(one), localBox(one)); if (bb) items.push({ ins: one, b: bb });
       }
     } else {
       if (!inFrame && !ins.paper && leakedM(ins.M) && ins.parts.every(pp => pp.shells.every(sh => !!sh.text))) ins.M = new THREE.Matrix4();
       // nét toạ độ drafting tuyệt đối (local > 1 ft) mang ma trận xoay 90° rò từ ô kề (tick cạnh chữ FC/R/D): bỏ ma trận (y khớp chữ cùng hàng, ĐO ĐƯỢC ±0.005)
       else if (!inFrame && !ins.paper && Math.abs(ins.M.elements[0]) < 1e-6 && Math.abs(ins.M.elements[1]) > 0.9 && ins.parts.every(pp => pp.shells.every(sh => !!sh.line && sh.verts.every(v => Math.abs(v) < 1e3) && Math.hypot(sh.verts[0], sh.verts[1]) > 1))) ins.M = new THREE.Matrix4();
-      const b2 = boxOf(ins); if (b2) items.push({ ins, b: b2 });
+      const b2 = dropLeaked(ins, boxOf(ins), lb); if (b2) items.push({ ins, b: b2 });
     }
   }
   const N = items.length;
   if (!N) return false;
   const wild = items.map(it => !recs.some((_, j) => fits(it.b, j)));
+  // Khi có đúng R cụm detail box giống nhau (vd 12 nét của S600), mỗi view phải chứa 1 cụm và không để view trước ăn cụm hình học đứng ngay trước box của view sau.
+  const byShape = new Map<string, number[][]>();
+  for (let n = 0; n < N;) {
+    const ins = items[n].ins;
+    if (!ins.parts.every(pp => pp.shells.every(sh => !!sh.line))) { n++; continue; }
+    let m = n + 1;
+    while (m < N && items[m].ins.handle === ins.handle && items[m].ins.parts.every(pp => pp.shells.every(sh => !!sh.line))) m++;
+    if (m - n >= 8) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let t = n; t < m; t++) { x0 = Math.min(x0, items[t].b[0]); y0 = Math.min(y0, items[t].b[1]); x1 = Math.max(x1, items[t].b[2]); y1 = Math.max(y1, items[t].b[3]); }
+      const sk = `${(x1 - x0).toFixed(3)},${(y1 - y0).toFixed(3)}`;
+      const arr = byShape.get(sk) ?? []; arr.push([n, m]); byShape.set(sk, arr);
+    }
+    n = m;
+  }
+  let viewBoxes: number[][] | null = null;
+  for (const arr of byShape.values()) if (arr.length === R) { viewBoxes = arr; break; }
+  const hasTxt = (n: number) => items[n].ins.parts.some(pp => pp.shells.some(sh => !!sh.text));
+  const maxEnd = viewBoxes ? viewBoxes.map(([bs], j) => {
+    if (j === 0) return N;
+    let s = bs;
+    while (s > viewBoxes![j - 1][1] && !hasTxt(s - 1)) s--;
+    return s;
+  }) : null;
   const dp: number[][] = Array.from({ length: R + 1 }, () => new Array(N + 1).fill(Infinity));
   const pv: number[][] = Array.from({ length: R + 1 }, () => new Array(N + 1).fill(-1));
   dp[0][0] = 0;
@@ -241,10 +301,15 @@ function placeSmallLegends(live: Instance[], recs: ViewRecord[], frameM: THREE.M
     const wa = (win[j][2] - win[j][0]) * (win[j][3] - win[j][1]);
     for (let a = 0; a <= N; a++) {
       if (!isFinite(dp[j][a])) continue;
+      if (viewBoxes && a > viewBoxes[j][0]) continue;
+      if (viewBoxes && j > 0 && a < maxEnd![j]) continue;
       const isTxt = (n: number) => items[n].ins.parts.every(pp => pp.shells.every(sh => !!sh.text));
       const cut = a > 0 && a < N && items[a - 1].ins.handle && items[a - 1].ins.handle === items[a].ins.handle && isTxt(a - 1) && isTxt(a) ? 20 : 0;   // không cắt giữa chuỗi nhãn chữ cùng handle (cùng phần tử gốc)
       let b = [Infinity, Infinity, -Infinity, -Infinity], pen = 0;
-      for (let e = a; e <= N; e++) {
+      const eMin = viewBoxes ? Math.max(a, viewBoxes[j][1]) : a;
+      const eMax = maxEnd && j + 1 < R ? maxEnd[j + 1] : N;
+      for (let e = a; e <= eMax; e++) {
+        if (e > a && e < eMin) { if (!wild[e - 1]) { const x = items[e - 1].b; b = [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])]; if (!fits(x, j)) pen += 8; } continue; }
         if (e > a && !wild[e - 1]) { const x = items[e - 1].b; b = [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])]; if (!fits(x, j)) pen += 8; }
         const c = dp[j][a] + cut + (!isFinite(b[0]) ? (j < R - 1 ? 40 : 6) : pen + Math.log(wa / Math.max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))) ** 2);
         if (c < dp[j + 1][e]) { dp[j + 1][e] = c; pv[j + 1][e] = a; }
@@ -279,7 +344,47 @@ function placeSmallLegends(live: Instance[], recs: ViewRecord[], frameM: THREE.M
     asg[n] = best;
   }
   const Ts = recs.map(Tof);
-  for (let n = 0; n < N; n++) { const ins = items[n].ins; ins.M = Ts[asg[n]].clone().multiply(ins.M); ins.paper = true; ins.annotation = true; if (!live.includes(ins)) out.push(ins); }
+  const paperBoxHandles = new Set<string>();
+  const paperSymHandles = new Set<string>();
+  if (viewBoxes) {
+    for (const [bs, be] of viewBoxes) {
+      // Khung detail box có M=identity và kích thước khổ giấy (gần kích thước rect) đặt ở tỉ lệ 1:1 tại (tx, ty) của view, không nhân scale s.
+      const ins0 = items[bs].ins;
+      if (isTrans(ins0.M) && Math.hypot(ins0.M.elements[12], ins0.M.elements[13]) < 1e-4 && ins0.handle) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let t = bs; t < be; t++) { x0 = Math.min(x0, items[t].b[0]); y0 = Math.min(y0, items[t].b[1]); x1 = Math.max(x1, items[t].b[2]); y1 = Math.max(y1, items[t].b[3]); }
+        if (x1 - x0 > 0.5 && y1 - y0 > 0.5) paperBoxHandles.add(ins0.handle);
+      }
+    }
+    // Ký hiệu annotation cỡ giấy (vd ký hiệu hàn 5/16" 3-Sides): có nét nhỏ quanh gốc (|local| < 0.15) và chữ sh.h <= 0.01 → chỉ dời tâm qua Ts[j], giữ scale 1:1.
+    const symCand = new Map<string, { hasSmallLine: boolean; hasSmallTxt: boolean; big: boolean }>();
+    for (const it of items) {
+      const h = it.ins.handle; if (!h || paperBoxHandles.has(h)) continue;
+      const lb = localBox(it.ins); if (!lb) continue;
+      const rec = symCand.get(h) ?? { hasSmallLine: false, hasSmallTxt: false, big: false };
+      if (Math.max(Math.abs(lb[0]), Math.abs(lb[1]), Math.abs(lb[3]), Math.abs(lb[4])) > 0.2) rec.big = true;
+      for (const p of it.ins.parts) for (const sh of p.shells) {
+        if (sh.line) rec.hasSmallLine = true;
+        if (sh.text && sh.text.h <= 0.01) rec.hasSmallTxt = true;
+      }
+      symCand.set(h, rec);
+    }
+    for (const [h, r] of symCand) if (r.hasSmallLine && r.hasSmallTxt && !r.big) paperSymHandles.add(h);
+  }
+  for (let n = 0; n < N; n++) {
+    const ins = items[n].ins, r = recs[asg[n]];
+    if (ins.handle && paperBoxHandles.has(ins.handle) && isTrans(ins.M) && Math.hypot(ins.M.elements[12], ins.M.elements[13]) < 1e-4) {
+      const cx = (r.rect[0] + r.rect[2]) / 2, cy = (r.rect[1] + r.rect[3]) / 2;
+      ins.M = frameM.clone().multiply(new THREE.Matrix4().makeTranslation(cx - r.s * (r.p[0] + r.cx), cy - r.s * (r.p[1] + r.cy), 0));
+    } else if (ins.handle && paperSymHandles.has(ins.handle)) {
+      const p = new THREE.Vector3(ins.M.elements[12], ins.M.elements[13], ins.M.elements[14]).applyMatrix4(Ts[asg[n]]);
+      ins.M = new THREE.Matrix4().makeTranslation(p.x, p.y, p.z);
+    } else {
+      ins.M = Ts[asg[n]].clone().multiply(ins.M);
+    }
+    ins.paper = true; ins.annotation = true;
+    if (!live.includes(ins)) out.push(ins);
+  }
   // instance đã tách: thay bản gốc (chỉ còn nằm ở dải gộp) bằng các shell tách, giữ đúng vị trí trong danh sách
   const split = new Set(items.map(it => it.ins).filter(i => !live.includes(i)));
   if (split.size || paperOut.length) {
@@ -327,7 +432,12 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   const legends = recs.filter(r => Math.abs(r.d[2]) > 0.999 && r.p[2] === -1 && r.s > 0.1 && r.s <= 1.1);
   let frame: number[] | null = null, frameM = new THREE.Matrix4();   // khung giấy = instance giấy rộng nhất
   for (const ins of live) if (ins.paper) { const b = localBox(ins); if (b && (!frame || b[3] - b[0] > frame[3] - frame[0])) { frame = b; frameM = ins.M.clone(); } }
-  if (recs.length > 1 && recs.every(r => r.p[0] === 0 && r.p[1] === 0 && r.p[2] === -1 && Math.abs(r.d[2]) > 0.999) && recs.every(r => r.s < 0.9)) { if (placeSmallLegends(live, recs, frameM)) smallLegendSheets.add(live); return null; }
+  if (recs.length > 1 && recs.every(r => r.p[0] === 0 && r.p[1] === 0 && r.p[2] === -1 && Math.abs(r.d[2]) > 0.999) && recs.every(r => r.s < 0.9)) {
+    const uRecs: ViewRecord[] = [], seenR = new Set<string>();
+    for (const r of recs) { const k = r.rect.map(x => x.toFixed(3)).join(','); if (!seenR.has(k)) { seenR.add(k); uRecs.push(r); } }
+    if (placeSmallLegends(live, uRecs, frameM)) smallLegendSheets.add(live);
+    return null;
+  }
   if (!plans.length) {
     if (!legends.length) return null;
     // Sheet chỉ có bảng Legend (vd 18/20 - 建具表, A001 - Title Sheet): các shell giấy và shell legend có thể bị gộp chung 1 handle -> tách cụm giấy ra, rồi đặt cụm legend vào rect của nó.
