@@ -35,13 +35,14 @@ import { SelectionHUD } from './components/viewport/SelectionHUD';
 import { CompareWorkspace } from './components/viewport/CompareWorkspace';
 import { HelpModal } from './components/modals/HelpModal';
 import { ConfirmModal } from './components/modals/ConfirmModal';
+import { SaveIfcModal, type SaveIfcDestination } from './components/modals/SaveIfcModal';
 import { DEFAULT_DEMO_SELECTION_STYLE, type ActiveTab, type DisplayOptions, type NavCommand, type SectionType } from './types/ui';
 import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
-import { deleteOdaFile, downloadOdaVsfx, listOdaFiles, listOdaModels, listOdaViewpoints, startOdaConversion, type OdaFile, type OdaModelInfo, type OdaStatus } from './oda/odaApi';
+import { deleteOdaFile, downloadOdaVsfx, listOdaFiles, listOdaModels, listOdaViewpoints, startOdaConversion, triggerBlobDownload, uploadOdaFile, uploadOdaFileVersion, type OdaFile, type OdaModelInfo, type OdaStatus } from './oda/odaApi';
 import { clearIfcCache, ensureIfcCached } from './oda/ifcCache';
-import { applyModifyChangesToIfc, downloadModifiedIfc } from './oda/ifcSave';
+import { applyModifyChangesToIfc } from './oda/ifcSave';
 import { useOdaUploads } from './oda/useOdaUploads';
 import { useOdaDownloads } from './oda/useOdaDownloads';
 
@@ -228,6 +229,7 @@ export default function App() {
   const [modifyState, setModifyState] = useState<ModifyState | null>(null);
   const [modifyNav, setModifyNav] = useState<ModifyNav>(null);
   const [modifyConfirm, setModifyConfirm] = useState<'close' | 'clear' | null>(null);
+  const [saveIfcModalOpen, setSaveIfcModalOpen] = useState(false);
   const [savingIfc, setSavingIfc] = useState(false);
   const [ifcCacheState, setIfcCacheState] = useState<IfcCacheStatus>({ status: 'idle', progress: 0 });
   const [ifcNotice, setIfcNotice] = useState<string | null>(null);
@@ -564,14 +566,16 @@ export default function App() {
     setViewpoints(prev => [...prev, vp]);
   }, [viewpoints.length, markups]);
 
-  const isIfcModel = !!primaryFileId && !!primaryName && /\.ifc$/i.test(primaryName);
+  const activeIfcFileId = target?.versionFileId ?? primaryFileId;
+  const isIfcModel = !!activeIfcFileId && !!primaryName && /\.ifc$/i.test(primaryName);
 
-  // Đổi file khác hoặc đóng model -> xoá cache .ifc trong IndexedDB
+  // Đổi file hoặc chuyển sang phiên bản khác -> xoá cache .ifc cũ và clear modify tạm
   useEffect(() => {
     setIfcCacheState({ status: 'idle', progress: 0 });
     setIfcNotice(null);
+    viewerRef.current?.clearModifyChanges?.();
     clearIfcCache().catch(() => { });
-  }, [primaryFileId]);
+  }, [activeIfcFileId]);
 
   useEffect(() => {
     if (!ifcNotice) return;
@@ -579,9 +583,9 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [ifcNotice]);
 
-  // Khi mở Modify với file .ifc trên server -> tải trước file .ifc gốc vào IndexedDB
+  // Khi mở Modify với file .ifc trên server -> tải trước file .ifc gốc của đúng phiên bản đang mở vào IndexedDB
   useEffect(() => {
-    if (navCommand !== 'modify' || is2D || !isIfcModel || !primaryFileId || !primaryName) {
+    if (navCommand !== 'modify' || is2D || !isIfcModel || !activeIfcFileId || !primaryName) {
       setIfcCacheState({ status: 'idle', progress: 0 });
       return;
     }
@@ -589,7 +593,7 @@ export default function App() {
     let downloaded = false;
     setIfcCacheState({ status: 'downloading', progress: 0 });
     ensureIfcCached(
-      primaryFileId,
+      activeIfcFileId,
       primaryName,
       ratio => {
         downloaded = true;
@@ -611,26 +615,50 @@ export default function App() {
         }
       });
     return () => ac.abort();
-  }, [navCommand, is2D, isIfcModel, primaryFileId, primaryName]);
+  }, [navCommand, is2D, isIfcModel, activeIfcFileId, primaryName]);
 
-  const handleSaveIfc = async () => {
-    if (!isIfcModel || !primaryFileId || !primaryName || savingIfc || ifcCacheState.status !== 'ready') return;
+  const handleSaveIfc = () => {
+    if (!isIfcModel || !activeIfcFileId || !primaryName || savingIfc || ifcCacheState.status !== 'ready') return;
+    const changes = viewerRef.current?.getModifyChanges?.() ?? [];
+    if (!changes.length) return;
+    setSaveIfcModalOpen(true);
+  };
+
+  const handleConfirmSaveIfc = async (
+    destination: SaveIfcDestination,
+    filename: string,
+    onProgress: (ratio: number, phase: 'building' | 'uploading' | 'converting') => void,
+  ) => {
+    if (!isIfcModel || !activeIfcFileId || !primaryName) return;
     const changes = viewerRef.current?.getModifyChanges?.() ?? [];
     if (!changes.length) return;
     setSavingIfc(true);
     try {
-      const buf = await ensureIfcCached(primaryFileId, primaryName);
-      console.log({
-        changes, buf
-      })
+      onProgress(0, 'building');
+      const buf = await ensureIfcCached(activeIfcFileId, primaryName);
       const { data, applied, skipped } = await applyModifyChangesToIfc(buf, changes);
-      downloadModifiedIfc(data, primaryName);
-      if (skipped > 0) {
-        window.alert(`Đã xuất file IFC (${applied} thay đổi áp dụng, ${skipped} đối tượng không khớp được GlobalId/Handle).`);
+      const blob = new Blob([data as BlobPart], { type: 'application/octet-stream' });
+
+      if (destination === 'download') {
+        triggerBlobDownload(blob, filename);
+        setSaveIfcModalOpen(false);
+        setIfcNotice(
+          skipped > 0
+            ? `Đã tải ${filename} (${applied} thay đổi, ${skipped} bỏ qua)`
+            : `Đã tải ${filename} (${applied} thay đổi)`,
+        );
+      } else {
+        const file = new File([blob], filename, { type: 'application/octet-stream' });
+        if (destination === 'new_file') {
+          await uploadOdaFile(file, r => onProgress(r, r >= 1 ? 'converting' : 'uploading'));
+          setIfcNotice(`Đã upload file mới ${filename} và đang convert`);
+        } else {
+          await uploadOdaFileVersion(primaryFileId ?? activeIfcFileId, file, r => onProgress(r, r >= 1 ? 'converting' : 'uploading'));
+          setIfcNotice(`Đã upload phiên bản mới cho ${filename} và đang convert`);
+        }
+        reloadFiles();
+        setSaveIfcModalOpen(false);
       }
-    } catch (e) {
-      console.error('[SaveIFC]', e);
-      window.alert(`Không xuất được file IFC: ${errorMessage(e)}`);
     } finally {
       setSavingIfc(false);
     }
@@ -638,7 +666,6 @@ export default function App() {
 
   const closeModifyAndReset = () => {
     viewerRef.current?.clearModifyChanges?.();
-    clearIfcCache().catch(() => { });
     setModifyNav(null);
     setNavCommand(is2D ? 'pan' : 'orbit');
     setModifyConfirm(null);
@@ -661,7 +688,7 @@ export default function App() {
   useEffect(() => {
     if (navCommand !== 'modify') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (modifyConfirm !== null) return;
+      if (modifyConfirm !== null || saveIfcModalOpen) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Escape') {
@@ -683,7 +710,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navCommand, is2D, modifyConfirm, modifyState?.hasEdits]);
+  }, [navCommand, is2D, modifyConfirm, saveIfcModalOpen, modifyState?.hasEdits]);
 
   const activeNavForViewer = navCommand === 'markup' ? (markupTool === 'pan' ? 'pan' : 'orbit') : navCommand;
 
@@ -964,7 +991,17 @@ export default function App() {
               ))}
             </>
           )}
-        </div>
+          {/* Save IFC Options Modal */}
+      <SaveIfcModal
+        isOpen={saveIfcModalOpen}
+        defaultName={primaryName || 'model.ifc'}
+        canUploadVersion={Boolean(isIfcModel && primaryFileId)}
+        originalFileName={primaryName}
+        currentVersion={activeFile?.activeVersion}
+        onConfirm={handleConfirmSaveIfc}
+        onCancel={() => !savingIfc && setSaveIfcModalOpen(false)}
+      />
+    </div>
         {!compareMode && (
           <>
             {activeTab === 'sheets' && target && (
@@ -981,6 +1018,13 @@ export default function App() {
                   onDownloadVersion={(vid, label) => {
                     if (!target) return;
                     startDownloadVsfx(`ver:${vid}`, vid, `${(source ?? 'model').replace(/\.[^./\\]+$/, '')} - ${label}`);
+                  }}
+                  onDownloadVersionOriginal={(vid, label) => {
+                    if (!target) return;
+                    const rawName = source ?? primaryLayer?.name ?? 'model.ifc';
+                    const ext = rawName.match(/(\.[^./\\]+)$/)?.[1] ?? '';
+                    const base = rawName.replace(/\.[^./\\]+$/, '');
+                    startDownloadOriginal(vid, `${base} - ${label}${ext}`, `ver-orig:${vid}`);
                   }}
                   onDownloadModel={(mid, label) => {
                     if (!target) return;
@@ -1087,8 +1131,28 @@ export default function App() {
             <div className="drag-icon-box">📂</div>
             <h3>Thả file .vsfx vào đây để tải mô hình</h3>
             <p>Giữ phím <b>Shift</b> khi thả để chồng thêm vào dự án hiện tại</p>
-          </div>
-        </div>
+            {/* Save IFC Options Modal */}
+      <SaveIfcModal
+        isOpen={saveIfcModalOpen}
+        defaultName={primaryName || 'model.ifc'}
+        canUploadVersion={Boolean(isIfcModel && primaryFileId)}
+        originalFileName={primaryName}
+        currentVersion={activeFile?.activeVersion}
+        onConfirm={handleConfirmSaveIfc}
+        onCancel={() => !savingIfc && setSaveIfcModalOpen(false)}
+      />
+    </div>
+          {/* Save IFC Options Modal */}
+      <SaveIfcModal
+        isOpen={saveIfcModalOpen}
+        defaultName={primaryName || 'model.ifc'}
+        canUploadVersion={Boolean(isIfcModel && primaryFileId)}
+        originalFileName={primaryName}
+        currentVersion={activeFile?.activeVersion}
+        onConfirm={handleConfirmSaveIfc}
+        onCancel={() => !savingIfc && setSaveIfcModalOpen(false)}
+      />
+    </div>
       )}
 
       {/* Help Modal */}
@@ -1112,6 +1176,16 @@ export default function App() {
           }
         }}
         onCancel={() => setModifyConfirm(null)}
+      />
+      {/* Save IFC Options Modal */}
+      <SaveIfcModal
+        isOpen={saveIfcModalOpen}
+        defaultName={primaryName || 'model.ifc'}
+        canUploadVersion={Boolean(isIfcModel && primaryFileId)}
+        originalFileName={primaryName}
+        currentVersion={activeFile?.activeVersion}
+        onConfirm={handleConfirmSaveIfc}
+        onCancel={() => !savingIfc && setSaveIfcModalOpen(false)}
       />
     </div>
   );

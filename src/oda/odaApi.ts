@@ -383,6 +383,44 @@ export async function uploadOdaFile(
   return id;
 }
 
+/** Upload phiên bản mới cho file đã có trên server (POST /files/{fileId}/versions) rồi tạo job convert. */
+export async function uploadOdaFileVersion(
+  fileId: string,
+  file: File,
+  onProgress?: (ratio: number) => void,
+  signal?: AbortSignal,
+): Promise<string> {
+  const versionFileId = await new Promise<string>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    if (!API_BASE || !API_TOKEN) { reject(new Error('Thiếu VITE_ODA_API_HOST hoặc VITE_ODA_TOKEN trong .env')); return; }
+    xhr.open('POST', `${API_BASE}/files/${encodeURIComponent(fileId)}/versions`, true);
+    xhr.setRequestHeader('Authorization', API_TOKEN);
+    xhr.upload.onprogress = e => onProgress?.(e.lengthComputable ? e.loaded / e.total : 0);
+    xhr.onerror = () => reject(new Error('Lỗi mạng khi tải phiên bản mới lên'));
+    xhr.onabort = () => reject(new DOMException('Đã huỷ', 'AbortError'));
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status > 299) {
+        reject(new Error(`Server từ chối phiên bản mới (HTTP ${xhr.status})${xhr.responseText ? `: ${xhr.responseText.slice(0, 160)}` : ''}`));
+        return;
+      }
+      try {
+        const data = JSON.parse(xhr.responseText);
+        const id = data?.fileId ?? data?.id ?? data?.versions?.[0]?.fileId;
+        resolve(id ? String(id) : fileId);
+      } catch {
+        resolve(fileId);
+      }
+    };
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    const body = new FormData();
+    body.append('file', file);
+    xhr.send(body);
+  });
+
+  await startOdaConversion(versionFileId);
+  return versionFileId;
+}
+
 
 /** Xoá file (kèm mọi bản convert) trên server: DELETE /files/{id}. KHÔNG hoàn tác được. */
 export async function deleteOdaFile(fileId: string): Promise<void> {

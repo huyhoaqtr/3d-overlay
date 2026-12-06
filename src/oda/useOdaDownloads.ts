@@ -61,8 +61,8 @@ export function useOdaDownloads() {
       });
   }, []);
 
-  const downloadOriginal = useCallback((fileId: string, name: string) => {
-    start(`orig:${name}`, name, (onProgress, signal) => saveOdaOriginalFile(fileId, name, onProgress, signal));
+  const downloadOriginal = useCallback((fileId: string, name: string, key = `orig:${name}`) => {
+    start(key, name, (onProgress, signal) => saveOdaOriginalFile(fileId, name, onProgress, signal));
   }, [start]);
 
   const downloadVsfx = useCallback((key: string, fileId: string, name: string, modelId?: string) => {

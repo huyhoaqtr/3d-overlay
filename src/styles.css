@@ -3798,3 +3798,84 @@ body {
 .sheets-item:hover .item-action-btn, .sheets-item.selected .item-action-btn, .sheets-item .item-action-btn:disabled { opacity: 1; }
 .sheets-item.selected .item-action-btn { color: var(--autodesk-blue-active); }
 .sheets-item.selected .item-action-btn:hover { background: rgba(0, 0, 0, 0.08); }
+
+/* Save IFC modal */
+.save-ifc-modal-card { width: 460px; max-width: calc(100vw - 24px); }
+.save-ifc-modal-body { display: flex; flex-direction: column; gap: 14px; }
+.save-ifc-field { display: flex; flex-direction: column; gap: 6px; }
+.save-ifc-label { font-size: 12px; font-weight: 600; color: var(--text-sub); }
+.save-ifc-input-group {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-panel);
+}
+.save-ifc-input-group:focus-within { border-color: var(--autodesk-blue-active); }
+.save-ifc-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  padding: 8px 10px;
+  font-size: 13px;
+  background: transparent;
+  color: var(--text-main);
+}
+.save-ifc-ext {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-sub);
+  background: rgba(128, 128, 128, 0.1);
+  border-left: 1px solid var(--border-color);
+  user-select: none;
+}
+.save-ifc-options { display: flex; flex-direction: column; gap: 8px; }
+.save-ifc-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-panel);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.save-ifc-option:hover:not(:disabled) { border-color: var(--autodesk-blue-active); }
+.save-ifc-option.selected {
+  border-color: var(--autodesk-blue-active);
+  background: rgba(6, 150, 215, 0.08);
+}
+.save-ifc-option:disabled { opacity: 0.45; cursor: not-allowed; }
+.save-ifc-option-icon { margin-top: 2px; color: var(--autodesk-blue-active); flex-shrink: 0; }
+.save-ifc-option-text { display: flex; flex-direction: column; gap: 2px; }
+.save-ifc-option-text strong { font-size: 13px; font-weight: 600; }
+.save-ifc-option-text span { font-size: 12px; color: var(--text-sub); line-height: 1.35; }
+.save-ifc-status { font-size: 12px; font-weight: 600; color: var(--autodesk-blue-active); }
+.save-ifc-error { font-size: 12px; color: #dc2626; }
+.theme-dark .save-ifc-error { color: #f87171; }
+
+/* Nút tải nhiều định dạng (IFC / VSFX) trong danh sách phiên bản */
+.sheets-item-actions { margin-left: auto; display: flex; flex-direction: column; align-items: stretch; gap: 3px; flex-shrink: 0; }
+.sheets-item-actions .item-action-btn { margin-left: 0; }
+.sheets-item .item-action-btn.item-action-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 52px;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border-radius: 4px;
+}

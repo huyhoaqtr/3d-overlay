@@ -16,8 +16,9 @@ export interface SheetsPanelProps {
   activeModelId?: string;
   onSelectVersion: (versionFileId: string) => void;
   onSelectModel: (modelId: string) => void;
-  /** Tải .vsfx của một phiên bản (model mặc định) / của một view-sheet */
+  /** Tải .vsfx / file gốc của một phiên bản, hoặc .vsfx của một view-sheet */
   onDownloadVersion?: (versionFileId: string, label: string) => void;
+  onDownloadVersionOriginal?: (versionFileId: string, label: string) => void;
   onDownloadModel?: (modelId: string, label: string) => void;
   downloads?: readonly DownloadItem[];
   onDismissDownload?: (id: number) => void;
@@ -61,6 +62,7 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
   onSelectVersion,
   onSelectModel,
   onDownloadVersion,
+  onDownloadVersionOriginal,
   onDownloadModel,
   downloads = [],
   onDismissDownload,
@@ -82,6 +84,10 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
   }, [models, q]);
 
   const latest = versions[0];
+  const origExtMatch = fileName.match(/(\.[^./\\]+)$/);
+  const origExt = origExtMatch ? origExtMatch[1].toLowerCase() : '';
+  const showOrigBtn = !!onDownloadVersionOriginal && !!origExt && origExt !== '.vsfx';
+  const origLabel = origExt.replace(/^\./, '').toUpperCase();
   const activeRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { activeRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [activeModelId, models]);   // mục đang xem luôn cuộn mượt ra giữa danh sách
   const total = models?.length ?? 0;
@@ -122,20 +128,40 @@ export const SheetsPanel: React.FC<SheetsPanelProps> = ({
                 </span>
                 {meta && <span className="sheets-item-meta">{meta}</span>}
               </div>
-              {onDownloadVersion && ready && (() => {
-                const isDownloading = downloadingKeys.has(`ver:${v.fileId}`);
-                return (
-                  <button
-                    type="button"
-                    className="item-action-btn"
-                    disabled={isDownloading}
-                    title={isDownloading ? 'Đang tải .vsfx…' : 'Tải .vsfx của phiên bản này'}
-                    onClick={e => { e.stopPropagation(); onDownloadVersion(v.fileId, `Bản ${v.version + 1}`); }}
-                  >
-                    {isDownloading ? <span className="status-spinner" aria-hidden="true" /> : <DownloadIcon size={14} />}
-                  </button>
-                );
-              })()}
+              {(showOrigBtn || (onDownloadVersion && ready)) && (
+                <div className="sheets-item-actions" onClick={e => e.stopPropagation()}>
+                  {showOrigBtn && (() => {
+                    const isDownloadingOrig = downloadingKeys.has(`ver-orig:${v.fileId}`);
+                    return (
+                      <button
+                        type="button"
+                        className="item-action-btn item-action-tag"
+                        disabled={isDownloadingOrig}
+                        title={isDownloadingOrig ? `Đang tải ${origExt}…` : `Tải ${origExt} của phiên bản này`}
+                        onClick={() => onDownloadVersionOriginal!(v.fileId, `Bản ${v.version + 1}`)}
+                      >
+                        {isDownloadingOrig ? <span className="status-spinner" aria-hidden="true" /> : <DownloadIcon size={12} />}
+                        <span>{origLabel}</span>
+                      </button>
+                    );
+                  })()}
+                  {onDownloadVersion && ready && (() => {
+                    const isDownloading = downloadingKeys.has(`ver:${v.fileId}`);
+                    return (
+                      <button
+                        type="button"
+                        className="item-action-btn item-action-tag"
+                        disabled={isDownloading}
+                        title={isDownloading ? 'Đang tải .vsfx…' : 'Tải .vsfx của phiên bản này'}
+                        onClick={() => onDownloadVersion(v.fileId, `Bản ${v.version + 1}`)}
+                      >
+                        {isDownloading ? <span className="status-spinner" aria-hidden="true" /> : <DownloadIcon size={12} />}
+                        <span>VSFX</span>
+                      </button>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           );
         })}
