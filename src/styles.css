@@ -1543,19 +1543,38 @@ body {
 .selection-hud-pill {
   position: absolute;
   top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 12px;
+  max-width: calc(100% - 24px);
   display: flex;
   align-items: center;
   gap: 8px;
   background: var(--surface-toolbar);
   border: 1px solid var(--border-color);
-  padding: 6px 12px;
+  padding: 5px 10px;
   border-radius: 6px;
   box-shadow: var(--shadow-subbar);
   z-index: 30;
-  animation: fadeIn 0.15s ease;
+  animation: hudIn 0.15s ease;
   color: var(--text-main);
+}
+
+@keyframes hudIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 1360px) {
+  .selection-hud-pill {
+    top: 54px;
+    max-width: calc(100% - 144px);
+  }
 }
 
 @keyframes subbarIn {
@@ -1598,6 +1617,8 @@ body {
   padding: 2px 6px;
   border-radius: 4px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .theme-dark .hud-badge {
@@ -1634,12 +1655,14 @@ body {
   gap: 5px;
   font-size: 11px;
   font-weight: 600;
-  padding: 5px 10px;
+  padding: 4px 8px;
   background: transparent;
   border: 1px solid var(--border-color);
   color: var(--text-main);
   border-radius: 4px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
@@ -2313,10 +2336,12 @@ body {
 
   /* Selection HUD */
   .selection-hud-pill {
-    top: 8px;
-    max-width: calc(100vw - 24px);
+    top: 52px;
+    left: 8px;
+    max-width: calc(100% - 16px);
     padding: 5px 10px;
     gap: 6px;
+    overflow-x: auto;
   }
 
   .hud-title {
@@ -2395,7 +2420,8 @@ body {
 
   /* Selection HUD trên mobile: ẩn chữ ở actions, chỉ giữ icon để không tràn */
   .selection-hud-pill {
-    top: 8px;
+    top: 52px;
+    left: 8px;
     padding: 4px 8px;
     gap: 5px;
   }
