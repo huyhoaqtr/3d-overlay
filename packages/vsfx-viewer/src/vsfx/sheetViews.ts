@@ -509,18 +509,6 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
   if (!model.length) return null;
   const first = model[0], h0 = live[first].handle;
   const starts = h0 ? model.filter(i => live[i].handle === h0) : [first];
-  if (plans.length > 2 && starts.length !== plans.length && plans.every(r => Math.abs(r.d[2]) > 0.999)) {
-    // Bản sao sau không lặp lại đúng handle đầu (vd 12 - 天井伏図(1) có thêm phần tử riêng ở view 1 trước handle chung): tìm handle đầu tiên xuất hiện đúng `plans.length` lần cách nhau >= 50 instance.
-    const pos = new Map<string, number[]>();
-    for (const i of model) { const h = live[i].handle; if (h) { const a = pos.get(h) ?? []; a.push(i); pos.set(h, a); } }
-    for (const i of model) {
-      const h = live[i].handle, a = h ? pos.get(h) : undefined;
-      if (a && a.length === plans.length && a.every((x, k) => k === 0 || x - a[k - 1] >= 50)) {
-        starts.splice(0, starts.length, first, ...a.slice(1));
-        break;
-      }
-    }
-  }
   if (plans.length === 2 && starts.length !== 2) {
     // Bản sao thứ hai không lặp handle đầu (111_sheet_04): HIỆU CHỈNH — điểm bắt đầu = chỗ handle tụt mạnh (> 5e5) về dải mô hình
     // (< 6e7, không phải cụm chú thích) gần giữa danh sách nhất; ma trận đơn vị.
@@ -531,9 +519,21 @@ export function planViewsFromRecords(raw: Uint8Array, live: Instance[], allowEle
       if (!(ph - hh > 5e5) || !(hh < 6e7) || i - first < 50 || model[model.length - 1] - i < 50) continue;
       if (Math.abs(i - mid) < bd) { bd = Math.abs(i - mid); best = i; }
     }
-    if (best < 0) return null;
-    starts.splice(0, starts.length, first, best);
+    if (best >= 0) starts.splice(0, starts.length, first, best);
   }
+  if (plans.length >= 2 && starts.length !== plans.length && plans.every(r => Math.abs(r.d[2]) > 0.999)) {
+    // Bản sao sau không lặp lại đúng handle đầu (12 - 天井伏図(1), P406): tìm handle đầu tiên xuất hiện đúng `plans.length` lần cách nhau >= 50 instance.
+    const pos = new Map<string, number[]>();
+    for (const i of model) { const h = live[i].handle; if (h) { const a = pos.get(h) ?? []; a.push(i); pos.set(h, a); } }
+    for (const i of model) {
+      const h = live[i].handle, a = h ? pos.get(h) : undefined;
+      if (a && a.length === plans.length && a.every((x, k) => k === 0 || x - a[k - 1] >= 50)) {
+        starts.splice(0, starts.length, first, ...a.slice(1));
+        break;
+      }
+    }
+  }
+  if (plans.length === 2 && starts.length !== 2) return null;
   // Nhiều view mặt đứng DÙNG CHUNG một bản sao mô hình (11 - 展開図(1): 12 view nội thất, file chỉ lưu 1 bản sao): nhân bản các instance mô hình (dùng chung hình học) cho từng view
   // để mỗi view có dải instance riêng; mỗi view còn bị cắt ở mặt phẳng camera (`nearClip`: bỏ hình học nằm sau camera — nếu không, tường của phòng bên cạnh che hết view).
   let shared = false, perViewAnn = false, annPlanes: number[] = [], sharedLen: number[] = [];
