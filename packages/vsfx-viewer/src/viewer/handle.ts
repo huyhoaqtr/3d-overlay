@@ -70,6 +70,8 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
     setModifyScale: (sx, sy, sz) => { getCtx()?.modify.setScale(sx, sy, sz); },
     duplicateSelected: () => { getCtx()?.modify.duplicate(); },
     deleteSelectedEntities: () => { getCtx()?.modify.deleteSelected(); },
+    modifyUndo: () => { getCtx()?.modify.undo(); },
+    modifyRedo: () => { getCtx()?.modify.redo(); },
     fitToView: () => {
       const c = getCtx();
       if (c) fitView(c);

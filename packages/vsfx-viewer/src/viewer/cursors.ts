@@ -368,10 +368,12 @@ export function getMarkupCursor(tool: MarkupTool, strokeColor = ACCENT): string 
 export type ActiveDragCursor = 'orbit' | 'pan' | 'zoom' | 'zoom-in' | 'zoom-out' | null;
 export type SectionHandleCursor = 'arrow' | 'rotU' | 'rotV' | null;
 export type ModifyCursorMode = 'translate' | 'rotate' | 'scale' | null;
+export type ModifyGizmoCursor = 'hover' | 'drag' | null;
 
 export interface CursorManager {
   setMode(navCommand: NavCommand, firstPerson: boolean): void;
   setModifyMode(mode: ModifyCursorMode): void;
+  setModifyGizmo(state: ModifyGizmoCursor): void;
   setFirstPerson(on: boolean): void;
   setCubeHover(hover: boolean): void;
   setSectionHandle(handle: SectionHandleCursor): void;
@@ -386,6 +388,7 @@ export function createCursorManager(dom: HTMLElement): CursorManager {
   let navCommand: NavCommand = 'orbit';
   let firstPerson = false;
   let modifyMode: ModifyCursorMode = null;
+  let modifyGizmo: ModifyGizmoCursor = null;
   let cubeHover = false;
   let sectionHandle: SectionHandleCursor = null;
   let boxSelecting = false;
@@ -403,6 +406,8 @@ export function createCursorManager(dom: HTMLElement): CursorManager {
     if (activeDrag === 'zoom-in') return VIEWER_CURSORS.zoomIn;
     if (activeDrag === 'zoom-out') return VIEWER_CURSORS.zoomOut;
     if (activeDrag === 'zoom') return VIEWER_CURSORS.zoom;
+    if (modifyGizmo === 'drag') return 'grabbing';
+    if (modifyGizmo === 'hover') return 'grab';
     if (cubeHover) return 'pointer';
     if (modifyMode === 'translate') return VIEWER_CURSORS.modifyMove;
     if (modifyMode === 'rotate') return VIEWER_CURSORS.modifyRotate;
@@ -439,6 +444,11 @@ export function createCursorManager(dom: HTMLElement): CursorManager {
     setModifyMode(mode) {
       if (modifyMode === mode) return;
       modifyMode = mode;
+      sync();
+    },
+    setModifyGizmo(state) {
+      if (modifyGizmo === state) return;
+      modifyGizmo = state;
       sync();
     },
     setFirstPerson(on) {

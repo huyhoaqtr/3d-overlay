@@ -26,6 +26,10 @@ export interface ModifyTool {
   setScale(sx: number, sy: number, sz: number): void;
   duplicate(): void;
   deleteSelected(): void;
+  undo(): void;
+  redo(): void;
+  canUndo(): boolean;
+  canRedo(): boolean;
   syncFromSelection(): void;
   syncCamera(): void;
   pickModified(clientX: number, clientY: number): { item: ModifiedItem; distance: number; point: THREE.Vector3 } | null;
@@ -40,6 +44,33 @@ export interface ModifyTool {
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
 const HIGHLIGHT_COLOR = 0xff9800;
+const MAX_HISTORY = 50;
+
+interface ItemTransform {
+  item: ModifiedItem;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  scale: THREE.Vector3;
+}
+
+type HistoryEntry =
+  | {
+      kind: 'transform';
+      extracted: ModifiedItem[];
+      before: ItemTransform[];
+      after: ItemTransform[];
+    }
+  | {
+      kind: 'duplicate';
+      extracted: ModifiedItem[];
+      clones: ModifiedItem[];
+      prevSelectedUids: string[];
+    }
+  | {
+      kind: 'delete';
+      supersededOrig: { layerKey: number; entityIds: number[] }[];
+      removedItems: ModifiedItem[];
+    };
 
 export function createModifyTool(
   c: ViewerContext,
@@ -138,6 +169,8 @@ export function createModifyTool(
       position: count ? [pivot.position.x, pivot.position.y, pivot.position.z] : [0, 0, 0],
       rotation: count ? [rot.x * RAD2DEG, rot.y * RAD2DEG, rot.z * RAD2DEG] : [0, 0, 0],
       scale: count ? [pivot.scale.x, pivot.scale.y, pivot.scale.z] : [1, 1, 1],
+      canUndo: undoStack.length > 0,
+      canRedo: redoStack.length > 0,
     });
   };
 
@@ -340,8 +373,8 @@ export function createModifyTool(
   };
 
   /** Chuyển các entity gốc đang chọn sang ModifiedItem (ẩn bản gốc) để biến đổi trực tiếp. */
-  const ensureExtracted = (): boolean => {
-    let extractedAny = false;
+  const ensureExtracted = (): ModifiedItem[] => {
+    const extracted: ModifiedItem[] = [];
     internalSync = true;
     try {
       for (const l of c.layers.values()) {
@@ -352,7 +385,7 @@ export function createModifyTool(
           if (item) {
             selectedUids.add(item.uid);
             setItemHighlight(item, true);
-            extractedAny = true;
+            extracted.push(item);
           }
         }
         l.model.setSuperseded(ids, true);
@@ -361,11 +394,11 @@ export function createModifyTool(
     } finally {
       internalSync = false;
     }
-    if (extractedAny) {
+    if (extracted.length) {
       updatePivotFromSelection();
       onSelectionChange();
     }
-    return extractedAny;
+    return extracted;
   };
 
   const snapshotSelected = () => {
@@ -392,17 +425,104 @@ export function createModifyTool(
     }
   };
 
+  const undoStack: HistoryEntry[] = [];
+  const redoStack: HistoryEntry[] = [];
+
+  const attachItem = (item: ModifiedItem) => {
+    c.world.add(item.group);
+    item.group.updateMatrixWorld(true);
+    items.set(item.uid, item);
+  };
+
+  const detachItem = (item: ModifiedItem) => {
+    setItemHighlight(item, false);
+    item.group.parent?.remove(item.group);
+    items.delete(item.uid);
+    selectedUids.delete(item.uid);
+  };
+
+  const captureSelectedTransforms = (): ItemTransform[] => {
+    const out: ItemTransform[] = [];
+    for (const uid of selectedUids) {
+      const it = items.get(uid);
+      if (!it) continue;
+      out.push({
+        item: it,
+        pos: it.group.position.clone(),
+        quat: it.group.quaternion.clone(),
+        scale: it.group.scale.clone(),
+      });
+    }
+    return out;
+  };
+
+  const transformsEqual = (a: ItemTransform[], b: ItemTransform[]): boolean => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i], y = b[i];
+      if (x.item !== y.item) return false;
+      if (x.pos.distanceToSquared(y.pos) > 1e-10) return false;
+      if (1 - Math.abs(x.quat.dot(y.quat)) > 1e-8) return false;
+      if (x.scale.distanceToSquared(y.scale) > 1e-10) return false;
+    }
+    return true;
+  };
+
+  const applyTransforms = (list: ItemTransform[]) => {
+    for (const t of list) {
+      t.item.group.position.copy(t.pos);
+      t.item.group.quaternion.copy(t.quat);
+      t.item.group.scale.copy(t.scale);
+      t.item.group.updateMatrixWorld(true);
+    }
+  };
+
+  const setEntitiesSuperseded = (list: ModifiedItem[], on: boolean) => {
+    const byLayer = new Map<number, number[]>();
+    for (const it of list) {
+      if (it.entityId < 0) continue;
+      const arr = byLayer.get(it.layerKey);
+      if (arr) arr.push(it.entityId); else byLayer.set(it.layerKey, [it.entityId]);
+    }
+    for (const [lk, ids] of byLayer) c.layers.get(lk)?.model.setSuperseded(ids, on);
+  };
+
+  let pendingExtracted: ModifiedItem[] = [];
+  let pendingBefore: ItemTransform[] | null = null;
+
   let tcDragging = false;
+  const syncGizmoCursor = () => {
+    const canInteract = active && nav === null && tcHelper.visible;
+    c.cursors.setModifyGizmo(
+      !canInteract ? null : tcDragging ? 'drag' : tc.axis ? 'hover' : null,
+    );
+  };
+
+  tc.addEventListener('change', () => {
+    syncGizmoCursor();
+    c.invalidate();
+  });
+
   tc.addEventListener('dragging-changed', (e: { value: unknown }) => {
     const dragging = !!e.value;
     tcDragging = dragging;
     c.controls.enabled = !dragging;
     if (dragging) {
-      ensureExtracted();
+      pendingExtracted = ensureExtracted();
+      pendingBefore = captureSelectedTransforms();
       snapshotSelected();
     } else {
+      if (pendingBefore) {
+        const after = captureSelectedTransforms();
+        if (!transformsEqual(pendingBefore, after)) {
+          pushHistory({ kind: 'transform', extracted: pendingExtracted, before: pendingBefore, after });
+        }
+        pendingExtracted = [];
+        pendingBefore = null;
+      }
       emitState();
     }
+    syncGizmoCursor();
     c.invalidate();
   });
 
@@ -460,8 +580,7 @@ export function createModifyTool(
   };
 
   const removeModifiedItem = (item: ModifiedItem) => {
-    setItemHighlight(item, false);
-    item.group.parent?.remove(item.group);
+    detachItem(item);
     for (const child of item.group.children) {
       if (child instanceof THREE.Mesh) {
         child.geometry.dispose();
@@ -471,8 +590,63 @@ export function createModifyTool(
         (child.material as THREE.Material).dispose();
       }
     }
-    items.delete(item.uid);
-    selectedUids.delete(item.uid);
+  };
+
+  const disposeEntry = (entry: HistoryEntry) => {
+    const list =
+      entry.kind === 'transform' ? entry.extracted :
+      entry.kind === 'duplicate' ? [...entry.extracted, ...entry.clones] :
+      entry.removedItems;
+    for (const it of list) {
+      if (!items.has(it.uid)) removeModifiedItem(it);
+    }
+  };
+
+  function pushHistory(entry: HistoryEntry) {
+    while (redoStack.length) {
+      const e = redoStack.pop()!;
+      disposeEntry(e);
+    }
+    undoStack.push(entry);
+    if (undoStack.length > MAX_HISTORY) {
+      const old = undoStack.shift()!;
+      disposeEntry(old);
+    }
+  }
+
+  const clearHistory = () => {
+    while (undoStack.length) disposeEntry(undoStack.pop()!);
+    while (redoStack.length) disposeEntry(redoStack.pop()!);
+  };
+
+  const selectStateAfterHistory = (
+    modItems: ModifiedItem[],
+    origPairs?: { layerKey: number; entityIds: number[] }[],
+  ) => {
+    internalSync = true;
+    try {
+      for (const l of c.layers.values()) l.selection.select(null);
+      for (const uid of selectedUids) {
+        const it = items.get(uid);
+        if (it) setItemHighlight(it, false);
+      }
+      selectedUids.clear();
+      for (const it of modItems) {
+        if (!items.has(it.uid)) continue;
+        selectedUids.add(it.uid);
+        setItemHighlight(it, true);
+      }
+      if (origPairs) {
+        for (const { layerKey, entityIds } of origPairs) {
+          c.layers.get(layerKey)?.selection.selectMany(entityIds, true);
+        }
+      }
+    } finally {
+      internalSync = false;
+    }
+    updatePivotFromSelection();
+    onSelectionChange();
+    c.invalidate();
   };
 
   return {
@@ -483,6 +657,7 @@ export function createModifyTool(
       tc.enabled = on && nav === null;
       tcHelper.visible = on && nav === null && hasAnySelection();
       c.cursors.setModifyMode(on && nav === null ? mode : null);
+      syncGizmoCursor();
       emitState();
       c.invalidate();
     },
@@ -495,6 +670,7 @@ export function createModifyTool(
       applyTcSettings();
       if (active) applyNavMode(c, 'modify', c.state.fpActive, 'orbit');
       c.cursors.setModifyMode(active ? mode : null);
+      syncGizmoCursor();
       emitState();
       c.invalidate();
     },
@@ -504,30 +680,42 @@ export function createModifyTool(
       tcHelper.visible = active && nav === null && hasAnySelection();
       if (active) applyNavMode(c, 'modify', c.state.fpActive, nav ?? 'orbit');
       c.cursors.setModifyMode(active && nav === null ? mode : null);
+      syncGizmoCursor();
       c.invalidate();
     },
     isDragging: () => tcDragging || (active && nav === null && !!tc.axis),
     setPosition(x, y, z) {
       if (!hasAnySelection()) return;
-      ensureExtracted();
+      const extracted = ensureExtracted();
+      const before = captureSelectedTransforms();
       snapshotSelected();
       pivot.position.set(x, y, z);
       applyPivotDelta();
+      const after = captureSelectedTransforms();
+      if (!transformsEqual(before, after)) {
+        pushHistory({ kind: 'transform', extracted, before, after });
+      }
       emitState();
       c.invalidate();
     },
     setRotation(rx, ry, rz) {
       if (!hasAnySelection()) return;
-      ensureExtracted();
+      const extracted = ensureExtracted();
+      const before = captureSelectedTransforms();
       snapshotSelected();
       pivot.rotation.set(rx * DEG2RAD, ry * DEG2RAD, rz * DEG2RAD);
       applyPivotDelta();
+      const after = captureSelectedTransforms();
+      if (!transformsEqual(before, after)) {
+        pushHistory({ kind: 'transform', extracted, before, after });
+      }
       emitState();
       c.invalidate();
     },
     setScale(sx, sy, sz) {
       if (!hasAnySelection()) return;
-      ensureExtracted();
+      const extracted = ensureExtracted();
+      const before = captureSelectedTransforms();
       snapshotSelected();
       pivot.scale.set(
         Math.abs(sx) < 1e-4 ? 1e-4 : sx,
@@ -535,12 +723,17 @@ export function createModifyTool(
         Math.abs(sz) < 1e-4 ? 1e-4 : sz,
       );
       applyPivotDelta();
+      const after = captureSelectedTransforms();
+      if (!transformsEqual(before, after)) {
+        pushHistory({ kind: 'transform', extracted, before, after });
+      }
       emitState();
       c.invalidate();
     },
     duplicate() {
       if (!hasAnySelection()) return;
-      ensureExtracted();
+      const prevSelectedUids = [...selectedUids];
+      const extracted = ensureExtracted();
       const clones: ModifiedItem[] = [];
       for (const uid of [...selectedUids]) {
         const it = items.get(uid);
@@ -555,11 +748,14 @@ export function createModifyTool(
         selectedUids.add(cl.uid);
         setItemHighlight(cl, true);
       }
+      pushHistory({ kind: 'duplicate', extracted, clones, prevSelectedUids });
       updatePivotFromSelection();
       onSelectionChange();
     },
     deleteSelected() {
       if (!hasAnySelection()) return;
+      const supersededOrig: { layerKey: number; entityIds: number[] }[] = [];
+      const removedItems: ModifiedItem[] = [];
       internalSync = true;
       try {
         for (const l of c.layers.values()) {
@@ -567,18 +763,90 @@ export function createModifyTool(
           if (ids.length) {
             l.model.setSuperseded(ids, true);
             l.selection.select(null);
+            supersededOrig.push({ layerKey: l.key, entityIds: ids });
           }
         }
         for (const uid of [...selectedUids]) {
           const it = items.get(uid);
-          if (it) removeModifiedItem(it);
+          if (it) {
+            detachItem(it);
+            removedItems.push(it);
+          }
         }
       } finally {
         internalSync = false;
       }
+      if (supersededOrig.length || removedItems.length) {
+        pushHistory({ kind: 'delete', supersededOrig, removedItems });
+      }
       updatePivotFromSelection();
       onSelectionChange();
     },
+    undo() {
+      const entry = undoStack.pop();
+      if (!entry) return;
+      redoStack.push(entry);
+      if (entry.kind === 'transform') {
+        applyTransforms(entry.before);
+        if (entry.extracted.length) {
+          const extractedSet = new Set(entry.extracted);
+          for (const it of entry.extracted) detachItem(it);
+          setEntitiesSuperseded(entry.extracted, false);
+          const remainingMods = entry.before.map(t => t.item).filter(it => !extractedSet.has(it));
+          const origPairs = new Map<number, number[]>();
+          for (const it of entry.extracted) {
+            if (it.entityId < 0) continue;
+            const arr = origPairs.get(it.layerKey);
+            if (arr) arr.push(it.entityId); else origPairs.set(it.layerKey, [it.entityId]);
+          }
+          selectStateAfterHistory(remainingMods, [...origPairs].map(([layerKey, entityIds]) => ({ layerKey, entityIds })));
+        } else {
+          selectStateAfterHistory(entry.before.map(t => t.item));
+        }
+      } else if (entry.kind === 'duplicate') {
+        for (const cl of entry.clones) detachItem(cl);
+        for (const it of entry.extracted) detachItem(it);
+        setEntitiesSuperseded(entry.extracted, false);
+        const prevMods = entry.prevSelectedUids.map(uid => items.get(uid)).filter((x): x is ModifiedItem => !!x);
+        const origPairs = new Map<number, number[]>();
+        for (const it of entry.extracted) {
+          if (it.entityId < 0) continue;
+          const arr = origPairs.get(it.layerKey);
+          if (arr) arr.push(it.entityId); else origPairs.set(it.layerKey, [it.entityId]);
+        }
+        selectStateAfterHistory(prevMods, [...origPairs].map(([layerKey, entityIds]) => ({ layerKey, entityIds })));
+      } else {
+        for (const { layerKey, entityIds } of entry.supersededOrig) {
+          c.layers.get(layerKey)?.model.setSuperseded(entityIds, false);
+        }
+        for (const it of entry.removedItems) attachItem(it);
+        selectStateAfterHistory(entry.removedItems, entry.supersededOrig);
+      }
+    },
+    redo() {
+      const entry = redoStack.pop();
+      if (!entry) return;
+      undoStack.push(entry);
+      if (entry.kind === 'transform') {
+        for (const it of entry.extracted) attachItem(it);
+        setEntitiesSuperseded(entry.extracted, true);
+        applyTransforms(entry.after);
+        selectStateAfterHistory(entry.after.map(t => t.item));
+      } else if (entry.kind === 'duplicate') {
+        for (const it of entry.extracted) attachItem(it);
+        setEntitiesSuperseded(entry.extracted, true);
+        for (const cl of entry.clones) attachItem(cl);
+        selectStateAfterHistory(entry.clones);
+      } else {
+        for (const { layerKey, entityIds } of entry.supersededOrig) {
+          c.layers.get(layerKey)?.model.setSuperseded(entityIds, true);
+        }
+        for (const it of entry.removedItems) detachItem(it);
+        selectStateAfterHistory([]);
+      }
+    },
+    canUndo: () => undoStack.length > 0,
+    canRedo: () => redoStack.length > 0,
     syncFromSelection() {
       if (internalSync) return;
       updatePivotFromSelection();
@@ -669,6 +937,7 @@ export function createModifyTool(
       return target.isEmpty() ? null : target;
     },
     clearAll() {
+      clearHistory();
       for (const it of [...items.values()]) removeModifiedItem(it);
       updatePivotFromSelection();
     },

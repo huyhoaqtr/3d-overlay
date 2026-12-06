@@ -571,6 +571,13 @@ export default function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         viewerRef.current?.duplicateSelected?.();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) viewerRef.current?.modifyRedo?.();
+        else viewerRef.current?.modifyUndo?.();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        viewerRef.current?.modifyRedo?.();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -806,6 +813,8 @@ export default function App() {
             onScaleChange={(sx, sy, sz) => viewerRef.current?.setModifyScale?.(sx, sy, sz)}
             onDuplicate={() => viewerRef.current?.duplicateSelected?.()}
             onDelete={() => viewerRef.current?.deleteSelectedEntities?.()}
+            onUndo={() => viewerRef.current?.modifyUndo?.()}
+            onRedo={() => viewerRef.current?.modifyRedo?.()}
             onClose={() => { setModifyNav(null); setNavCommand(is2D ? 'pan' : 'orbit'); }}
           />
         ) : (

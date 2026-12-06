@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { ModifyMode, ModifyState } from 'vsfx-viewer';
-import { CloseIcon, DuplicateIcon, MoveIcon, OrbitIcon, PanIcon, RotateIcon, ScaleIcon, TrashIcon, ZoomIcon } from '../ui/Icons';
+import { CloseIcon, DuplicateIcon, MoveIcon, OrbitIcon, PanIcon, RedoIcon, RotateIcon, ScaleIcon, TrashIcon, UndoIcon, ZoomIcon } from '../ui/Icons';
 
 export type ModifyNav = 'orbit' | 'pan' | 'zoom' | null;
 
@@ -14,6 +14,8 @@ interface ModifyToolbarProps {
   onScaleChange: (sx: number, sy: number, sz: number) => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
   onClose: () => void;
 }
 
@@ -61,11 +63,15 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
   onScaleChange,
   onDuplicate,
   onDelete,
+  onUndo,
+  onRedo,
   onClose,
 }) => {
   const mode = state?.mode ?? 'translate';
   const count = state?.selectedCount ?? 0;
   const disabled = count === 0;
+  const canUndo = !!state?.canUndo;
+  const canRedo = !!state?.canRedo;
 
   const values = mode === 'translate' ? state?.position : mode === 'rotate' ? state?.rotation : state?.scale;
   const v = values ?? (mode === 'scale' ? [1, 1, 1] : [0, 0, 0]);
@@ -184,6 +190,32 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
           >
             <TrashIcon size={20} />
             <span className="cmd-label">Delete</span>
+          </button>
+        </div>
+
+        <div className="autodesk-main-toolbar dock-group">
+          <button
+            type="button"
+            className="tool-cmd-btn"
+            disabled={!canUndo}
+            onClick={onUndo}
+            style={{ opacity: canUndo ? 1 : 0.4 }}
+            title="Hoàn tác (Ctrl+Z)"
+          >
+            <UndoIcon size={20} />
+            <span className="cmd-label">Undo</span>
+          </button>
+
+          <button
+            type="button"
+            className="tool-cmd-btn"
+            disabled={!canRedo}
+            onClick={onRedo}
+            style={{ opacity: canRedo ? 1 : 0.4 }}
+            title="Làm lại (Ctrl+Shift+Z)"
+          >
+            <RedoIcon size={20} />
+            <span className="cmd-label">Redo</span>
           </button>
         </div>
 

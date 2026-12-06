@@ -23,6 +23,8 @@ export interface ModifyState {
   position: [number, number, number];
   rotation: [number, number, number];
   scale: [number, number, number];
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 /** Một file đã dựng lưới để vẽ (overlay: nhiều file chồng lên nhau trong cùng hệ toạ độ). */
@@ -83,6 +85,8 @@ export interface ViewerHandle {
   setModifyScale?(sx: number, sy: number, sz: number): void;
   duplicateSelected?(): void;
   deleteSelectedEntities?(): void;
+  modifyUndo?(): void;
+  modifyRedo?(): void;
 }
 
 /** Props của component `<Viewer>` (`vsfx-viewer/react`). */
