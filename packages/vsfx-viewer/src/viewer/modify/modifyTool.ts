@@ -86,6 +86,7 @@ export function createModifyTool(
 
   const items = new Map<string, ModifiedItem>();
   const selectedUids = new Set<string>();
+  const copyCounters = new Map<string, number>();
 
   const pivot = new THREE.Group();
   c.world.add(pivot);
@@ -572,13 +573,22 @@ export function createModifyTool(
     }
     c.world.add(group);
     group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(group);
+    const size = box.isEmpty() ? new THREE.Vector3(1, 1, 1) : box.getSize(new THREE.Vector3());
+    group.position.x += Math.min(2, Math.max(0.25, size.x * 0.15));
+    group.position.z += Math.min(2, Math.max(0.25, size.z * 0.15));
+    group.updateMatrixWorld(true);
+    const baseName = src.name.replace(/ \(Copy(?: \d+)?\)$/, '');
+    const baseHandle = src.handle.replace(/(?:-copy)+$|-\d+$/, '');
+    const seq = (copyCounters.get(baseHandle) ?? 1) + 1;
+    copyCounters.set(baseHandle, seq);
     const uid = `mod_${nextUid++}`;
     const item: ModifiedItem = {
       uid,
       layerKey: src.layerKey,
       entityId: -1,
-      name: `${src.name} (Copy)`,
-      handle: `${src.handle}-copy`,
+      name: seq === 2 ? `${baseName} (Copy)` : `${baseName} (Copy ${seq - 1})`,
+      handle: `${baseHandle}-${seq}`,
       group,
       meshes,
       highlights: [],
@@ -1078,6 +1088,7 @@ export function createModifyTool(
     },
     clearAll() {
       clearHistory();
+      copyCounters.clear();
       for (const it of [...items.values()]) removeModifiedItem(it);
       for (const l of c.layers.values()) l.model.clearSuperseded();
       internalSync = true;
