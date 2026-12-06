@@ -375,11 +375,11 @@ export function triangulateShell(sh: Shell): Int32Array | Uint16Array {
 /* Kính: file không lưu transparency, nên nhận diện theo heuristic:
  * màu xanh (B > R + 40) VÀ tấm mỏng (chiều nhỏ nhất ≤ 30 mm, chiều thứ hai ≥ 200 mm). */
 /** Cạnh của lưới tam giác rời = EdgesGeometry (góc 25°) rồi lọc cạnh thừa do T-junction; kết quả giống từng số với bản dùng THREE.EdgesGeometry + pruneCoplanarEdges (đã so trên hàng nghìn shell). */
-export function edgesPruned(pos: Float32Array): Float32Array {
+export function edgesPruned(pos: Float32Array, silhouette = false): Float32Array {
   // Cạnh gấp THẬT (hai mặt lệch > 25°, không ngược chiều) chạm suốt chiều dài đoạn nên bước lọc T-junction luôn giữ nguyên -> không đưa vào bước lọc.
   // Kết quả như cũ nhưng nhanh hơn nhiều với lưới cong chia dày (cột thép có góc lượn, ống — MP14-CTD-…_250619.vsfx 37 triệu tam giác: lọc mọi cạnh
   // mất ~6 phút CPU vì tam giác dài mảnh phủ hàng chục ô lưới không gian).
-  const { all, hard } = edgesFromTriangles(pos, 25, true);
+  const { all, hard } = edgesFromTriangles(pos, 25, true, silhouette);
   if (hard >= all.length) return all;
   const rest = pruneCoplanarEdgesFast(pos, all.subarray(hard));
   if (!hard) return rest;
@@ -1494,11 +1494,12 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
               edgeSrc[d] = positions[vi]; edgeSrc[d + 1] = positions[vi + 1]; edgeSrc[d + 2] = positions[vi + 2];
             }
           }
+          const sil = !!(view && !view.plan && view.fromRecords);
           const pieces: Float32Array[] = [];
           let a = 0, tot = 0;
           for (const b of sp) {
             // Luôn lọc T-junction: tấm sàn / dải xuất từ Navisworks có tam giác không chung đỉnh, bỏ lọc thì mọi đường chéo tam giác thành "cạnh biên" giả
-            if (b > a && (b - a) / 9 <= edgeMaxTris) { const pe = edgesPruned(edgeSrc.subarray(a, b)); pieces.push(pe); tot += pe.length; }
+            if (b > a && (b - a) / 9 <= edgeMaxTris) { const pe = edgesPruned(edgeSrc.subarray(a, b), sil); pieces.push(pe); tot += pe.length; }
             a = b;
           }
           edges = new Float32Array(tot);
@@ -1516,11 +1517,12 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
           if (edgeSrc.length / 9 > 30000 && sp.length > 1 && sp[sp.length - 1] === edgeSrc.length) {
             // Bucket khổng lồ (file_13: 1 part 335 shell, 330 000 tam giác): lọc cạnh trên cả bucket là phi tuyến (lưới không gian + T-junction) -> treo hàng chục giây.
             // Các shell độc lập không chia cạnh với nhau nên lọc từng shell riêng (shell lớn nhất 40 000 tam giác ≈ 0.5 s).
+            const sil = !!(view && !view.plan && view.fromRecords);
             const pieces: Float32Array[] = [];
             let a = 0, tot = 0;
             for (const b of sp) {
               if (b > a) {
-                const sub = edgeSrc.subarray(a, b), pe = sub.length / 9 > 20000 ? edgesFromTriangles(sub, 25).all : edgesPruned(sub);   // shell > 20 000 tam giác (mặt cong hữu cơ): bỏ lọc T-junction cho nhanh
+                const sub = edgeSrc.subarray(a, b), pe = sub.length / 9 > 20000 ? edgesFromTriangles(sub, 25, false, sil).all : edgesPruned(sub, sil);   // shell > 20 000 tam giác (mặt cong hữu cơ): bỏ lọc T-junction cho nhanh
                 pieces.push(pe); tot += pe.length;
               }
               a = b;
@@ -1529,7 +1531,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             let o2 = 0;
             for (const pe of pieces) { edges.set(pe, o2); o2 += pe.length; }
           } else {
-            edges = edgesPruned(edgeSrc);
+            edges = edgesPruned(edgeSrc, !!(view && !view.plan && view.fromRecords));
           }
         }
         if (hideBehind && occ && edges.length) edges = visibleSegs(occ, edges);

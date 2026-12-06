@@ -374,25 +374,32 @@ function bgraToBgr(raw: Uint8Array, data: number, w: number, h: number, stride: 
   return out;
 }
 
+function grayToBgr(raw: Uint8Array, data: number, w: number, h: number, stride: number, stride1: number): Uint8Array {
+  const out = new Uint8Array(stride * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0, s = data + y * stride1, d = y * stride; x < w; x++, s++, d += 3) out[d] = out[d + 1] = out[d + 2] = raw[s];
+  return out;
+}
+
 export function scanImages(raw: Uint8Array): Shell[] {
   const L = raw.length, { f64, u32 } = views(raw), out: Shell[] = [];
-  const blocks: { w: number; h: number; stride: number; bgra: boolean; data: number; n: number }[] = [];
+  const blocks: { w: number; h: number; stride: number; stride1: number; bgra: boolean; gray: boolean; data: number; n: number }[] = [];
   for (let q = 0; q + 20 < L; q++) {
     if (raw[q + 8] !== 4 || raw[q + 9] || raw[q + 10] || raw[q + 11]) continue;
     const w = u32(q), h = u32(q + 4);
     if (w < 8 || h < 8 || w > 16384 || h > 16384) continue;
-    const stride = (w * 3 + 3) & ~3;
-    // 24-bit BGR (hàng căn 4 byte; sheet3, school_sheet_1) hoặc 32-bit BGRA (111_sheet_01: khung chú giải tường 726×723 xuất thành ảnh)
-    const nb = u32(q + 12), bgra = nb === w * h * 4 && nb !== stride * h, n = bgra ? nb : stride * h;
+    const stride = (w * 3 + 3) & ~3, stride1 = (w + 3) & ~3;
+    // 24-bit BGR (hàng căn 4 byte; sheet3, school_sheet_1), 32-bit BGRA (111_sheet_01), hoặc 8-bit grayscale (S000 ảnh lịch sử)
+    const nb = u32(q + 12), bgra = nb === w * h * 4 && nb !== stride * h, gray = !bgra && nb === stride1 * h && nb !== stride * h, n = bgra || gray ? nb : stride * h;
     if (nb !== n || u32(q + 16) !== 0) continue;
     const data = q + 20;
     if (data + n > L) continue;
-    blocks.push({ w, h, stride, bgra, data, n });
+    blocks.push({ w, h, stride, stride1, bgra, gray, data, n });
     q = data + n - 1;
   }
   const inBlock = (x: number) => blocks.some(b => x > b.data - 600 && x < b.data + b.n);
   const usedP = new Set<number>();
-  for (const { w, h, stride, bgra, data, n } of blocks) {
+  for (const { w, h, stride, stride1, bgra, gray, data, n } of blocks) {
     // thực thể: cặp (rộng, cao) f64 nằm ngoài mọi khối dữ liệu pixel; nhiều ảnh cùng kích thước -> ghép lần lượt theo thứ tự (usedP)
     const wb = new DataView(new ArrayBuffer(8)); wb.setFloat64(0, w, true);
     const b6 = wb.getUint8(6), b7 = wb.getUint8(7);
@@ -448,7 +455,7 @@ export function scanImages(raw: Uint8Array): Shell[] {
       return [0, 1, 2].map(j => v[0] * R[j] + v[1] * R[3 + j] + v[2] * R[6 + j] + T[j]);
     };
     const verts = new Float64Array([...at(0, 0), ...at(1, 0), ...at(1, 1), ...at(0, 1)]);
-    out.push({ off: p, end: p + 16, verts, faces: new Int32Array(0), faceColors: null, image: { w, h, placed, stride, bgr: bgra ? bgraToBgr(raw, data, w, h, stride) : raw.slice(data, data + n) } });
+    out.push({ off: p, end: p + 16, verts, faces: new Int32Array(0), faceColors: null, image: { w, h, placed, stride, bgr: bgra ? bgraToBgr(raw, data, w, h, stride) : gray ? grayToBgr(raw, data, w, h, stride, stride1) : raw.slice(data, data + n) } });
   }
   return out;
 }

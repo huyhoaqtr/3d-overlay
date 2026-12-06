@@ -303,7 +303,7 @@ export function pruneCoplanarEdgesFast(pos: Float32Array, edges: Float32Array): 
 /** `sepHard`: đưa cạnh gấp THẬT (hai pháp tuyến đều khác 0 và |cos| < cos ngưỡng − 1e-3) lên đầu, trả số float của chúng ở `hard`; các cạnh gấp còn lại
  *  (hai mặt gần như ngược chiều — mặt hai lớp — hoặc kề tam giác suy biến) xếp sau, trước cạnh lẻ. Bước lọc T-junction luôn giữ nguyên cạnh gấp thật nên
  *  edgesPruned bỏ chúng khỏi bước lọc. Không đặt cờ: thứ tự như cũ, hard = 0. */
-export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25, sepHard = false): { all: Float32Array; split: number; hard: number } {
+export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25, sepHard = false, silhouette = false): { all: Float32Array; split: number; hard: number } {
   const nV = pos.length / 3, nT = (nV / 3) | 0;
   if (!nT) return { all: new Float32Array(0), split: 0, hard: 0 };
   const thr = Math.cos(thresholdAngle * Math.PI / 180);
@@ -358,9 +358,10 @@ export function edgesFromTriangles(pos: Float32Array, thresholdAngle = 25, sepHa
       if (rev >= 0 && est[rev] === 1) {
         const m = etri[rev] * 3;
         const dot = nx * nrm[m] + ny * nrm[m + 1] + nz * nrm[m + 2];
-        if (dot <= thr) {
+        const sil = silhouette && ((nz > 1e-4 && nrm[m + 2] < -1e-4) || (nrm[m + 2] > 1e-4 && nz < -1e-4));
+        if (dot <= thr || sil) {
           const p = o + j * 3, q = o + jn * 3;
-          if (sepHard && !(dot > -hardThr && dot < hardThr && l2 > 0 && (nrm[m] || nrm[m + 1] || nrm[m + 2]))) {
+          if (sepHard && !sil && !(dot > -hardThr && dot < hardThr && l2 > 0 && (nrm[m] || nrm[m + 1] || nrm[m + 2]))) {
             if (ns + 6 > soft.length) { const g = new Float32Array(soft.length * 2 + 6); g.set(soft); soft = g; }
             soft[ns++] = pos[p]; soft[ns++] = pos[p + 1]; soft[ns++] = pos[p + 2];
             soft[ns++] = pos[q]; soft[ns++] = pos[q + 1]; soft[ns++] = pos[q + 2];

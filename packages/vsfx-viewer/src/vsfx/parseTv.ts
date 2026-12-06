@@ -817,7 +817,26 @@ function markPaperSpace(instances: Instance[]): boolean {
         }
     }
     // nhãn view (tên view + gạch chân, 1–4 shell: school_sheet_1, sheet3, file_15_sheet_1) tô xanh lá; bảng thống kê (111_sheet_h01: 1939 nét + chữ) giữ màu đen
-    if (has2d && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = ins.parts.reduce((n, p) => n + p.shells.length, 0) <= 20 || undefined; if (Math.abs(e[14]) > 0.5) { ins.M = ins.M.clone(); ins.M.elements[14] = 0; } }
+    if (has2d && b[0] >= lo[0] && b[1] >= lo[1] && b[3] <= hi[0] && b[4] <= hi[1]) { ins.paper = true; ins.viewLabel = ins.parts.reduce((n, p) => n + p.shells.length, 0) <= 20 || undefined; if (Math.abs(e[14]) > 0.5) { ins.M = ins.M.clone(); ins.M.elements[14] = 0; } continue; }
+    // Instance chữ giấy hỗn hợp (S000 #1299: "NOT FOR"/"CONSTRUCTION" dùng ins.M, còn "Previously on this site:"/"***An Autodesk Revit sample project***" toạ độ giấy tuyệt đối bị dính ins.M -> tách thành 2 instance giấy)
+    if (has2d && ins.parts.every(p => p.shells.every(sh => (sh.text && !sh.text.abs) || sh.line))) {
+      const keepM: Shell[] = [], useFr: Shell[] = [];
+      for (const p of ins.parts) for (const sh of p.shells) {
+        if (!sh.verts.length) continue;
+        const x = sh.verts[0], y = sh.verts[1];
+        const wx = e[0] * x + e[4] * y + e[12], wy = e[1] * x + e[5] * y + e[13];
+        const fx = fe[0] * x + fe[4] * y + fe[12], fy = fe[1] * x + fe[5] * y + fe[13];
+        if (wx >= lo[0] && wx <= hi[0] && wy >= lo[1] && wy <= hi[1] && Math.abs(x) < 1 && Math.abs(y) < 1) keepM.push(sh);
+        else if (fx >= lo[0] && fx <= hi[0] && fy >= lo[1] && fy <= hi[1]) useFr.push(sh);
+      }
+      if (keepM.length && useFr.length) {
+        const c0 = ins.parts[0]?.color ?? 0;
+        ins.parts = [{ color: c0, shells: keepM }];
+        ins.paper = true;
+        if (Math.abs(e[14]) > 0.5) { ins.M = ins.M.clone(); ins.M.elements[14] = 0; }
+        instances.push({ ...ins, parts: [{ color: c0, shells: useFr }], M: frameM, paper: true });
+      }
+    }
   }
   // Các thực thể khác của trang giấy (đầu bảng sửa đổi "Description"/"Date", dòng bảng… mang ma trận đặt tờ giấy; hoặc instance chỉ gồm chữ trong khổ giấy như tiêu đề view)
   for (const ins of instances) {
