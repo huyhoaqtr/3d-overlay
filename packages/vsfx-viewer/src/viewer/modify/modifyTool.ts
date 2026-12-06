@@ -392,8 +392,10 @@ export function createModifyTool(
     }
   };
 
+  let tcDragging = false;
   tc.addEventListener('dragging-changed', (e: { value: unknown }) => {
     const dragging = !!e.value;
+    tcDragging = dragging;
     c.controls.enabled = !dragging;
     if (dragging) {
       ensureExtracted();
@@ -504,7 +506,7 @@ export function createModifyTool(
       c.cursors.setModifyMode(active && nav === null ? mode : null);
       c.invalidate();
     },
-    isDragging: () => (active && nav === null && !!tc.axis) || !c.controls.enabled,
+    isDragging: () => tcDragging || (active && nav === null && !!tc.axis),
     setPosition(x, y, z) {
       if (!hasAnySelection()) return;
       ensureExtracted();

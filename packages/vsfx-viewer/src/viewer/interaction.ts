@@ -248,7 +248,13 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       cancelOrbitDrag();
       cancelPanDrag();
       controlsDragKind = 'pan';
-      if (boxSelecting) { boxSelecting = false; c.cursors.setBoxSelecting(false); controls.enabled = true; boxEl.style.display = 'none'; }
+      if (boxSelecting) {
+      boxSelecting = false;
+      c.cursors.setBoxSelecting(false);
+      controls.enabled = true;
+      boxEl.style.display = 'none';
+      try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
       return;
     }
     if (!c.state.fpActive && controls.enabled) {
@@ -302,6 +308,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
         c.cursors.setBoxSelecting(true);
         controls.enabled = false;
         e.stopPropagation();
+        e.stopImmediatePropagation();
+        try { dom.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       } else if (
         !e.shiftKey &&
         !overCube &&
@@ -339,7 +347,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   };
 
   const onMove = (e: PointerEvent) => {
-    if (c.modify.isDragging()) return;
+    if (!boxSelecting && c.modify.isDragging()) return;
     const rect = dom.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -485,7 +493,13 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     }
     if (performance.now() - c.state.lastUIActionTime < 500 || c.state.anim || c.state.rollAnim) {
       down = null;
-      if (boxSelecting) { boxSelecting = false; c.cursors.setBoxSelecting(false); controls.enabled = true; boxEl.style.display = 'none'; }
+      if (boxSelecting) {
+      boxSelecting = false;
+      c.cursors.setBoxSelecting(false);
+      controls.enabled = true;
+      boxEl.style.display = 'none';
+      try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
       return;
     }
     const d = down;
@@ -496,6 +510,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       c.cursors.setBoxSelecting(false);
       controls.enabled = true;
       boxEl.style.display = 'none';
+      try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     }
     if (c.modify.isDragging()) { down = null; return; }
     if (wasOrbit) return;
@@ -634,14 +649,20 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     if (e.pointerType !== 'mouse') endTouchHighlight();
     cancelOrbitDrag();
     cancelPanDrag();
-    if (boxSelecting) { boxSelecting = false; c.cursors.setBoxSelecting(false); controls.enabled = true; boxEl.style.display = 'none'; }
+    if (boxSelecting) {
+      boxSelecting = false;
+      c.cursors.setBoxSelecting(false);
+      controls.enabled = true;
+      boxEl.style.display = 'none';
+      try { if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
   };
 
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointerup', onUp);
   dom.addEventListener('pointercancel', onCancel);
   dom.addEventListener('dblclick', onDblClick);
-  dom.addEventListener('pointermove', onMove);
+  dom.addEventListener('pointermove', onMove, { capture: true });
   dom.addEventListener('pointerleave', onLeave);
 
   return {
@@ -656,7 +677,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       dom.removeEventListener('pointerup', onUp);
       dom.removeEventListener('pointercancel', onCancel);
       dom.removeEventListener('dblclick', onDblClick);
-      dom.removeEventListener('pointermove', onMove);
+      dom.removeEventListener('pointermove', onMove, { capture: true } as EventListenerOptions);
       dom.removeEventListener('pointerleave', onLeave);
       if (boxEl.parentNode) boxEl.parentNode.removeChild(boxEl);
       controls.removeEventListener('start', onControlsStart);
