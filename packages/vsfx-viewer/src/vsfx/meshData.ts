@@ -1277,14 +1277,15 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             // đường quanh gốc (cánh cửa: local ±3 ft) thì ma trận là thật
             const cx = (Math.min(sh.verts[0], sh.verts[sh.verts.length - 3]) + Math.max(sh.verts[0], sh.verts[sh.verts.length - 3])) / 2, cy = (sh.verts[1] + sh.verts[sh.verts.length - 2]) / 2;
             const absolute = Math.hypot(cx, cy) > 20 && (Math.abs(ins.M.elements[12]) > 20 || Math.abs(ins.M.elements[13]) > 20);
-            if (inside(new THREE.Matrix4()) && (!inside(ins.M) || (!view.fromRecords && len > 20) || absolute)) {
+            if (inside(new THREE.Matrix4()) && (!inside(ins.M) || (!view.fromRecords && len > 20) || (view.fromRecords && vv.length === 6 && len > 80 && Math.abs(vv[2] - vv[5]) < 1e-3) || absolute)) {
               Ml = viewMatrix(view, new THREE.Matrix4());
               gridLine = len > 20 && ins.M.elements.some((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) > 1e-9);
               if (view.fromRecords) gridLine = false;
               leader = !gridLine && absolute && vv.length === 9;   // đường lưới mang ma trận bậy; dây kích thước (ma trận đơn vị) thì liền nét
             }
-            if (view.fromRecords && !sh.circle && vv.length === 6 && Math.abs(vv[2] - vv[5]) < 1e-3 && ins.M.elements.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < 1e-9) && Math.hypot(vv[3] - vv[0], vv[4] - vv[1]) > 80) gridLine = true;   // đường lưới dài (> 80 ft, 2 điểm, ma trận đơn vị như S100/S101): vẽ gạch-chấm
+            if (view.fromRecords && !sh.circle && vv.length === 6 && Math.abs(vv[2] - vv[5]) < 1e-3 && len > 80 && (ins.M.elements.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < 1e-9) || Math.abs(ins.M.elements[14]) > 1)) gridLine = true;   // đường lưới dài (> 80 ft, 2 điểm, ma trận đơn vị như S100/S101 hoặc dời Z như S104): vẽ gạch-chấm
           }
+          let planDash = false;
           if (view?.plan && view.fromRecords && (Ml === M || ins.M.elements.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < 1e-9)) && !sh.circle && !sh.recOnly && !ins.parts.some(pp => pp.shells.some(q => q.recOnly && !q.circle))) {   // instance có cung mở cửa: cánh cửa (đường thẳng z ≈ 7 ft) cũng hiện   // nét mô hình nằm trên mặt cắt (đèn trần, thiết bị treo trần) không hiện trong mặt bằng
             const e = ins.M.elements;
             let lo = Infinity, hi = -Infinity;
@@ -1294,7 +1295,12 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
               // đường ranh giới khu đất (đoạn 2 điểm, ma trận đơn vị, nằm ở cao độ đất) vẫn hiện ở mọi tầng như ODA; ký hiệu ngắn ở tầng khác (xe) thì không
               const identLong = ins.M.elements.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < 1e-9) && vv.length === 6;
               const vertPt = vv.length === 6 && Math.hypot(vv[3] - vv[0], vv[4] - vv[1]) < 1e-6 && Math.abs(vv[5] - vv[2]) > 5;   // đường thẳng đứng = đỉnh ranh giới (chiếu thành 1 điểm)
-              if (!view.rcp && view.y0 < 100 && fz !== undefined && hi < fz - 0.05 && !identLong && !vertPt) continue; }   // nét nằm trọn DƯỚI sàn của view (ký hiệu xe ở tầng trệt hiện trong Level 2): ngoài dải nhìn của view -> tool ODA không vẽ
+              if (!view.rcp && view.y0 < 100 && fz !== undefined && hi < fz - 0.05 && !identLong && !vertPt) continue;   // nét nằm trọn DƯỚI sàn của view (ký hiệu xe ở tầng trệt hiện trong Level 2): ngoài dải nhìn của view -> tool ODA không vẽ
+              if (!gridLine && vv.length === 6 && Math.abs(lo - hi) < 1e-3 && fz !== undefined && lo <= fz + 0.02 && hi < view.y0 - 1.2) {
+                const l2 = Math.hypot(vv[3] - vv[0], vv[4] - vv[1]);
+                if (l2 > 8 && l2 <= 80) planDash = true;   // dầm / xà gồ nằm dưới đáy sàn (S104 z=18.33 <= fz): vẽ nét đứt
+              }
+            }
           }
           // vòng thẻ nằm lệch mặt phẳng chú thích của view (annPlane) > 2 ft là vật lẫn trong dải (15_A: 4 vòng r 0.0098 ở y = −1.79 trong khi annPlane = 9.85) -> bỏ (nhánh vòng đi đường riêng nên không qua bộ lọc bên dưới)
           if (sh.circle && view && !view.plan && ins.viewAnn && view.annPlane !== undefined && Math.abs(ins.M.elements[12 + (view.axis === 'x' ? 0 : 1)] - view.annPlane) > 2) continue;
@@ -1348,8 +1354,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
               if (y > hi) hi = y;
               if (k + 5 < vv.length) len += Math.hypot(vv[k + 3] - vv[k], vv[k + 4] - vv[k + 1], vv[k + 5] - vv[k + 2]);
             }
-            dashed = Math.abs(lo - view.y0) < 0.01 && Math.abs(hi - view.y0) < 0.01 && len > 5;
+            dashed = planDash || (Math.abs(lo - view.y0) < 0.01 && Math.abs(hi - view.y0) < 0.01 && len > 5);
           }
+          if (planDash) dashed = true;
           // Đường mặt cắt X-X / Y-Y (111_sheet_05): toạ độ tuyệt đối, hai đầu trùng ma trận của instance ký hiệu NGAY SAU nó. Ảnh gốc chỉ vẽ đoạn đứt ngắn (≈ 5.5 ft) sát đầu ký hiệu
           // bên phải của X-X, không vẽ đường xuyên bản vẽ và không thấy ở Y-Y (HIỆU CHỈNH THEO ẢNH, một ví dụ).
           let secDash = false;
