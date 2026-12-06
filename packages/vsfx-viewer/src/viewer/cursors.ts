@@ -30,6 +30,11 @@ const HOTSPOT_CORNER =
   `<path d="M2 2H8L2 8Z" stroke="${FILL}" stroke-width="2.8" stroke-linejoin="round"/>` +
   `<path d="M2 2H8L2 8Z" fill="${FILL}" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>`;
 
+/** Đặt biểu tượng công cụ sát lại gần tam giác chỉ điểm (hotspot) ở góc trên-trái, giữ tam giác nổi lên trên. */
+function withCorner(body: string, dx = -3, dy = -3): string {
+  return `<g transform="translate(${dx} ${dy})">${body}</g>${HOTSPOT_CORNER}`;
+}
+
 /** Vòng dải lụa 3D xoay ngang kèm đầu mũi tên phía trước (mẫu Orbit của Autodesk Viewer). */
 const ORBIT_RIBBON_PATH =
   'M7.4 19.5A11.5 5.4 0 1 1 18.2 21.5L18.2 24.8L12.5 19.8L18.2 15.2L18.2 18.5A7.6 2.4 0 1 0 10.5 17.7Z';
@@ -60,26 +65,29 @@ const PAN_GRAB_HAND =
 /** Bộ con trỏ chuẩn phong cách Autodesk Viewer cho mọi chế độ của khung nhìn. */
 export const VIEWER_CURSORS = {
   /** Orbit (chờ): tam giác mũi nhọn + vòng dải xoay 3D ngang */
-  orbit: svgCursor(HOTSPOT_CORNER + outlinedPath(ORBIT_RIBBON_PATH, FILL), 2, 2, 'default'),
+  orbit: svgCursor(withCorner(outlinedPath(ORBIT_RIBBON_PATH, FILL)), 2, 2, 'default'),
 
   /** Orbit (đang kéo xoay): dải xoay 3D sáng xanh phản hồi thao tác giữ chuột */
-  orbitActive: svgCursor(HOTSPOT_CORNER + outlinedPath(ORBIT_RIBBON_PATH, ACTIVE_FILL), 2, 2, 'grabbing'),
+  orbitActive: svgCursor(withCorner(outlinedPath(ORBIT_RIBBON_PATH, ACTIVE_FILL)), 2, 2, 'grabbing'),
 
   /** Pan (chờ): tam giác mũi nhọn + bàn tay mở */
-  pan: svgCursor(HOTSPOT_CORNER + PAN_OPEN_HAND, 2, 2, 'grab'),
+  pan: svgCursor(withCorner(PAN_OPEN_HAND), 2, 2, 'grab'),
 
   /** Pan (đang kéo trượt): tam giác mũi nhọn + bàn tay nắm */
-  panActive: svgCursor(HOTSPOT_CORNER + PAN_GRAB_HAND, 2, 2, 'grabbing'),
+  panActive: svgCursor(withCorner(PAN_GRAB_HAND), 2, 2, 'grabbing'),
 
   /** Zoom (chờ): tam giác mũi nhọn + mũi tên đôi phối cảnh 3D */
-  zoom: svgCursor(HOTSPOT_CORNER + outlinedPath(ZOOM_PERSP_PATH, FILL), 2, 2, 'zoom-in'),
+  zoom: svgCursor(withCorner(outlinedPath(ZOOM_PERSP_PATH, FILL), -2.5, -2), 2, 2, 'zoom-in'),
 
   /** Zoom In (đang phóng tới): nhấn màu xanh nửa mũi tên tiến vào xa */
   zoomIn: svgCursor(
-    HOTSPOT_CORNER +
+    withCorner(
       outlinedPath(ZOOM_PERSP_PATH, FILL) +
-      `<path d="M17 5.3L20.8 8.6H18.9L19.6 13H14.4L15.1 8.6H13.2Z" fill="${ACTIVE_FILL}"/>` +
-      outlinedPath(ZOOM_PERSP_PATH, 'none'),
+        `<path d="M17 5.3L20.8 8.6H18.9L19.6 13H14.4L15.1 8.6H13.2Z" fill="${ACTIVE_FILL}"/>` +
+        outlinedPath(ZOOM_PERSP_PATH, 'none'),
+      -2.5,
+      -2,
+    ),
     2,
     2,
     'zoom-in',
@@ -87,10 +95,13 @@ export const VIEWER_CURSORS = {
 
   /** Zoom Out (đang thu lùi): nhấn màu xanh nửa mũi tên lùi về gần */
   zoomOut: svgCursor(
-    HOTSPOT_CORNER +
+    withCorner(
       outlinedPath(ZOOM_PERSP_PATH, FILL) +
-      `<path d="M13.5 14H20.5L21.3 18.1H24.9L17 25L9.1 18.1H12.7Z" fill="${ACTIVE_FILL}"/>` +
-      outlinedPath(ZOOM_PERSP_PATH, 'none'),
+        `<path d="M13.5 14H20.5L21.3 18.1H24.9L17 25L9.1 18.1H12.7Z" fill="${ACTIVE_FILL}"/>` +
+        outlinedPath(ZOOM_PERSP_PATH, 'none'),
+      -2.5,
+      -2,
+    ),
     2,
     2,
     'zoom-out',
@@ -98,12 +109,13 @@ export const VIEWER_CURSORS = {
 
   /** Measure (thước đo): tam giác mũi nhọn + thanh kích thước |———| + thước kẻ 4 vạch chia */
   measure: svgCursor(
-    HOTSPOT_CORNER +
+    withCorner(
       `<path d="M8 10V15.4M28 10V15.4M8 12.7H28" stroke="${FILL}" stroke-width="3.3" stroke-linecap="round"/>` +
-      `<path d="M8 10V15.4M28 10V15.4M8 12.7H28" stroke="${INK}" stroke-width="1.5" stroke-linecap="round"/>` +
-      `<rect x="8" y="18.2" width="20" height="7.8" rx="0.6" stroke="${FILL}" stroke-width="3.2" stroke-linejoin="round"/>` +
-      `<rect x="8" y="18.2" width="20" height="7.8" rx="0.6" fill="${FILL}" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>` +
-      `<path d="M12 18.5V21.8M16 18.5V21.8M20 18.5V21.8M24 18.5V21.8" stroke="${INK}" stroke-width="1.4" stroke-linecap="round"/>`,
+        `<path d="M8 10V15.4M28 10V15.4M8 12.7H28" stroke="${INK}" stroke-width="1.5" stroke-linecap="round"/>` +
+        `<rect x="8" y="18.2" width="20" height="7.8" rx="0.6" stroke="${FILL}" stroke-width="3.2" stroke-linejoin="round"/>` +
+        `<rect x="8" y="18.2" width="20" height="7.8" rx="0.6" fill="${FILL}" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>` +
+        `<path d="M12 18.5V21.8M16 18.5V21.8M20 18.5V21.8M24 18.5V21.8" stroke="${INK}" stroke-width="1.4" stroke-linecap="round"/>`,
+    ),
     2,
     2,
     'crosshair',
@@ -111,16 +123,17 @@ export const VIEWER_CURSORS = {
 
   /** 1st Person (đi bộ BimWalk): tam giác mũi nhọn + hình người bước đi nền trắng viền đen + mũi tên hướng nhìn */
   firstPerson: svgCursor(
-    HOTSPOT_CORNER +
+    withCorner(
       `<circle cx="16.5" cy="8.6" r="2.5" stroke="${FILL}" stroke-width="3"/>` +
-      `<circle cx="16.5" cy="8.6" r="2.5" fill="${FILL}" stroke="${INK}" stroke-width="1.4"/>` +
-      outlinedPath(
-        'M14.2 12.6H18.8L22.2 16.5L20.6 18L18.4 15.6L17.9 19.2L21.2 26.2L18.9 27.1L16.2 21.2L13.6 27.1L11.4 26.1L14.3 19.2L14.6 15.6L12.3 18.1L10.7 16.6Z',
-        FILL,
-        1.35,
-      ) +
-      `<path d="M24 12.5L27.5 15.5L24 18.5" stroke="${FILL}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>` +
-      `<path d="M24 12.5L27.5 15.5L24 18.5" stroke="${INK}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`,
+        `<circle cx="16.5" cy="8.6" r="2.5" fill="${FILL}" stroke="${INK}" stroke-width="1.4"/>` +
+        outlinedPath(
+          'M14.2 12.6H18.8L22.2 16.5L20.6 18L18.4 15.6L17.9 19.2L21.2 26.2L18.9 27.1L16.2 21.2L13.6 27.1L11.4 26.1L14.3 19.2L14.6 15.6L12.3 18.1L10.7 16.6Z',
+          FILL,
+          1.35,
+        ) +
+        `<path d="M24 12.5L27.5 15.5L24 18.5" stroke="${FILL}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<path d="M24 12.5L27.5 15.5L24 18.5" stroke="${INK}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`,
+    ),
     2,
     2,
     'grab',
@@ -138,10 +151,11 @@ export const VIEWER_CURSORS = {
 
   /** Section / Cutting (mặt cắt): tam giác mũi nhọn + khối hộp 3D bị tấm mặt phẳng cắt ngang */
   section: svgCursor(
-    HOTSPOT_CORNER +
+    withCorner(
       outlinedPath('M11 13.2L18.5 9.2L26 13.2V22.8L18.5 26.8L11 22.8Z', FILL, 1.4) +
-      `<path d="M11 13.2L18.5 17.2L26 13.2M18.5 17.2V26.8" stroke="${INK}" stroke-width="1.25" stroke-linejoin="round"/>` +
-      outlinedPath('M8.2 18L15.5 14.2L28.8 18L21.5 21.8Z', ACTIVE_FILL, 1.4),
+        `<path d="M11 13.2L18.5 17.2L26 13.2M18.5 17.2V26.8" stroke="${INK}" stroke-width="1.25" stroke-linejoin="round"/>` +
+        outlinedPath('M8.2 18L15.5 14.2L28.8 18L21.5 21.8Z', ACTIVE_FILL, 1.4),
+    ),
     2,
     2,
     'default',
@@ -176,8 +190,9 @@ export const VIEWER_CURSORS = {
 
   /** Explode (bung tách mô hình): tam giác mũi nhọn + 4 khối vuông nền trắng viền đen tách rời 4 góc */
   explode: svgCursor(
-    HOTSPOT_CORNER +
+    withCorner(
       outlinedPath('M9.5 9.5H16.2V16.2H9.5ZM20.3 9.5H27V16.2H20.3ZM9.5 20.3H16.2V27H9.5ZM20.3 20.3H27V27H20.3Z', FILL, 1.4),
+    ),
     2,
     2,
     'default',
@@ -185,10 +200,11 @@ export const VIEWER_CURSORS = {
 
   /** Shift + kéo khoanh vùng chọn: tam giác mũi nhọn + khung chữ nhật nét đứt kèm 4 chốt góc trắng */
   boxSelect: svgCursor(
-    HOTSPOT_CORNER +
+    withCorner(
       `<rect x="10" y="10" width="18" height="16" stroke="${FILL}" stroke-width="3.2"/>` +
-      `<rect x="10" y="10" width="18" height="16" fill="rgba(255,255,255,0.12)" stroke="${INK}" stroke-width="1.45" stroke-dasharray="3.2 2.2"/>` +
-      outlinedPath('M8.5 8.5H11.8V11.8H8.5ZM26.2 8.5H29.5V11.8H26.2ZM8.5 24.2H11.8V27.5H8.5ZM26.2 24.2H29.5V27.5H26.2Z', FILL, 1.25),
+        `<rect x="10" y="10" width="18" height="16" fill="rgba(255,255,255,0.12)" stroke="${INK}" stroke-width="1.45" stroke-dasharray="3.2 2.2"/>` +
+        outlinedPath('M8.5 8.5H11.8V11.8H8.5ZM26.2 8.5H29.5V11.8H26.2ZM8.5 24.2H11.8V27.5H8.5ZM26.2 24.2H29.5V27.5H26.2Z', FILL, 1.25),
+    ),
     2,
     2,
     'crosshair',
@@ -196,9 +212,10 @@ export const VIEWER_CURSORS = {
 
   /** Markup mặc định: tam giác mũi nhọn + cây bút vẽ nền trắng viền đen */
   markup: svgCursor(
-    HOTSPOT_CORNER +
+    withCorner(
       outlinedPath('M9.5 26.5L11.2 20.6L21.8 10L26 14.2L15.4 24.8Z', FILL, 1.4) +
-      `<path d="M11.2 20.6L15.4 24.8M19.5 12.3L23.7 16.5" stroke="${INK}" stroke-width="1.3"/>`,
+        `<path d="M11.2 20.6L15.4 24.8M19.5 12.3L23.7 16.5" stroke="${INK}" stroke-width="1.3"/>`,
+    ),
     2,
     2,
     'crosshair',
@@ -230,55 +247,61 @@ export function getMarkupCursor(tool: MarkupTool, strokeColor = ACCENT): string 
 
   if (tool === 'select') {
     res = svgCursor(
-      HOTSPOT_CORNER +
+      withCorner(
         `<rect x="9.5" y="10" width="17.5" height="15.5" stroke="${FILL}" stroke-width="3.2"/>` +
-        `<rect x="9.5" y="10" width="17.5" height="15.5" stroke="${INK}" stroke-width="1.45" stroke-dasharray="3.2 2.2"/>`,
+          `<rect x="9.5" y="10" width="17.5" height="15.5" stroke="${INK}" stroke-width="1.45" stroke-dasharray="3.2 2.2"/>`,
+      ),
       2,
       2,
       'default',
     );
   } else if (tool === 'pen') {
     res = svgCursor(
-      HOTSPOT_CORNER +
+      withCorner(
         outlinedPath('M9.5 26.5L11.3 20.4L22 9.7L26.3 14L15.6 24.7Z', FILL, 1.4) +
-        `<path d="M9.5 26.5L11.3 20.4L15.6 24.7Z" fill="${col}" stroke="${INK}" stroke-width="1.35" stroke-linejoin="round"/>` +
-        `<path d="M19.7 12L24 16.3L26.3 14L22 9.7Z" fill="${col}" stroke="${INK}" stroke-width="1.35" stroke-linejoin="round"/>`,
+          `<path d="M9.5 26.5L11.3 20.4L15.6 24.7Z" fill="${col}" stroke="${INK}" stroke-width="1.35" stroke-linejoin="round"/>` +
+          `<path d="M19.7 12L24 16.3L26.3 14L22 9.7Z" fill="${col}" stroke="${INK}" stroke-width="1.35" stroke-linejoin="round"/>`,
+      ),
       2,
       2,
       'crosshair',
     );
   } else if (tool === 'text') {
     res = svgCursor(
-      HOTSPOT_CORNER +
+      withCorner(
         outlinedPath('M10 9.5H26.5V14H24V12.3H19.7V23.7H22V26.2H14.5V23.7H16.8V12.3H12.5V14H10Z', FILL, 1.4),
+      ),
       2,
       2,
       'text',
     );
   } else if (tool === 'arrow') {
     res = svgCursor(
-      HOTSPOT_CORNER +
+      withCorner(
         outlinedPath('M26.5 9.5L26.5 19.2L23.7 16.4L13.4 26.7L10.6 23.9L20.9 13.6L18.1 10.8Z', FILL, 1.4),
+      ),
       2,
       2,
       'crosshair',
     );
   } else if (tool === 'rect') {
     res = svgCursor(
-      HOTSPOT_CORNER +
+      withCorner(
         outlinedPath('M9.5 11H27.5V26H9.5ZM12.5 14V23H24.5V14Z', FILL, 1.35),
+      ),
       2,
       2,
       'crosshair',
     );
   } else if (tool === 'ellipse') {
     res = svgCursor(
-      HOTSPOT_CORNER +
+      withCorner(
         outlinedPath(
           'M18.5 10.5A9.2 7.8 0 1 1 18.49 10.5ZM18.5 13.4A6.2 4.9 0 1 0 18.51 13.4Z',
           FILL,
           1.35,
         ),
+      ),
       2,
       2,
       'crosshair',
@@ -286,12 +309,13 @@ export function getMarkupCursor(tool: MarkupTool, strokeColor = ACCENT): string 
   } else {
     // 'cloud' | 'image'
     res = svgCursor(
-      HOTSPOT_CORNER +
+      withCorner(
         outlinedPath(
           'M12.5 25.2A3.6 3.6 0 0 1 11.8 18.1A5 5 0 0 1 21.4 15.8A4.1 4.1 0 0 1 23.2 25.2Z',
           FILL,
           1.4,
         ),
+      ),
       2,
       2,
       'crosshair',
