@@ -244,10 +244,21 @@ export function scanCircles(raw: Uint8Array): Shell[] {
       raw[o + 5] !== 0x0c || raw[o + 6] || raw[o + 7] || raw[o + 8] || raw[o + 9])) continue;
     const c = attr || attr2 || attr3 ? o + 5 : o + 10, cx = f64(c), cy = f64(c + 8), cz = f64(c + 16), r = f64(c + 24);
     if (![cx, cy, cz, r].every(Number.isFinite) || !(r > 1e-4 && r < 1e3) || Math.abs(cx) > 1e5 || Math.abs(cy) > 1e5 || Math.abs(cz) > 1e5) continue;
+    let ux = 1, uy = 0, uz = 0, vx = 0, vy = 1, vz = 0;
+    if (!attr && !attr2 && !attr3 && c + 58 <= L && raw[c + 32] === 1 && !raw[c + 33]) {
+      const nx = f64(c + 34), ny = f64(c + 42), nz = f64(c + 50);
+      if ([nx, ny, nz].every(Number.isFinite) && Math.abs(Math.hypot(nx, ny, nz) - 1) < 1e-4 && Math.abs(nz) < 0.999) {
+        // Vòng tròn mặt đứng/mặt cắt (P301: N = (1, 0, 0)): dựng trên mặt phẳng vuông góc N thay vì ép mặt phẳng XY
+        const ax = Math.abs(nz) < 0.9 ? 0 : 1, az = Math.abs(nz) < 0.9 ? 1 : 0;
+        const tx = -az * ny, ty = az * nx - ax * nz, tz = ax * ny, tl = Math.hypot(tx, ty, tz) || 1;
+        ux = tx / tl; uy = ty / tl; uz = tz / tl;
+        vx = ny * uz - nz * uy; vy = nz * ux - nx * uz; vz = nx * uy - ny * ux;
+      }
+    }
     const v = new Float64Array((SEG + 1) * 3);
     for (let i = 0; i <= SEG; i++) {
-      const t = (i / SEG) * 2 * Math.PI;
-      v[i * 3] = cx + r * Math.cos(t); v[i * 3 + 1] = cy + r * Math.sin(t); v[i * 3 + 2] = cz;
+      const t = (i / SEG) * 2 * Math.PI, cs = Math.cos(t), sn = Math.sin(t);
+      v[i * 3] = cx + r * (cs * ux + sn * vx); v[i * 3 + 1] = cy + r * (cs * uy + sn * vy); v[i * 3 + 2] = cz + r * (cs * uz + sn * vz);
     }
     out.push({ off: c, end: c + 32, verts: v, faces: new Int32Array(0), faceColors: null, line: true, circle: { c: [cx, cy, cz], r }, recOnly: attr2 || attr3 || undefined });
     o = c + 31;

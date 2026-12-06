@@ -1134,9 +1134,9 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
       const symbol = !view.plan && (tagHandles.has(ins.handle ?? '') || ins.parts.some(p => p.shells.some(q => q.circle && q.circle.r < 0.05)));
       const extMax = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
       if (extMax >= 0.5 && !symbol) annot = false;
-      // mặt bằng: instance CHỈ có đường/cung (không chữ/vòng tròn) cạnh local 0.06–0.5 ft là ký hiệu cỡ MÔ HÌNH (đầu dây điện: vòng 33 điểm r 0.28, hình thoi 0.1 ft…), không phải chú thích cỡ giấy
-      // (chú thích giấy thật < 0.03–0.06 ft) → chiếu theo tỉ lệ s, nếu giữ 1:1 giấy sẽ phình 100× thành cung/hình thoi lớn (E201)
-      else if (view.plan && extMax >= 0.06 && !(globalThis as any).__noSz && !ins.parts.some(p => p.shells.some(q => !q.line || q.text || (q.circle && q.circle.r < 0.05)))) annot = false;
+      // mặt bằng: instance CHỈ có đường/cung (không chữ/vòng tròn nhỏ) cạnh local >= 0.025 ft là ký hiệu/phụ kiện cỡ MÔ HÌNH (đầu dây điện 0.1–0.28, cút/van ống 0.039–0.052 ft), không phải chú thích cỡ giấy
+      // (vạch đầu dây kích thước / mũi tên giấy thật < 0.025 ft) → chiếu theo tỉ lệ s, nếu giữ 1:1 giấy sẽ phình 96–100× (E201, P402)
+      else if (view.plan && extMax >= 0.025 && !(globalThis as any).__noSz && !ins.parts.some(p => p.shells.some(q => !q.line || q.text || (q.circle && q.circle.r < 0.05)))) annot = false;
     }
     const isPaperSized = (sh: Shell) => annot && isPaperSizedShell(sh);
     const id = idOf[ii];
@@ -1289,7 +1289,7 @@ export function buildMeshData(model: VsfxModel, { debugColors, glass: glassOn, n
             // Với view đọc từ bản ghi (vd bản vẽ Plumbing/MEP chỉ có thiết bị ở một góc tầng), vùng hợp lệ mở rộng theo khung nhìn viewport trên mô hình.
             let bx0 = planBounds[0] - 40, by0 = planBounds[1] - 40, bx1 = planBounds[2] + 40, by1 = planBounds[3] + 40;
             if (view.fromRecords) {
-              const cc = view.crop;
+              const cc = view.annCrop ?? view.crop;
               const corners = [[cc[0], cc[1]], [cc[2], cc[1]], [cc[2], cc[3]], [cc[0], cc[3]]];
               for (const [cxp, cyp] of corners) {
                 const dx = (cxp - view.a) / view.s, dy = (cyp - view.b) / view.s;
