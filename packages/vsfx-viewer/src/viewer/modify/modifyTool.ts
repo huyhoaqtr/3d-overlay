@@ -235,45 +235,24 @@ export function createModifyTool(
       pivot.quaternion.copy(item.group.quaternion);
       pivot.scale.copy(item.group.scale);
     } else {
-      const box = new THREE.Box3();
+      const localBox = new THREE.Box3();
       const tmp = new THREE.Box3();
       c.world.updateMatrixWorld(true);
+      const invWorld = c.world.matrixWorld.clone().invert();
       for (const uid of selectedUids) {
         const it = items.get(uid);
         if (!it) continue;
-        tmp.setFromObject(it.group);
-        box.union(tmp);
+        tmp.setFromObject(it.group).applyMatrix4(invWorld);
+        localBox.union(tmp);
       }
       for (const l of c.layers.values()) {
         const lb = l.selection.getSelectionBox();
         if (!lb) continue;
         const s = l.holder.scale.x;
-        tmp.min.copy(lb.min).multiplyScalar(s);
-        tmp.max.copy(lb.max).multiplyScalar(s);
-        box.union(tmp);
+        localBox.expandByPoint(lb.min.clone().multiplyScalar(s));
+        localBox.expandByPoint(lb.max.clone().multiplyScalar(s));
       }
-      if (!box.isEmpty()) {
-        const centerWorld = box.getCenter(new THREE.Vector3());
-        c.world.worldToLocal(centerWorld);
-        // If only SceneModel items were added, tmp was already in c.world local space; recompute cleanly:
-        const localBox = new THREE.Box3();
-        for (const uid of selectedUids) {
-          const it = items.get(uid);
-          if (!it) continue;
-          const b = new THREE.Box3().setFromObject(it.group);
-          b.min.sub(c.world.position);
-          b.max.sub(c.world.position);
-          localBox.union(b);
-        }
-        for (const l of c.layers.values()) {
-          const lb = l.selection.getSelectionBox();
-          if (!lb) continue;
-          const s = l.holder.scale.x;
-          localBox.expandByPoint(lb.min.clone().multiplyScalar(s));
-          localBox.expandByPoint(lb.max.clone().multiplyScalar(s));
-        }
-        if (!localBox.isEmpty()) localBox.getCenter(pivot.position);
-      }
+      if (!localBox.isEmpty()) localBox.getCenter(pivot.position);
       pivot.rotation.set(0, 0, 0);
       pivot.scale.set(1, 1, 1);
     }

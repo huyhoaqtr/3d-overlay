@@ -327,6 +327,187 @@ function createScaledProductDefinitionShape(
   return newPdsId;
 }
 
+function collectRefs(arg: any, out: number[]) {
+  if (Array.isArray(arg)) {
+    for (let i = 0; i < arg.length; i++) collectRefs(arg[i], out);
+  } else if (arg && typeof arg === 'object' && arg.type === 5 && typeof arg.value === 'number') {
+    out.push(arg.value);
+  }
+}
+
+function cleanRelationshipsForDeleted(
+  api: WebIFC.IfcAPI,
+  modelID: number,
+  deletedIds: Set<number>,
+): void {
+  const relIds = api.GetLineIDsWithType(modelID, WebIFC.IFCRELATIONSHIP, true);
+  for (let i = 0; i < relIds.size(); i++) {
+    const rid = relIds.get(i);
+    if (deletedIds.has(rid)) continue;
+    const raw = api.GetRawLineData(modelID, rid);
+    if (!raw?.arguments) continue;
+    let changed = false;
+    let dropRel = false;
+    for (let a = 0; a < raw.arguments.length; a++) {
+      const arg = raw.arguments[a];
+      if (Array.isArray(arg)) {
+        const filtered = arg.filter((r: any) => !(r && typeof r === 'object' && r.type === 5 && deletedIds.has(r.value)));
+        if (filtered.length !== arg.length) {
+          changed = true;
+          raw.arguments[a] = filtered;
+          if (filtered.length === 0) { dropRel = true; break; }
+        }
+      } else if (a >= 4 && arg && typeof arg === 'object' && arg.type === 5 && deletedIds.has(arg.value)) {
+        dropRel = true;
+        break;
+      }
+    }
+    if (dropRel) {
+      deletedIds.add(rid);
+      api.DeleteLine(modelID, rid);
+    } else if (changed) {
+      raw.arguments = raw.arguments.map(sanitizeRawArg);
+      api.WriteRawLineData(modelID, raw);
+    }
+  }
+}
+
+/**
+ * Dọn các quan hệ trỏ tới `deletedIds`, các `IfcTypeObject` không còn được dùng,
+ * và xóa dây chuyền toàn bộ thực thể mồ côi (hình học, placement, thuộc tính...)
+ * không còn được thực thể sống nào tham chiếu.
+ */
+function pruneDeletedAndOrphans(
+  api: WebIFC.IfcAPI,
+  modelID: number,
+  deletedIds: Set<number>,
+): void {
+  // 1. Dọn tham chiếu trong các IfcRelationship tới những object đã xóa; xóa quan hệ rỗng / mất đầu nối 1-1
+  cleanRelationshipsForDeleted(api, modelID, deletedIds);
+
+  // 2. Xóa các IfcTypeObject không còn được IfcRelDefinesByType nào dùng (tránh giữ lại RepresentationMap/Brep của type đã xóa hết instance)
+  const usedTypes = new Set<number>();
+  const relTypeIds = api.GetLineIDsWithType(modelID, WebIFC.IFCRELDEFINESBYTYPE, true);
+  for (let i = 0; i < relTypeIds.size(); i++) {
+    const rid = relTypeIds.get(i);
+    if (deletedIds.has(rid)) continue;
+    const raw = api.GetRawLineData(modelID, rid);
+    const tid = raw?.arguments?.[5]?.value as number | undefined;
+    if (tid) usedTypes.add(tid);
+  }
+  const allTypes = api.GetLineIDsWithType(modelID, WebIFC.IFCTYPEOBJECT, true);
+  let droppedTypes = 0;
+  for (let i = 0; i < allTypes.size(); i++) {
+    const tid = allTypes.get(i);
+    if (!deletedIds.has(tid) && !usedTypes.has(tid)) {
+      deletedIds.add(tid);
+      api.DeleteLine(modelID, tid);
+      droppedTypes++;
+    }
+  }
+  if (droppedTypes > 0) cleanRelationshipsForDeleted(api, modelID, deletedIds);
+
+  // 3. Tập thực thể gốc không bao giờ xóa theo cascade (trừ khi đã nằm trong deletedIds)
+  const protectedIds = new Set<number>();
+  const protectedTypes = [
+    WebIFC.IFCPROJECT,
+    WebIFC.IFCPRODUCT,
+    WebIFC.IFCRELATIONSHIP,
+    WebIFC.IFCREPRESENTATIONCONTEXT,
+    WebIFC.IFCUNITASSIGNMENT,
+    WebIFC.IFCOWNERHISTORY,
+    WebIFC.IFCMATERIAL,
+    WebIFC.IFCSTYLEDITEM,
+    WebIFC.IFCPRESENTATIONLAYERASSIGNMENT,
+  ];
+  for (const t of protectedTypes) {
+    const ids = api.GetLineIDsWithType(modelID, t, true);
+    for (let i = 0; i < ids.size(); i++) {
+      const id = ids.get(i);
+      if (!deletedIds.has(id)) protectedIds.add(id);
+    }
+  }
+
+  // 4. Đếm bậc vào (refCount) và danh sách con (refsOut) của các dòng còn sống
+  const allIds = api.GetAllLines(modelID);
+  const aliveIds: number[] = [];
+  const refsOut = new Map<number, number[]>();
+  const refCount = new Map<number, number>();
+  const styledByItem = new Map<number, number[]>();
+  for (let i = 0; i < allIds.size(); i++) {
+    const id = allIds.get(i);
+    if (deletedIds.has(id)) continue;
+    const raw = api.GetRawLineData(modelID, id);
+    if (!raw?.arguments) continue;
+    aliveIds.push(id);
+    const refs: number[] = [];
+    if (raw.type === WebIFC.IFCSTYLEDITEM) {
+      // IfcStyledItem trỏ ngược tới Item: chỉ sống khi Item còn sống, không được giữ Item sống
+      const itemRef = raw.arguments[0]?.type === 5 ? (raw.arguments[0].value as number) : null;
+      if (itemRef) {
+        const arr = styledByItem.get(itemRef);
+        if (arr) arr.push(id); else styledByItem.set(itemRef, [id]);
+      }
+      for (let a = 1; a < raw.arguments.length; a++) collectRefs(raw.arguments[a], refs);
+    } else if (raw.type === WebIFC.IFCPRESENTATIONLAYERASSIGNMENT) {
+      // AssignedItems (arg[2]) không giữ ShapeRepresentation của object đã xóa
+      for (let a = 0; a < raw.arguments.length; a++) if (a !== 2) collectRefs(raw.arguments[a], refs);
+    } else {
+      for (let a = 0; a < raw.arguments.length; a++) collectRefs(raw.arguments[a], refs);
+    }
+    if (refs.length) {
+      refsOut.set(id, refs);
+      for (let r = 0; r < refs.length; r++) {
+        const tgt = refs[r];
+        refCount.set(tgt, (refCount.get(tgt) ?? 0) + 1);
+      }
+    }
+  }
+
+  // 5. Cascade xóa mọi thực thể không nằm trong protectedIds có refCount === 0
+  const queue: number[] = [];
+  for (const id of aliveIds) {
+    if (!protectedIds.has(id) && (refCount.get(id) ?? 0) === 0) queue.push(id);
+  }
+  while (queue.length) {
+    const id = queue.pop()!;
+    if (deletedIds.has(id)) continue;
+    deletedIds.add(id);
+    api.DeleteLine(modelID, id);
+    for (const sid of styledByItem.get(id) ?? []) {
+      protectedIds.delete(sid);
+      queue.push(sid);
+    }
+    const children = refsOut.get(id);
+    if (!children) continue;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (deletedIds.has(child) || protectedIds.has(child)) continue;
+      const next = (refCount.get(child) ?? 0) - 1;
+      refCount.set(child, next);
+      if (next <= 0) queue.push(child);
+    }
+  }
+
+  // 6. Dọn AssignedItems trong IfcPresentationLayerAssignment trỏ tới các item đã bị xóa
+  const layerIds = api.GetLineIDsWithType(modelID, WebIFC.IFCPRESENTATIONLAYERASSIGNMENT, true);
+  for (let i = 0; i < layerIds.size(); i++) {
+    const lid = layerIds.get(i);
+    if (deletedIds.has(lid)) continue;
+    const raw = api.GetRawLineData(modelID, lid);
+    if (!raw?.arguments || !Array.isArray(raw.arguments[2])) continue;
+    const filtered = raw.arguments[2].filter((r: any) => !(r && typeof r === 'object' && r.type === 5 && deletedIds.has(r.value)));
+    if (filtered.length === 0) {
+      deletedIds.add(lid);
+      api.DeleteLine(modelID, lid);
+    } else if (filtered.length !== raw.arguments[2].length) {
+      raw.arguments[2] = filtered;
+      raw.arguments = raw.arguments.map(sanitizeRawArg);
+      api.WriteRawLineData(modelID, raw);
+    }
+  }
+}
+
 export interface SaveIfcResult {
   data: Uint8Array;
   applied: number;
@@ -369,16 +550,26 @@ export async function applyModifyChangesToIfc(
 
     // Lập bảng expressID -> các quan hệ chứa nó (để duplicate/delete)
     stage = 'indexRels';
-    const relSpatialMap = new Map<number, number[]>();
-    const relSpatialIds = api.GetLineIDsWithType(modelID, WebIFC.IFCRELCONTAINEDINSPATIALSTRUCTURE);
-    for (let i = 0; i < relSpatialIds.size(); i++) {
-      const rid = relSpatialIds.get(i);
-      const rel = api.GetLine(modelID, rid);
-      for (const ref of rel?.RelatedElements ?? []) {
-        const eid = ref?.value;
-        if (!eid) continue;
-        const arr = relSpatialMap.get(eid);
-        if (arr) arr.push(rid); else relSpatialMap.set(eid, [rid]);
+    const relArg4Map = new Map<number, number[]>();
+    for (const relType of [
+      WebIFC.IFCRELCONTAINEDINSPATIALSTRUCTURE,
+      WebIFC.IFCRELDEFINESBYPROPERTIES,
+      WebIFC.IFCRELDEFINESBYTYPE,
+      WebIFC.IFCRELASSOCIATESMATERIAL,
+      WebIFC.IFCRELASSIGNSTOGROUP,
+    ]) {
+      const relIds = api.GetLineIDsWithType(modelID, relType);
+      for (let i = 0; i < relIds.size(); i++) {
+        const rid = relIds.get(i);
+        const raw = api.GetRawLineData(modelID, rid);
+        const list = raw?.arguments?.[4];
+        if (!Array.isArray(list)) continue;
+        for (const ref of list) {
+          const eid = ref?.value;
+          if (!eid) continue;
+          const arr = relArg4Map.get(eid);
+          if (arr) arr.push(rid); else relArg4Map.set(eid, [rid]);
+        }
       }
     }
     const relAggMap = new Map<number, number[]>();
@@ -392,6 +583,18 @@ export async function applyModifyChangesToIfc(
         const arr = relAggMap.get(eid);
         if (arr) arr.push(rid); else relAggMap.set(eid, [rid]);
       }
+    }
+    const relVoidsMap = new Map<number, { relId: number; openingId: number }[]>();
+    const relVoidsIds = api.GetLineIDsWithType(modelID, WebIFC.IFCRELVOIDSELEMENT);
+    for (let i = 0; i < relVoidsIds.size(); i++) {
+      const rid = relVoidsIds.get(i);
+      const rel = api.GetLine(modelID, rid);
+      const hostId = rel?.RelatingBuildingElement?.value as number | undefined;
+      const openId = rel?.RelatedOpeningElement?.value as number | undefined;
+      if (!hostId || !openId) continue;
+      const arr = relVoidsMap.get(hostId);
+      if (arr) arr.push({ relId: rid, openingId: openId });
+      else relVoidsMap.set(hostId, [{ relId: rid, openingId: openId }]);
     }
 
     // Khớp trực tiếp theo expressID (#78008) hoặc GlobalId ngay trong web-ifc (không gọi API ODA)
@@ -423,6 +626,7 @@ export async function applyModifyChangesToIfc(
     const allocId = () => nextId++;
     let applied = 0;
     let skipped = 0;
+    const deletedIds = new Set<number>();
 
     // Snapshot thông tin gốc trước khi sửa, đồng thời chạy duplicate -> transform -> delete
     // để bản gốc bị Move/Rotate/Scale/Delete không làm sai lệch bản Duplicate.
@@ -517,6 +721,60 @@ export async function applyModifyChangesToIfc(
           if (newPdsIdToAssign !== null) prodRaw.arguments[6] = { type: 5, value: newPdsIdToAssign };
           api.WriteRawLineData(modelID, prodRaw);
         }
+        // Cập nhật placement cho các lỗ đục (IfcOpeningElement) gắn với đối tượng nếu placement của đối tượng đã đổi ID
+        if (newLpIdToAssign !== null) {
+          for (const { openingId } of relVoidsMap.get(expressID) ?? []) {
+            const openProd = api.GetLine(modelID, openingId);
+            const openLpId = openProd?.ObjectPlacement?.value as number | undefined;
+            if (!openLpId) continue;
+            const openLp = api.GetLine(modelID, openLpId);
+            const openRelTo = openLp?.PlacementRelTo?.value as number | undefined;
+            if (openRelTo === oldPlacementId) {
+              if ((placementRefCount.get(openLpId) ?? 0) <= 1) {
+                const openLpRaw = api.GetRawLineData(modelID, openLpId);
+                openLpRaw.arguments[0] = { type: 5, value: newLpIdToAssign };
+                api.WriteRawLineData(modelID, openLpRaw);
+              } else {
+                const newOpenLpId = allocId();
+                api.WriteRawLineData(modelID, {
+                  ID: newOpenLpId,
+                  type: WebIFC.IFCLOCALPLACEMENT,
+                  arguments: [
+                    { type: 5, value: newLpIdToAssign },
+                    openLp?.RelativePlacement?.value ? { type: 5, value: openLp.RelativePlacement.value } : null,
+                  ],
+                });
+                const openRaw = api.GetRawLineData(modelID, openingId);
+                openRaw.arguments = openRaw.arguments.map(sanitizeRawArg);
+                openRaw.arguments[5] = { type: 5, value: newOpenLpId };
+                api.WriteRawLineData(modelID, openRaw);
+              }
+            } else {
+              const mOpenWorldOld = getLocalPlacementWorldMatrix(api, modelID, openLpId);
+              const mOpenParent = openRelTo ? getLocalPlacementWorldMatrix(api, modelID, openRelTo) : new THREE.Matrix4();
+              const mOpenRelNew = mOpenParent.clone().invert().multiply(mDelta.clone().multiply(mOpenWorldOld));
+              const newOpenP3dId = createAxis2Placement3DFromMatrix(api, modelID, mOpenRelNew, allocId);
+              if ((placementRefCount.get(openLpId) ?? 0) <= 1) {
+                api.WriteRawLineData(modelID, {
+                  ID: openLpId,
+                  type: WebIFC.IFCLOCALPLACEMENT,
+                  arguments: [openRelTo ? { type: 5, value: openRelTo } : null, { type: 5, value: newOpenP3dId }],
+                });
+              } else {
+                const newOpenLpId = allocId();
+                api.WriteRawLineData(modelID, {
+                  ID: newOpenLpId,
+                  type: WebIFC.IFCLOCALPLACEMENT,
+                  arguments: [openRelTo ? { type: 5, value: openRelTo } : null, { type: 5, value: newOpenP3dId }],
+                });
+                const openRaw = api.GetRawLineData(modelID, openingId);
+                openRaw.arguments = openRaw.arguments.map(sanitizeRawArg);
+                openRaw.arguments[5] = { type: 5, value: newOpenLpId };
+                api.WriteRawLineData(modelID, openRaw);
+              }
+            }
+          }
+        }
         applied++;
       } else if (ch.kind === 'duplicate' && ch.matrix) {
         const mDelta = threeMatrixToIfc(ch.matrix, metersToIfc);
@@ -556,8 +814,7 @@ export async function applyModifyChangesToIfc(
         if (newPdsIdToAssign !== null) cloneArgs[6] = { type: 5, value: newPdsIdToAssign };
         api.WriteRawLineData(modelID, { ID: cloneId, type: prodRaw.type, arguments: cloneArgs });
 
-        const spatialRels = relSpatialMap.get(expressID) ?? [];
-        for (const rid of spatialRels) {
+        for (const rid of relArg4Map.get(expressID) ?? []) {
           const relRaw = api.GetRawLineData(modelID, rid);
           if (relRaw && Array.isArray(relRaw.arguments[4])) {
             relRaw.arguments[4].push({ type: 5, value: cloneId });
@@ -572,27 +829,66 @@ export async function applyModifyChangesToIfc(
             api.WriteRawLineData(modelID, relRaw);
           }
         }
+        for (const { relId, openingId } of relVoidsMap.get(expressID) ?? []) {
+          const openRaw = api.GetRawLineData(modelID, openingId);
+          if (!openRaw) continue;
+          const cloneOpenId = allocId();
+          const cloneOpenArgs = openRaw.arguments.map(sanitizeRawArg);
+          cloneOpenArgs[0] = new WebIFC.IFC4.IfcGloballyUniqueId(generateIfcGuid());
+          const openLpId = openRaw.arguments[5]?.value as number | undefined;
+          if (openLpId) {
+            const openLp = api.GetLine(modelID, openLpId);
+            const openRelTo = openLp?.PlacementRelTo?.value as number | undefined;
+            const newOpenLpId = allocId();
+            if (openRelTo === snap.oldPlacementId) {
+              api.WriteRawLineData(modelID, {
+                ID: newOpenLpId,
+                type: WebIFC.IFCLOCALPLACEMENT,
+                arguments: [
+                  { type: 5, value: newLpId },
+                  openLp?.RelativePlacement?.value ? { type: 5, value: openLp.RelativePlacement.value } : null,
+                ],
+              });
+            } else {
+              const mOpenWorldOld = getLocalPlacementWorldMatrix(api, modelID, openLpId);
+              const mOpenParent = openRelTo ? getLocalPlacementWorldMatrix(api, modelID, openRelTo) : new THREE.Matrix4();
+              const mOpenRelNew = mOpenParent.clone().invert().multiply(mDelta.clone().multiply(mOpenWorldOld));
+              const newOpenP3dId = createAxis2Placement3DFromMatrix(api, modelID, mOpenRelNew, allocId);
+              api.WriteRawLineData(modelID, {
+                ID: newOpenLpId,
+                type: WebIFC.IFCLOCALPLACEMENT,
+                arguments: [openRelTo ? { type: 5, value: openRelTo } : null, { type: 5, value: newOpenP3dId }],
+              });
+            }
+            cloneOpenArgs[5] = { type: 5, value: newOpenLpId };
+          }
+          api.WriteRawLineData(modelID, { ID: cloneOpenId, type: openRaw.type, arguments: cloneOpenArgs });
+          const relRaw = api.GetRawLineData(modelID, relId);
+          const cloneRelId = allocId();
+          const cloneRelArgs = relRaw.arguments.map(sanitizeRawArg);
+          cloneRelArgs[0] = new WebIFC.IFC4.IfcGloballyUniqueId(generateIfcGuid());
+          cloneRelArgs[4] = { type: 5, value: cloneId };
+          cloneRelArgs[5] = { type: 5, value: cloneOpenId };
+          api.WriteRawLineData(modelID, { ID: cloneRelId, type: relRaw.type, arguments: cloneRelArgs });
+        }
         applied++;
       } else if (ch.kind === 'delete') {
-        const spatialRels = relSpatialMap.get(expressID) ?? [];
-        for (const rid of spatialRels) {
-          const relRaw = api.GetRawLineData(modelID, rid);
-          if (relRaw && Array.isArray(relRaw.arguments[4])) {
-            relRaw.arguments[4] = relRaw.arguments[4].filter((r: any) => r?.value !== expressID);
-            api.WriteRawLineData(modelID, relRaw);
-          }
+        // Các quan hệ arg[4]/arg[5] sẽ được pruneDeletedAndOrphans dọn đồng loạt sau vòng lặp
+        for (const { relId, openingId } of relVoidsMap.get(expressID) ?? []) {
+          deletedIds.add(relId);
+          deletedIds.add(openingId);
+          api.DeleteLine(modelID, relId);
+          api.DeleteLine(modelID, openingId);
         }
-        const aggRels = relAggMap.get(expressID) ?? [];
-        for (const rid of aggRels) {
-          const relRaw = api.GetRawLineData(modelID, rid);
-          if (relRaw && Array.isArray(relRaw.arguments[5])) {
-            relRaw.arguments[5] = relRaw.arguments[5].filter((r: any) => r?.value !== expressID);
-            api.WriteRawLineData(modelID, relRaw);
-          }
-        }
+        deletedIds.add(expressID);
         api.DeleteLine(modelID, expressID);
         applied++;
       }
+    }
+
+    if (deletedIds.size > 0) {
+      stage = 'pruneOrphans';
+      pruneDeletedAndOrphans(api, modelID, deletedIds);
     }
 
     stage = 'saveModel';
