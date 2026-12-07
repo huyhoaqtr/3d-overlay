@@ -138,6 +138,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
       performance?.frontToBackSort,
       performance?.instancedLod,
       performance?.instancedLodPx,
+      performance?.occlusionCulling,
     ]);
   useEffect(() => { viewer?.setExplode(explode); }, [viewer, explode]);
   useEffect(() => { viewer?.setSectionType(sectionType); }, [viewer, sectionType]);

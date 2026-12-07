@@ -124,6 +124,10 @@ export interface Batch {
   lastSeen?: number;
   /** số mesh nắp mặt cắt đang dùng CHUNG buffer position của batch (sectionCaps): > 0 thì paging GPU không giải phóng batch */
   capPins?: number;
+  /** WebGL2 occlusion query state */
+  occQuery?: WebGLQuery | null;
+  occPending?: boolean;
+  occluded?: boolean;
 }
 
 function decodeInto(q: Int16Array, box: number[], start: number, count: number, out: Float32Array, outOff: number) {
@@ -650,6 +654,10 @@ export class SceneModel {
   private hideEdgesOnInteract = false;
   private instancedLodOn = false;
   private lodCheckedAt = 0;
+  private occlusionOn = false;
+  private occGl: WebGL2RenderingContext | null = null;
+  private occScene: THREE.Scene | null = null;
+  private occMesh: THREE.Mesh | null = null;
   private progressiveRestoring = false;
   private adaptiveBudget = 8_000_000;
   /** chunk chi tiết đang tạm ẩn (chỉ trong lúc điều hướng) */
@@ -916,7 +924,7 @@ export class SceneModel {
     const drop = (this.interacting || this.progressiveRestoring) ? this.droppedDetail : null;
     const showEdges = this.edgesOn && !(this.interacting && this.hideEdgesOnInteract);
     for (const b of this.batches) {
-      const off = !!drop?.has(b) || b.resident === false;   // chưa tải lại lên GPU (paging) thì chưa vẽ
+      const off = !!drop?.has(b) || b.resident === false || (this.occlusionOn && !!b.occluded);   // chưa tải lại lên GPU hoặc bị che khuất 100% -> chưa vẽ
       if (b.kind === 'wire') { b.lines.visible = !off && !b.linesEmpty; continue; }   // đường dữ liệu (kiểu 05) không phải cạnh
       b.mesh.visible = !off && !b.meshEmpty;
       b.lines.visible = showEdges && !off && !b.linesEmpty;
@@ -1011,6 +1019,96 @@ export class SceneModel {
       }
     }
     if (changed) this.applyVisibility();
+  }
+
+  /** Đọc kết quả WebGL2 Occlusion Query của frame trước; trả `true` nếu có batch đổi trạng thái ẩn/hiện. */
+  updateOcclusion(renderer: THREE.WebGLRenderer, enabled: boolean): boolean {
+    const gl = renderer.getContext();
+    const isGl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    if (!enabled || !isGl2) {
+      if (!this.occlusionOn) return false;
+      this.occlusionOn = false;
+      const qGl = this.occGl;
+      for (const b of this.batches) {
+        b.occluded = false;
+        b.occPending = false;
+        if (b.occQuery && qGl) { qGl.deleteQuery(b.occQuery); b.occQuery = null; }
+      }
+      this.applyVisibility();
+      return false;
+    }
+    this.occlusionOn = true;
+    this.occGl = gl;
+    let changed = false;
+    for (const b of this.batches) {
+      if (!b.occPending || !b.occQuery) continue;
+      if (!gl.getQueryParameter(b.occQuery, gl.QUERY_RESULT_AVAILABLE)) continue;
+      const visible = Number(gl.getQueryParameter(b.occQuery, gl.QUERY_RESULT)) > 0;
+      b.occPending = false;
+      const nextOcc = !visible;
+      if (nextOcc !== !!b.occluded) {
+        b.occluded = nextOcc;
+        changed = true;
+      }
+    }
+    if (changed) this.applyVisibility();
+    return changed;
+  }
+
+  /** Chạy pass test hộp bao AABB của từng batch đục với depth buffer hiện tại để quyết định occlusion cho frame kế tiếp. */
+  issueOcclusionQueries(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
+    const gl = renderer.getContext();
+    if (!(typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext)) return;
+    this.occGl = gl;
+    if (!this.occScene) {
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      const mat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: true, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      const sc = new THREE.Scene();
+      sc.matrixWorldAutoUpdate = false;
+      sc.add(mesh);
+      this.occScene = sc;
+      this.occMesh = mesh;
+    }
+    camera.updateMatrixWorld();
+    this.group.updateMatrixWorld();
+    this._pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._pv);
+    const eye = camera.getWorldPosition(new THREE.Vector3());
+    const box = new THREE.Box3();
+    const sz = new THREE.Vector3();
+    const ctr = new THREE.Vector3();
+    const occMesh = this.occMesh!;
+    const prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    let clearedOcc = false;
+
+    for (const b of this.batches) {
+      if (b.kind === 'wire' || b.kind === 'glass' || b.meshEmpty || b.resident === false || b.occPending) continue;
+      this.batchWorldBox(b, box);
+      if (box.isEmpty()) continue;
+      if (box.containsPoint(eye)) {
+        if (b.occluded) { b.occluded = false; clearedOcc = true; }
+        continue;
+      }
+      box.getBoundingSphere(this._sphere);
+      if (!this._frustum.intersectsSphere(this._sphere)) continue;
+
+      box.getSize(sz).multiplyScalar(1.02);
+      box.getCenter(ctr);
+      occMesh.matrixWorld.makeScale(Math.max(1e-3, sz.x), Math.max(1e-3, sz.y), Math.max(1e-3, sz.z)).setPosition(ctr.x, ctr.y, ctr.z);
+      if (!b.occQuery) b.occQuery = gl.createQuery();
+      if (!b.occQuery) continue;
+      gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, b.occQuery);
+      renderer.render(this.occScene, camera);
+      gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+      b.occPending = true;
+    }
+
+    renderer.autoClear = prevAutoClear;
+    if (clearedOcc) this.applyVisibility();
   }
 
   /** Điều chỉnh độ mờ cạnh theo khoảng cách zoom để tránh bệt đen khi nhìn xa hoặc cạnh dày đặc. */
@@ -1627,6 +1725,13 @@ export class SceneModel {
       b.pickGeo?.dispose();
       b.mesh.geometry.dispose();
       b.lines.geometry.dispose();
+      if (b.occQuery && this.occGl) { this.occGl.deleteQuery(b.occQuery); b.occQuery = null; }
+    }
+    if (this.occMesh) {
+      this.occMesh.geometry.dispose();
+      (this.occMesh.material as THREE.Material).dispose();
+      this.occMesh = null;
+      this.occScene = null;
     }
     const seen = new Set<Batch>();
     for (const g of this.instGroups) {

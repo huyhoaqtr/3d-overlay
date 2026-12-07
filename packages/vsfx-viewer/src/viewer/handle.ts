@@ -87,6 +87,9 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       if (!c.perf.instancedLod) {
         for (const l of c.layers.values()) l.model.updateInstancedLod(c.camera, false, c.perf.instancedLodPx, c.size[1]);
       }
+      if (!c.perf.occlusionCulling) {
+        for (const l of c.layers.values()) l.model.updateOcclusion(c.renderer, false);
+      }
       c.invalidate();
     },
     fitToView: () => {

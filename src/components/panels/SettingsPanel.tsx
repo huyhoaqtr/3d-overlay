@@ -453,6 +453,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
           )}
 
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">WebGL2 Occlusion Culling</span>
+              <span className="setting-desc">Ẩn các cụm bị tường che khuất 100% bằng GPU query (WebGL2)</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={perf.occlusionCulling}
+              onChange={() => setPerf({ occlusionCulling: !perf.occlusionCulling })}
+            />
+          </label>
+
           <div className="slider-footer">
             <span className="slider-hint">Áp dụng tức thì khi xoay, pan, zoom</span>
             <button

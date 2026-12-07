@@ -37,8 +37,10 @@ export interface PerformanceOptions {
   frontToBackSort?: boolean;
   /** Chuyển các nhóm `InstancedMesh` có mẫu phức tạp ở xa camera sang hộp bao đơn giản (12 tam giác). */
   instancedLod?: boolean;
-  /** Ngưỡng kích thước màn hình (px) của 1 instance để chuyển sang LOD hộp bao (mặc định 24). */
+  /** Ngưỡng kích thước màn hình (px) cho của 1 instance để chuyển sang LOD hộp bao (mặc định 24). */
   instancedLodPx?: number;
+  /** Bật WebGL2 Hardware Occlusion Culling (ẩn các chunk bị che khuất hoàn toàn sau tường). */
+  occlusionCulling?: boolean;
 }
 
 export const DEFAULT_PERFORMANCE_OPTIONS: Required<PerformanceOptions> = {
@@ -47,11 +49,12 @@ export const DEFAULT_PERFORMANCE_OPTIONS: Required<PerformanceOptions> = {
   smallFeatureCulling: false,
   smallFeatureMinPx: 3,
   hideEdgesOnInteract: false,
-  progressiveRendering: false,
+  progressiveRendering: true,
   frameBudgetMs: 16,
   frontToBackSort: false,
   instancedLod: false,
   instancedLodPx: 24,
+  occlusionCulling: false,
 };
 export interface ModifyChange {
   kind: 'transform' | 'duplicate' | 'delete';

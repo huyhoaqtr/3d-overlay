@@ -55,10 +55,18 @@ export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbac
       if (l.holder.visible && c.perf.instancedLod) {
         l.model.updateInstancedLod(c.camera, true, c.perf.instancedLodPx, c.size[1]);
       }
+      if (l.holder.visible && c.perf.occlusionCulling) {
+        if (l.model.updateOcclusion(renderer, true)) morePaging = true;
+      }
     }
     const r0 = performance.now();
     renderer.render(scene, c.camera);
     state.lastRenderMs = performance.now() - r0;
+    if (c.perf.occlusionCulling) {
+      for (const l of c.layers.values()) {
+        if (l.holder.visible) l.model.issueOcclusionQueries(renderer, c.camera);
+      }
+    }
     if (morePaging) state.dirty = true;
     measure.updateAll();
     if (state.fpActive) c.firstPerson.drawMinimap();
