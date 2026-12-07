@@ -167,8 +167,11 @@ try {
 
 | Prop | Mặc định | Mô tả |
 | --- | --- | --- |
-| `navCommand` | `'orbit'` | Thao tác chuột trái: `'orbit'` \| `'pan'` \| `'zoom'` \| `'measure'` \| `'section'` \| `'explode'` \| `'view'` \| `'markup'` \| `'modify'` |
+| `navCommand` | `'orbit'` | Thao tác chuột trái: `'orbit'` \| `'pan'` \| `'zoom'` \| `'measure'` \| `'section'` \| `'explode'` \| `'view'` \| `'markup'` \| `'modify'` (chuột phải luôn pan) |
+| `zoomSpeed` | `1` | Hệ số tốc độ zoom (áp dụng cho cả cuộn chuột và công cụ Zoom) |
 | `firstPerson` | `false` | Bật chế độ đi bộ (góc nhìn thứ nhất, có minimap) |
+| `firstPersonInvertLook` | `false` | Đảo chiều xoay góc nhìn khi kéo chuột ở chế độ First Person (`boolean \| { x?: boolean; y?: boolean }`) |
+| `performance` | `DEFAULT_PERFORMANCE_OPTIONS` | Tuỳ chọn tối ưu hiệu năng cho model lớn (`PerformanceOptions`) |
 | `sectionType` | `null` | Bật mặt phẳng cắt theo trục: `'x'` \| `'y'` \| `'z'` \| `null` |
 | `explode` | `0` | Độ bung mô hình, từ `0` đến `1` |
 | `hideCube` | `false` | Ẩn khối ViewCube ở góc (nên bật khi xem bản vẽ 2D) |
@@ -200,6 +203,9 @@ viewerRef.current?.home?.();
 viewerRef.current?.fitToView?.();
 viewerRef.current?.zoomToSelection?.();
 viewerRef.current?.setOrientation?.('top'); // 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso'
+viewerRef.current?.setZoomSpeed?.(1.5);
+viewerRef.current?.setFirstPersonInvertLook?.({ x: true, y: false });
+viewerRef.current?.setPerformanceOptions?.({ dynamicResolution: true, hideEdgesOnInteract: true });
 
 // Chọn, ẩn, cô lập, tô màu đối tượng
 viewerRef.current?.hideSelected();

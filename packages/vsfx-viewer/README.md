@@ -63,6 +63,30 @@ const vp = viewer.captureViewpoint();
 viewer.dispose();                  // giải phóng WebGL + gỡ DOM
 ```
 
+### Điều hướng, tốc độ zoom & First Person
+
+- **Chuột phải**: luôn pan ở mọi chế độ (`orbit`, `zoom`, `pan`, bản vẽ 2D/sheet).
+- **`zoomSpeed`** (mặc định `1`): hệ số tốc độ zoom cho cả cuộn chuột lẫn công cụ Zoom. Truyền khi tạo `createViewer(el, { zoomSpeed })`, qua prop React `zoomSpeed`, hoặc đổi lúc chạy bằng `viewer.setZoomSpeed(speed)`.
+- **`firstPersonInvertLook`** (mặc định `false`): đảo chiều xoay góc nhìn khi kéo chuột ở chế độ First Person (`boolean | { x?: boolean; y?: boolean }`). Truyền qua `ViewerOptions`, prop React `firstPersonInvertLook`, hoặc `viewer.setFirstPersonInvertLook(invert)`.
+
+```ts
+viewer.setZoomSpeed(1.5);
+viewer.setFirstPersonInvertLook(true);             // đảo cả ngang và dọc
+viewer.setFirstPersonInvertLook({ x: true });      // chỉ đảo ngang
+```
+
+### Tối ưu hiệu năng cho model lớn (`PerformanceOptions`)
+
+Truyền qua prop React `performance` hoặc đổi lúc chạy bằng `viewer.setPerformanceOptions(opts)` (giá trị mặc định nằm trong `DEFAULT_PERFORMANCE_OPTIONS`):
+
+- `dynamicResolution` / `interactingPixelRatio` (`false` / `1`): hạ tạm DPR khi đang xoay/pan.
+- `smallFeatureCulling` / `smallFeatureMinPx` (`false` / `3`): ẩn tạm cụm nhỏ hơn ngưỡng px khi điều hướng.
+- `hideEdgesOnInteract` (`false`): ẩn tạm nét cạnh khi xoay/pan để giảm ~50% draw call.
+- `progressiveRendering` / `frameBudgetMs` (`true` / `16`): tự điều chỉnh chi tiết theo ngân sách ms/frame và hiện dần lại khi dừng.
+- `frontToBackSort` (`false`): sắp xếp vẽ vật liệu đục từ gần tới xa (Early-Z).
+- `instancedLod` / `instancedLodPx` (`false` / `24`): thay `InstancedMesh` ở xa bằng hộp bao 12 tam giác.
+- `occlusionCulling` (`false`): WebGL2 Hardware Occlusion Culling (ẩn batch bị che khuất hoàn toàn sau vật đục).
+
 ### Màu highlight đối tượng đang chọn
 
 Tuỳ chọn khi tạo / prop React `selectionStyle`, đổi lúc chạy bằng `setSelectionStyle(style)`; áp cho mọi file đang mở và file nạp sau:
