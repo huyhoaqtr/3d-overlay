@@ -623,13 +623,15 @@ export function scanTransforms(raw: Uint8Array, start: number, onMatrix: (off: n
 /**
  * Quét ma trận 4×4 (có thể mang hệ số scale ≠ 1) theo sau tiền tố `00 00 00 00 00 00 01 01`
  * trong một phạm vi hẹp [from, to) của luồng IFC (khi `scanTransforms` bỏ qua do chuẩn cột ≠ 1).
+ * Nếu có nhiều ma trận lồng nhau trong cùng phạm vi (vd sub-entity cha giữ scale 0.1, sub-entity con giữ scale 6.817),
+ * nhân dồn theo thứ tự xuất hiện (M1 * M2 * ...).
  */
 export function scanScaledTransform(raw: Uint8Array, from: number, to: number): THREE.Matrix4 | null {
   const start = Math.max(0, from);
   const end = Math.min(raw.length - 104, to);
   if (end <= start) return null;
   const { f64 } = views(raw);
-  let last: THREE.Matrix4 | null = null;
+  let acc: THREE.Matrix4 | null = null;
   for (let i = start; i <= end; i++) {
     if (
       raw[i] !== 0 || raw[i + 1] !== 0 || raw[i + 2] !== 0 || raw[i + 3] !== 0 ||
@@ -650,15 +652,16 @@ export function scanScaledTransform(raw: Uint8Array, from: number, to: number): 
     const d02 = Math.abs(m0 * m6 + m1 * m7 + m2 * m8) / (n0 * n2);
     const d12 = Math.abs(m3 * m6 + m4 * m7 + m5 * m8) / (n1 * n2);
     if (d01 > 1e-4 || d02 > 1e-4 || d12 > 1e-4) continue;
-    last = new THREE.Matrix4().set(
+    const M = new THREE.Matrix4().set(
       m0, m3, m6, t0,
       m1, m4, m7, t1,
       m2, m5, m8, t2,
       0, 0, 0, 1,
     );
+    acc = acc ? acc.multiply(M) : M;
     i += 103;
   }
-  return last;
+  return acc;
 }
 
 /** Vị trí cuối cùng có key ≤ x trong mảng tăng dần, hoặc -1. */
