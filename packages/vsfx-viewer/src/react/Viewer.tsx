@@ -126,7 +126,17 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   useEffect(() => { viewer?.setSelectionStyle(selectionStyle); },
     [viewer, selectionStyle?.fillColor, selectionStyle?.fillOpacity, selectionStyle?.edgeColor]);
   useEffect(() => { if (performance) viewer?.setPerformanceOptions?.(performance); },
-    [viewer, performance?.dynamicResolution, performance?.interactingPixelRatio, performance?.smallFeatureCulling, performance?.smallFeatureMinPx, performance?.hideEdgesOnInteract]);
+    [
+      viewer,
+      performance?.dynamicResolution,
+      performance?.interactingPixelRatio,
+      performance?.smallFeatureCulling,
+      performance?.smallFeatureMinPx,
+      performance?.hideEdgesOnInteract,
+      performance?.progressiveRendering,
+      performance?.frameBudgetMs,
+      performance?.frontToBackSort,
+    ]);
   useEffect(() => { viewer?.setExplode(explode); }, [viewer, explode]);
   useEffect(() => { viewer?.setSectionType(sectionType); }, [viewer, sectionType]);
 

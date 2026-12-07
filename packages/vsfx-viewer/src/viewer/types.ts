@@ -29,6 +29,12 @@ export interface PerformanceOptions {
   smallFeatureMinPx?: number;
   /** Ẩn tạm đường viền cạnh (edges) khi đang điều hướng để giảm ~50% draw call. */
   hideEdgesOnInteract?: boolean;
+  /** Tự động điều chỉnh mức chi tiết theo ngân sách thời gian mỗi frame (`frameBudgetMs`) và hiện dần lại khi dừng. */
+  progressiveRendering?: boolean;
+  /** Ngân sách thời gian mục tiêu mỗi khung hình (ms) khi bật progressiveRendering (mặc định 16). */
+  frameBudgetMs?: number;
+  /** Sắp xếp vẽ vật liệu đục từ gần tới xa để tận dụng Early-Z trên GPU. */
+  frontToBackSort?: boolean;
 }
 
 export const DEFAULT_PERFORMANCE_OPTIONS: Required<PerformanceOptions> = {
@@ -37,6 +43,9 @@ export const DEFAULT_PERFORMANCE_OPTIONS: Required<PerformanceOptions> = {
   smallFeatureCulling: false,
   smallFeatureMinPx: 3,
   hideEdgesOnInteract: false,
+  progressiveRendering: false,
+  frameBudgetMs: 16,
+  frontToBackSort: false,
 };
 export interface ModifyChange {
   kind: 'transform' | 'duplicate' | 'delete';
@@ -249,6 +258,8 @@ export interface ViewerState {
   fpScale: number;
   /** bỏ qua phát sự kiện onCameraSync ở khung hình kế tiếp (tránh vòng lặp khi nhận sync từ khung nhìn khác) */
   suppressCameraSync?: boolean;
+  /** thời gian render (ms) của khung hình gần nhất */
+  lastRenderMs?: number;
 }
 
 export interface ViewerLights {

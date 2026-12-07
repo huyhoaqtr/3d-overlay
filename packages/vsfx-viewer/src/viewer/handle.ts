@@ -79,6 +79,11 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       if (!c) return;
       c.perf = { ...c.perf, ...opts };
       if (!c.perf.dynamicResolution) c.setInteractingDpr(false);
+      c.renderer.setOpaqueSort(
+        c.perf.frontToBackSort
+          ? (a, b) => (a.groupOrder - b.groupOrder) || (a.renderOrder - b.renderOrder) || (a.z - b.z) || (a.material.id - b.material.id) || (a.id - b.id)
+          : null,
+      );
       c.invalidate();
     },
     fitToView: () => {

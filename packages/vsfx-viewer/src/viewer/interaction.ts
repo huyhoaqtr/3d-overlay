@@ -52,7 +52,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     if (!interacting) return;
     interacting = false;
     c.setInteractingDpr(false);
-    for (const l of c.layers.values()) l.model.setInteracting(false);   // hiện lại chunk chi tiết, cạnh và đối tượng nhỏ đã tạm ẩn
+    const endOpts = { ...c.perf, viewportHeight: c.size[1], lastRenderMs: c.state.lastRenderMs };
+    for (const l of c.layers.values()) l.model.setInteracting(false, c.camera, endOpts);   // hiện lại chunk chi tiết, cạnh và đối tượng nhỏ đã tạm ẩn
     measureCooldownUntil = performance.now() + 100;
     clearMeasureResumeTimer();
     measureResumeTimer = window.setTimeout(() => {
@@ -67,7 +68,7 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   const begin = (autoEndMs?: number) => {
     if (idleTimer != null) { clearTimeout(idleTimer); idleTimer = null; }
     clearMeasureResumeTimer();
-    const detailOpts = { ...c.perf, viewportHeight: c.size[1] };
+    const detailOpts = { ...c.perf, viewportHeight: c.size[1], lastRenderMs: c.state.lastRenderMs };
     if (!interacting) {
       interacting = true;
       c.setInteractingDpr(true);

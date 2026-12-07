@@ -46,11 +46,16 @@ export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbac
     for (const l of c.layers.values()) {
       if (l.holder.visible && !l.data.sheet && !l.data.plan) l.model.setEdgeOpacity(edgeAlpha);
     }
-    // Paging GPU: chia ngân sách cho các lớp đang hiện; còn chunk chờ tải lên thì vẽ thêm khung hình kế tiếp
+    // Paging GPU + progressive refinement: chia ngân sách cho các lớp đang hiện; còn chunk chờ tải/hiện thì vẽ thêm khung hình kế tiếp
     let morePaging = false;
     const shown = [...c.layers.values()].filter(l => l.holder.visible).length || 1;
-    for (const l of c.layers.values()) if (l.model.updateResidency(c.camera, l.holder.visible, SceneModel.GPU_BUDGET / shown)) morePaging = true;
+    for (const l of c.layers.values()) {
+      if (l.model.updateResidency(c.camera, l.holder.visible, SceneModel.GPU_BUDGET / shown)) morePaging = true;
+      if (c.perf.progressiveRendering && l.model.stepProgressiveRestore()) morePaging = true;
+    }
+    const r0 = performance.now();
     renderer.render(scene, c.camera);
+    state.lastRenderMs = performance.now() - r0;
     if (morePaging) state.dirty = true;
     measure.updateAll();
     if (state.fpActive) c.firstPerson.drawMinimap();

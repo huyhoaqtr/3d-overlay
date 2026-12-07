@@ -643,6 +643,8 @@ export class SceneModel {
   private edgesOn = true;
   private interacting = false;
   private hideEdgesOnInteract = false;
+  private progressiveRestoring = false;
+  private adaptiveBudget = 8_000_000;
   /** chunk chi tiết đang tạm ẩn (chỉ trong lúc điều hướng) */
   private droppedDetail = new Set<Batch | InstGroup>();
   private detailCheckedAt = 0;
@@ -739,28 +741,43 @@ export class SceneModel {
   }
 
   /** Đang xoay / pan / zoom (model rất lớn, kiểu "drop-out" của Navisworks): ẩn tạm chunk chi tiết, cạnh và đối tượng rất nhỏ trên màn hình để giữ FPS;
-   *  dừng tay thì hiện lại đầy đủ. */
+   *  dừng tay thì hiện lại đầy đủ (hoặc hiện dần từng nhịp nếu bật progressiveRendering). */
   setInteracting(
     on: boolean,
     camera?: THREE.Camera,
-    opts?: { smallFeatureCulling?: boolean; smallFeatureMinPx?: number; hideEdgesOnInteract?: boolean; viewportHeight?: number },
+    opts?: {
+      smallFeatureCulling?: boolean;
+      smallFeatureMinPx?: number;
+      hideEdgesOnInteract?: boolean;
+      viewportHeight?: number;
+      progressiveRendering?: boolean;
+      frameBudgetMs?: number;
+      lastRenderMs?: number;
+    },
   ) {
     const hideEdges = on && !!opts?.hideEdgesOnInteract;
     const smallCull = !!opts?.smallFeatureCulling;
+    const prog = !!opts?.progressiveRendering;
     if (!on) {
       if (!this.interacting) return;
       this.interacting = false;
       this.hideEdgesOnInteract = false;
-      this.droppedDetail.clear();
+      if (prog && this.droppedDetail.size > 0) {
+        this.progressiveRestoring = true;
+      } else {
+        this.progressiveRestoring = false;
+        this.droppedDetail.clear();
+      }
       this.applyVisibility();
       return;
     }
-    if (!this.hasDetail && !smallCull && !hideEdges) return;
+    this.progressiveRestoring = false;
+    if (!this.hasDetail && !smallCull && !hideEdges && !prog) return;
     const edgeChanged = hideEdges !== this.hideEdgesOnInteract;
     this.hideEdgesOnInteract = hideEdges;
     if (!this.interacting) {
       this.interacting = true;
-      if (camera && (this.hasDetail || smallCull)) {
+      if (camera && (this.hasDetail || smallCull || prog)) {
         this.detailCheckedAt = 0;
         this.updateDetail(camera, opts);
       } else if (edgeChanged) {
@@ -771,18 +788,50 @@ export class SceneModel {
     if (edgeChanged) this.applyVisibility();
   }
 
-  /** Gọi liên tục trong lúc điều hướng (tự giới hạn ~8 lần/giây): ẩn chunk nhỏ hơn `smallFeatureMinPx` và vượt `DETAIL_BUDGET`. */
+  /** Hiện dần lại các chunk đã tạm ẩn sau khi dừng tương tác (progressive refinement). Trả `true` nếu còn chunk chờ hiện ở frame sau. */
+  stepProgressiveRestore(budgetTris = 2_000_000): boolean {
+    if (!this.progressiveRestoring || this.interacting) return false;
+    if (!this.droppedDetail.size) { this.progressiveRestoring = false; return false; }
+    let restored = 0;
+    for (const item of [...this.droppedDetail]) {
+      this.droppedDetail.delete(item);
+      restored += 'mesh' in item ? this.costOf(item) : this.instCost(item);
+      if (restored >= budgetTris) break;
+    }
+    if (!this.droppedDetail.size) this.progressiveRestoring = false;
+    this.applyVisibility();
+    return this.droppedDetail.size > 0;
+  }
+
+  /** Gọi liên tục trong lúc điều hướng (tự giới hạn ~8 lần/giây): ẩn chunk nhỏ hơn `smallFeatureMinPx` và vượt ngân sách tam giác. */
   updateDetail(
     camera: THREE.Camera,
-    opts?: { smallFeatureCulling?: boolean; smallFeatureMinPx?: number; hideEdgesOnInteract?: boolean; viewportHeight?: number },
+    opts?: {
+      smallFeatureCulling?: boolean;
+      smallFeatureMinPx?: number;
+      hideEdgesOnInteract?: boolean;
+      viewportHeight?: number;
+      progressiveRendering?: boolean;
+      frameBudgetMs?: number;
+      lastRenderMs?: number;
+    },
   ) {
     if (!this.interacting) return;
     if (opts?.hideEdgesOnInteract !== undefined) this.hideEdgesOnInteract = !!opts.hideEdgesOnInteract;
     const smallCull = !!opts?.smallFeatureCulling;
-    if (!this.hasDetail && !smallCull) return;
+    const prog = !!opts?.progressiveRendering;
+    if (!this.hasDetail && !smallCull && !prog) return;
     const now = performance.now();
     if (now - this.detailCheckedAt < 120) return;
     this.detailCheckedAt = now;
+    if (prog) {
+      const targetMs = opts?.frameBudgetMs ?? 16;
+      const lastMs = opts?.lastRenderMs ?? 0;
+      if (lastMs > targetMs) this.adaptiveBudget = Math.max(200_000, this.adaptiveBudget * 0.72);
+      else if (lastMs > 0 && lastMs < targetMs * 0.65) this.adaptiveBudget = Math.min(SceneModel.DETAIL_BUDGET, this.adaptiveBudget * 1.15);
+    } else {
+      this.adaptiveBudget = SceneModel.DETAIL_BUDGET;
+    }
     camera.updateMatrixWorld();
     this.group.updateMatrixWorld();
     this._pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -807,9 +856,9 @@ export class SceneModel {
         const px = persp ? (this._sphere.radius * 2 * perspScale) / dist : this._sphere.radius * 2 * orthoScale;
         if (px < minPx) { drop.add(b); continue; }
       }
-      if (this.hasDetail) {
+      if (this.hasDetail || prog) {
         const cost = this.costOf(b);
-        if (b.detail) cand.push({ b, d: dist - this._sphere.radius, cost }); else load += cost;
+        if (b.detail || prog) cand.push({ b, d: dist - this._sphere.radius, cost }); else load += cost;
       }
     }
     for (const g of this.instGroups) {
@@ -821,14 +870,15 @@ export class SceneModel {
         const px = persp ? (this._sphere.radius * 2 * perspScale) / dist : this._sphere.radius * 2 * orthoScale;
         if (px < minPx) { drop.add(g); continue; }
       }
-      if (this.hasDetail) {
+      if (this.hasDetail || prog) {
         const cost = this.instCost(g);
-        if (g.detail) cand.push({ b: g, d: dist - this._sphere.radius, cost }); else load += cost;
+        if (g.detail || prog) cand.push({ b: g, d: dist - this._sphere.radius, cost }); else load += cost;
       }
     }
-    if (this.hasDetail) {
+    if (this.hasDetail || prog) {
+      const budget = prog ? this.adaptiveBudget : SceneModel.DETAIL_BUDGET;
       cand.sort((p, q) => p.d - q.d);
-      for (const c of cand) { if (load + c.cost <= SceneModel.DETAIL_BUDGET) load += c.cost; else drop.add(c.b); }
+      for (const c of cand) { if (load + c.cost <= budget) load += c.cost; else drop.add(c.b); }
     }
     let same = drop.size === this.droppedDetail.size;
     if (same) for (const b of drop) if (!this.droppedDetail.has(b)) { same = false; break; }
@@ -856,7 +906,7 @@ export class SceneModel {
   }
 
   private applyVisibility() {
-    const drop = this.interacting ? this.droppedDetail : null;
+    const drop = (this.interacting || this.progressiveRestoring) ? this.droppedDetail : null;
     const showEdges = this.edgesOn && !(this.interacting && this.hideEdgesOnInteract);
     for (const b of this.batches) {
       const off = !!drop?.has(b) || b.resident === false;   // chưa tải lại lên GPU (paging) thì chưa vẽ

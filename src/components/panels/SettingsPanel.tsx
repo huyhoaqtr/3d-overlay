@@ -380,6 +380,49 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             />
           </label>
 
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">Progressive Rendering (Ngân sách ms)</span>
+              <span className="setting-desc">Tự điều chỉnh chi tiết theo tốc độ khung hình, hiện dần khi dừng</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={perf.progressiveRendering}
+              onChange={() => setPerf({ progressiveRendering: !perf.progressiveRendering })}
+            />
+          </label>
+          {perf.progressiveRendering && (
+            <div className="slider-control-group">
+              <div className="slider-header">
+                <span className="control-label">Ngân sách mỗi frame:</span>
+                <span className="slider-value">{perf.frameBudgetMs} ms</span>
+              </div>
+              <input
+                type="range"
+                min={8}
+                max={33}
+                step={1}
+                value={perf.frameBudgetMs}
+                className="panel-range-slider"
+                onChange={e => setPerf({ frameBudgetMs: Number(e.target.value) })}
+              />
+            </div>
+          )}
+
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">Vẽ gần trước xa sau (Early-Z)</span>
+              <span className="setting-desc">Sắp xếp vật liệu đục từ gần tới xa để GPU bỏ qua phần bị che</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={perf.frontToBackSort}
+              onChange={() => setPerf({ frontToBackSort: !perf.frontToBackSort })}
+            />
+          </label>
+
           <div className="slider-footer">
             <span className="slider-hint">Áp dụng tức thì khi xoay, pan, zoom</span>
             <button
