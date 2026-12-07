@@ -16,6 +16,28 @@ import type { CursorManager } from './cursors';
 import type { ModifyTool } from './modify/modifyTool';
 
 export type ModifyMode = 'translate' | 'rotate' | 'scale';
+
+/** Tuỳ chọn tối ưu hiệu năng khi điều hướng (orbit / pan / zoom / 1st person) cho model lớn. */
+export interface PerformanceOptions {
+  /** Hạ tạm DPR (pixel ratio) khi đang điều hướng để giảm tải GPU trên màn hình độ phân giải cao. */
+  dynamicResolution?: boolean;
+  /** DPR mục tiêu khi đang điều hướng (mặc định 1). */
+  interactingPixelRatio?: number;
+  /** Ẩn tạm các chunk / nhóm instance có kích thước chiếu lên màn hình nhỏ hơn ngưỡng px khi đang điều hướng. */
+  smallFeatureCulling?: boolean;
+  /** Ngưỡng kích thước màn hình (px) cho small-feature culling (mặc định 3). */
+  smallFeatureMinPx?: number;
+  /** Ẩn tạm đường viền cạnh (edges) khi đang điều hướng để giảm ~50% draw call. */
+  hideEdgesOnInteract?: boolean;
+}
+
+export const DEFAULT_PERFORMANCE_OPTIONS: Required<PerformanceOptions> = {
+  dynamicResolution: false,
+  interactingPixelRatio: 1,
+  smallFeatureCulling: false,
+  smallFeatureMinPx: 3,
+  hideEdgesOnInteract: false,
+};
 export interface ModifyChange {
   kind: 'transform' | 'duplicate' | 'delete';
   layerKey: number;
@@ -104,6 +126,7 @@ export interface ViewerHandle {
   modifyRedo?(): void;
   clearModifyChanges?(): void;
   getModifyChanges?(): ModifyChange[];
+  setPerformanceOptions?(opts: PerformanceOptions): void;
 }
 
 /** Props của component `<Viewer>` (`vsfx-viewer/react`). */
@@ -136,6 +159,8 @@ export interface ViewerProps {
   axesPosition?: OverlayPosition;
   /** màu highlight đối tượng đang chọn: `{ fillColor, fillOpacity, edgeColor }` (mặc định cam '#ff9800', phủ 0.35) */
   selectionStyle?: SelectionStyle;
+  /** tuỳ chọn tối ưu hiệu năng khi điều hướng model lớn */
+  performance?: PerformanceOptions;
   measureUnit?: MeasureUnit;
   measurePrecision?: MeasurePrecision;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
@@ -264,6 +289,10 @@ export interface ViewerContext {
   envMap: THREE.Texture;
   /** màu highlight đối tượng đang chọn (áp cho mọi layer, kể cả layer nạp sau) */
   selectionStyle: SelectionStyle;
+  /** cấu hình tối ưu hiệu năng khi điều hướng */
+  perf: Required<PerformanceOptions>;
+  /** bật/tắt DPR thấp tạm thời khi đang điều hướng */
+  setInteractingDpr: (on: boolean) => void;
   /** dựng lại nắp mặt cắt; `interactive` = đang kéo mặt cắt (nắp quá lớn trên máy ít RAM thì tạm ẩn, dựng khi thả) */
   updateSectionCaps: (opts?: { interactive?: boolean }) => void;
   /** mặt phẳng cắt có tay nắm (kéo / xoay) — X, Y, Z theo trục file */

@@ -642,6 +642,7 @@ export class SceneModel {
 
   private edgesOn = true;
   private interacting = false;
+  private hideEdgesOnInteract = false;
   /** chunk chi tiết đang tạm ẩn (chỉ trong lúc điều hướng) */
   private droppedDetail = new Set<Batch | InstGroup>();
   private detailCheckedAt = 0;
@@ -737,20 +738,48 @@ export class SceneModel {
     this.applyVisibility();
   }
 
-  /** Đang xoay / pan / zoom (model rất lớn, kiểu "drop-out" của Navisworks): ẩn tạm chunk chi tiết (ống, phụ kiện, vật nhỏ) và cạnh để giữ FPS;
-   *  dừng tay thì hiện lại đầy đủ. Model không có chunk chi tiết thì không làm gì. */
-  setInteracting(on: boolean, camera?: THREE.Camera) {
-    if (on === this.interacting || !this.hasDetail) return;
-    this.interacting = on;
-    if (on && camera) { this.detailCheckedAt = 0; this.updateDetail(camera); return; }
-    this.droppedDetail.clear();
-    this.applyVisibility();
+  /** Đang xoay / pan / zoom (model rất lớn, kiểu "drop-out" của Navisworks): ẩn tạm chunk chi tiết, cạnh và đối tượng rất nhỏ trên màn hình để giữ FPS;
+   *  dừng tay thì hiện lại đầy đủ. */
+  setInteracting(
+    on: boolean,
+    camera?: THREE.Camera,
+    opts?: { smallFeatureCulling?: boolean; smallFeatureMinPx?: number; hideEdgesOnInteract?: boolean; viewportHeight?: number },
+  ) {
+    const hideEdges = on && !!opts?.hideEdgesOnInteract;
+    const smallCull = !!opts?.smallFeatureCulling;
+    if (!on) {
+      if (!this.interacting) return;
+      this.interacting = false;
+      this.hideEdgesOnInteract = false;
+      this.droppedDetail.clear();
+      this.applyVisibility();
+      return;
+    }
+    if (!this.hasDetail && !smallCull && !hideEdges) return;
+    const edgeChanged = hideEdges !== this.hideEdgesOnInteract;
+    this.hideEdgesOnInteract = hideEdges;
+    if (!this.interacting) {
+      this.interacting = true;
+      if (camera && (this.hasDetail || smallCull)) {
+        this.detailCheckedAt = 0;
+        this.updateDetail(camera, opts);
+      } else if (edgeChanged) {
+        this.applyVisibility();
+      }
+      return;
+    }
+    if (edgeChanged) this.applyVisibility();
   }
 
-  /** Gọi liên tục trong lúc điều hướng (tự giới hạn ~8 lần/giây): đếm tải (tam giác + đoạn cạnh) của các chunk nằm trong frustum;
-   *  vượt DETAIL_BUDGET thì ẩn chunk chi tiết XA camera nhất trước tới khi về dưới ngân sách. Zoom sát một khu -> thường không ẩn gì. */
-  updateDetail(camera: THREE.Camera) {
+  /** Gọi liên tục trong lúc điều hướng (tự giới hạn ~8 lần/giây): ẩn chunk nhỏ hơn `smallFeatureMinPx` và vượt `DETAIL_BUDGET`. */
+  updateDetail(
+    camera: THREE.Camera,
+    opts?: { smallFeatureCulling?: boolean; smallFeatureMinPx?: number; hideEdgesOnInteract?: boolean; viewportHeight?: number },
+  ) {
     if (!this.interacting) return;
+    if (opts?.hideEdgesOnInteract !== undefined) this.hideEdgesOnInteract = !!opts.hideEdgesOnInteract;
+    const smallCull = !!opts?.smallFeatureCulling;
+    if (!this.hasDetail && !smallCull) return;
     const now = performance.now();
     if (now - this.detailCheckedAt < 120) return;
     this.detailCheckedAt = now;
@@ -759,6 +788,13 @@ export class SceneModel {
     this._pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(this._pv);
     const eye = camera.getWorldPosition(new THREE.Vector3());
+    const minPx = opts?.smallFeatureMinPx ?? 3;
+    const vpH = opts?.viewportHeight || 800;
+    const persp = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? (camera as THREE.PerspectiveCamera) : null;
+    const ortho = !persp && (camera as THREE.OrthographicCamera).isOrthographicCamera ? (camera as THREE.OrthographicCamera) : null;
+    const perspScale = persp ? vpH / (2 * Math.tan(THREE.MathUtils.degToRad(persp.fov) * 0.5)) : 0;
+    const orthoScale = ortho ? (vpH * ortho.zoom) / Math.max(1e-6, ortho.top - ortho.bottom) : 0;
+    const drop = new Set<Batch | InstGroup>();
     let load = 0;
     const cand: { b: Batch | InstGroup; d: number; cost: number }[] = [];
     for (const b of this.batches) {
@@ -766,19 +802,34 @@ export class SceneModel {
       if (!g.boundingSphere) continue;
       this._sphere.copy(g.boundingSphere).applyMatrix4(obj.matrixWorld);
       if (!this._frustum.intersectsSphere(this._sphere)) continue;
-      const cost = this.costOf(b);
-      if (b.detail) cand.push({ b, d: this._sphere.center.distanceTo(eye) - this._sphere.radius, cost }); else load += cost;
+      const dist = Math.max(1e-4, this._sphere.center.distanceTo(eye));
+      if (smallCull && b.kind !== 'wire') {
+        const px = persp ? (this._sphere.radius * 2 * perspScale) / dist : this._sphere.radius * 2 * orthoScale;
+        if (px < minPx) { drop.add(b); continue; }
+      }
+      if (this.hasDetail) {
+        const cost = this.costOf(b);
+        if (b.detail) cand.push({ b, d: dist - this._sphere.radius, cost }); else load += cost;
+      }
     }
     for (const g of this.instGroups) {
       if (g.empty) continue;
       this._sphere.copy(g.sphere).applyMatrix4(this.group.matrixWorld);
       if (!this._frustum.intersectsSphere(this._sphere)) continue;
-      const cost = this.instCost(g);
-      if (g.detail) cand.push({ b: g, d: this._sphere.center.distanceTo(eye) - this._sphere.radius, cost }); else load += cost;
+      const dist = Math.max(1e-4, this._sphere.center.distanceTo(eye));
+      if (smallCull) {
+        const px = persp ? (this._sphere.radius * 2 * perspScale) / dist : this._sphere.radius * 2 * orthoScale;
+        if (px < minPx) { drop.add(g); continue; }
+      }
+      if (this.hasDetail) {
+        const cost = this.instCost(g);
+        if (g.detail) cand.push({ b: g, d: dist - this._sphere.radius, cost }); else load += cost;
+      }
     }
-    cand.sort((p, q) => p.d - q.d);
-    const drop = new Set<Batch | InstGroup>();
-    for (const c of cand) { if (load + c.cost <= SceneModel.DETAIL_BUDGET) load += c.cost; else drop.add(c.b); }
+    if (this.hasDetail) {
+      cand.sort((p, q) => p.d - q.d);
+      for (const c of cand) { if (load + c.cost <= SceneModel.DETAIL_BUDGET) load += c.cost; else drop.add(c.b); }
+    }
     let same = drop.size === this.droppedDetail.size;
     if (same) for (const b of drop) if (!this.droppedDetail.has(b)) { same = false; break; }
     if (same) return;
@@ -806,16 +857,17 @@ export class SceneModel {
 
   private applyVisibility() {
     const drop = this.interacting ? this.droppedDetail : null;
+    const showEdges = this.edgesOn && !(this.interacting && this.hideEdgesOnInteract);
     for (const b of this.batches) {
       const off = !!drop?.has(b) || b.resident === false;   // chưa tải lại lên GPU (paging) thì chưa vẽ
       if (b.kind === 'wire') { b.lines.visible = !off && !b.linesEmpty; continue; }   // đường dữ liệu (kiểu 05) không phải cạnh
       b.mesh.visible = !off && !b.meshEmpty;
-      b.lines.visible = this.edgesOn && !off && !b.linesEmpty;   // cạnh giữ nguyên khi điều hướng, chỉ ẩn theo chunk chi tiết đang ẩn
+      b.lines.visible = showEdges && !off && !b.linesEmpty;
     }
     for (const g of this.instGroups) {
       const on = !drop?.has(g) && !g.empty;
       for (const m of g.meshes) m.visible = on;
-      g.lines.forEach((l, k) => { l.visible = on && this.edgesOn && g.parts[k].range!.eCount > 0; });
+      g.lines.forEach((l, k) => { l.visible = on && showEdges && g.parts[k].range!.eCount > 0; });
     }
   }
 

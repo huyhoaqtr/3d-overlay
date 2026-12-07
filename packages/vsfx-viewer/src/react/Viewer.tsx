@@ -10,6 +10,7 @@ const HANDLE_METHODS = [
   'deleteSelectedMeasure', 'clearAllMeasures', 'resetTools',
   'setModifyMode', 'setModifyNav', 'setModifyPosition', 'setModifyRotation', 'setModifyScale',
   'duplicateSelected', 'deleteSelectedEntities', 'modifyUndo', 'modifyRedo', 'clearModifyChanges', 'getModifyChanges',
+  'setPerformanceOptions',
 ] as const satisfies readonly (keyof ViewerHandle)[];
 
 /**
@@ -36,6 +37,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     fpsPosition,
     axesPosition,
     selectionStyle,
+    performance,
     measureUnit = 'm',
     measurePrecision = 'Auto',
     onLayerSize,
@@ -123,6 +125,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     [viewer, axesPosition?.corner, axesPosition?.x, axesPosition?.y]);
   useEffect(() => { viewer?.setSelectionStyle(selectionStyle); },
     [viewer, selectionStyle?.fillColor, selectionStyle?.fillOpacity, selectionStyle?.edgeColor]);
+  useEffect(() => { if (performance) viewer?.setPerformanceOptions?.(performance); },
+    [viewer, performance?.dynamicResolution, performance?.interactingPixelRatio, performance?.smallFeatureCulling, performance?.smallFeatureMinPx, performance?.hideEdgesOnInteract]);
   useEffect(() => { viewer?.setExplode(explode); }, [viewer, explode]);
   useEffect(() => { viewer?.setSectionType(sectionType); }, [viewer, sectionType]);
 

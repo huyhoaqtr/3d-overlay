@@ -1,6 +1,6 @@
 import React from 'react';
-import type { MeasurePrecision, MeasureUnit, OverlayCorner, OverlayPosition } from 'vsfx-viewer';
-import { DEFAULT_DEMO_SELECTION_STYLE, type DisplayOptions } from '../../types/ui';
+import type { MeasurePrecision, MeasureUnit, OverlayCorner, OverlayPosition, PerformanceOptions } from 'vsfx-viewer';
+import { DEFAULT_DEMO_PERFORMANCE, DEFAULT_DEMO_SELECTION_STYLE, type DisplayOptions } from '../../types/ui';
 import { SettingsIcon, SunIcon, MoonIcon } from '../ui/Icons';
 
 /** các khoá bật / tắt (boolean) của DisplayOptions */
@@ -62,6 +62,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const numOrUndef = (v: string) => (v.trim() === '' || !Number.isFinite(Number(v)) ? undefined : Number(v));
   const sel = options.selectionStyle;
   const setSel = (patch: Partial<typeof sel>) => onOptionsChange({ ...options, selectionStyle: { ...sel, ...patch } });
+  const perf = options.performance;
+  const setPerf = (patch: Partial<PerformanceOptions>) => onOptionsChange({ ...options, performance: { ...perf, ...patch } });
 
   return (
     <div className="panel-content">
@@ -292,6 +294,98 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               className="slider-reset-btn"
               onClick={() => onOptionsChange({ ...options, selectionStyle: DEFAULT_DEMO_SELECTION_STYLE })}
               title="Về màu cam mặc định"
+            >
+              Mặc định
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="panel-section">
+        <div className="section-title">
+          <span>HIỆU NĂNG ĐIỀU HƯỚNG (MODEL LỚN)</span>
+        </div>
+
+        <div className="setting-rows-group">
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">Hạ DPR tạm khi xoay / pan</span>
+              <span className="setting-desc">Giảm độ phân giải vẽ lúc đang kéo, tự nét lại khi dừng</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={perf.dynamicResolution}
+              onChange={() => setPerf({ dynamicResolution: !perf.dynamicResolution })}
+            />
+          </label>
+          {perf.dynamicResolution && (
+            <div className="slider-control-group">
+              <div className="slider-header">
+                <span className="control-label">DPR khi điều hướng:</span>
+                <span className="slider-value">{perf.interactingPixelRatio.toFixed(2)}x</span>
+              </div>
+              <input
+                type="range"
+                min={0.5}
+                max={2}
+                step={0.25}
+                value={perf.interactingPixelRatio}
+                className="panel-range-slider"
+                onChange={e => setPerf({ interactingPixelRatio: Number(e.target.value) })}
+              />
+            </div>
+          )}
+
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">Ẩn chi tiết nhỏ khi kéo (Small-Feature)</span>
+              <span className="setting-desc">Bỏ qua các cụm quá nhỏ trên màn hình lúc điều hướng</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={perf.smallFeatureCulling}
+              onChange={() => setPerf({ smallFeatureCulling: !perf.smallFeatureCulling })}
+            />
+          </label>
+          {perf.smallFeatureCulling && (
+            <div className="slider-control-group">
+              <div className="slider-header">
+                <span className="control-label">Ngưỡng kích thước nhỏ:</span>
+                <span className="slider-value">{perf.smallFeatureMinPx} px</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={12}
+                step={1}
+                value={perf.smallFeatureMinPx}
+                className="panel-range-slider"
+                onChange={e => setPerf({ smallFeatureMinPx: Number(e.target.value) })}
+              />
+            </div>
+          )}
+
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">Ẩn đường viền cạnh khi kéo</span>
+              <span className="setting-desc">Giảm một nửa số draw call lúc xoay / pan, hiện lại khi dừng</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={perf.hideEdgesOnInteract}
+              onChange={() => setPerf({ hideEdgesOnInteract: !perf.hideEdgesOnInteract })}
+            />
+          </label>
+
+          <div className="slider-footer">
+            <span className="slider-hint">Áp dụng tức thì khi xoay, pan, zoom</span>
+            <button
+              className="slider-reset-btn"
+              onClick={() => onOptionsChange({ ...options, performance: DEFAULT_DEMO_PERFORMANCE })}
+              title="Đặt lại mặc định tối ưu"
             >
               Mặc định
             </button>

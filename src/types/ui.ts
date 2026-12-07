@@ -1,4 +1,4 @@
-import type { OverlayPosition, ViewOptions } from 'vsfx-viewer';
+import { DEFAULT_PERFORMANCE_OPTIONS, type OverlayPosition, type PerformanceOptions, type ViewOptions } from 'vsfx-viewer';
 
 export type { NavCommand, SectionType } from 'vsfx-viewer';
 
@@ -10,6 +10,7 @@ export interface DemoSelectionStyle {
 }
 
 export const DEFAULT_DEMO_SELECTION_STYLE: DemoSelectionStyle = { fillColor: '#ff9800', fillOpacity: 0.35, edgeColor: '#ff9800' };
+export const DEFAULT_DEMO_PERFORMANCE: Required<PerformanceOptions> = { ...DEFAULT_PERFORMANCE_OPTIONS };
 
 /** tuỳ chọn hiển thị của demo: tuỳ chọn dựng lưới + ẩn / hiện đồng hồ FPS, hệ trục XYZ, vị trí lớp phủ, màu chọn */
 export interface DisplayOptions extends ViewOptions {
@@ -20,6 +21,7 @@ export interface DisplayOptions extends ViewOptions {
   fpsPosition: OverlayPosition;
   axesPosition: OverlayPosition;
   selectionStyle: DemoSelectionStyle;
+  performance: Required<PerformanceOptions>;
 }
 
 export type ActiveTab = 'views' | 'sheets' | 'viewpoints' | 'overlay' | 'modelBrowser' | 'properties' | 'settings' | null;

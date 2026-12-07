@@ -36,7 +36,7 @@ import { CompareWorkspace } from './components/viewport/CompareWorkspace';
 import { HelpModal } from './components/modals/HelpModal';
 import { ConfirmModal } from './components/modals/ConfirmModal';
 import { SaveIfcModal, type SaveIfcDestination } from './components/modals/SaveIfcModal';
-import { DEFAULT_DEMO_SELECTION_STYLE, type ActiveTab, type DisplayOptions, type NavCommand, type SectionType } from './types/ui';
+import { DEFAULT_DEMO_PERFORMANCE, DEFAULT_DEMO_SELECTION_STYLE, type ActiveTab, type DisplayOptions, type NavCommand, type SectionType } from './types/ui';
 import { EmptyState } from './components/viewport/EmptyState';
 import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
@@ -197,6 +197,7 @@ export default function App() {
   const [options, setOptions] = useState<DisplayOptions>({
     edges: true, light: true, glass: true, debugColors: false, contrast: 1.15, showFps: true, showAxes: true,
     cubePosition: {}, fpsPosition: {}, axesPosition: {}, selectionStyle: DEFAULT_DEMO_SELECTION_STYLE,
+    performance: DEFAULT_DEMO_PERFORMANCE,
   });
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
   const [hasHidden, setHasHidden] = useState(false);
@@ -805,6 +806,7 @@ export default function App() {
                 edges={options.edges}
                 light={options.light}
                 contrast={options.contrast}
+                performance={options.performance}
                 navCommand={activeNavForViewer}
                 firstPerson={firstPerson}
                 sectionType={sectionType}

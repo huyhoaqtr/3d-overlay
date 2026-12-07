@@ -74,6 +74,13 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
     modifyRedo: () => { getCtx()?.modify.redo(); },
     clearModifyChanges: () => { getCtx()?.modify.clearAll(); },
     getModifyChanges: () => getCtx()?.modify.exportChanges() ?? [],
+    setPerformanceOptions: opts => {
+      const c = getCtx();
+      if (!c) return;
+      c.perf = { ...c.perf, ...opts };
+      if (!c.perf.dynamicResolution) c.setInteractingDpr(false);
+      c.invalidate();
+    },
     fitToView: () => {
       const c = getCtx();
       if (c) fitView(c);

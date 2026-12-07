@@ -28,11 +28,13 @@ export type {
 } from './vsfx';
 
 // --- kiểu công khai
+export { DEFAULT_PERFORMANCE_OPTIONS } from './viewer/types';
 export type {
   CameraSnapshot,
   ModifyChange,
   ModifyMode,
   ModifyState,
+  PerformanceOptions,
   ViewLayer,
   ViewerCallbacks,
   ViewerHandle,

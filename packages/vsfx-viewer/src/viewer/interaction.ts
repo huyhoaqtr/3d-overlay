@@ -51,7 +51,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     idleTimer = null;
     if (!interacting) return;
     interacting = false;
-    for (const l of c.layers.values()) l.model.setInteracting(false);   // hiện lại chunk chi tiết đã tạm ẩn
+    c.setInteractingDpr(false);
+    for (const l of c.layers.values()) l.model.setInteracting(false);   // hiện lại chunk chi tiết, cạnh và đối tượng nhỏ đã tạm ẩn
     measureCooldownUntil = performance.now() + 100;
     clearMeasureResumeTimer();
     measureResumeTimer = window.setTimeout(() => {
@@ -66,11 +67,13 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
   const begin = (autoEndMs?: number) => {
     if (idleTimer != null) { clearTimeout(idleTimer); idleTimer = null; }
     clearMeasureResumeTimer();
+    const detailOpts = { ...c.perf, viewportHeight: c.size[1] };
     if (!interacting) {
       interacting = true;
-      for (const l of c.layers.values()) l.model.setInteracting(true, c.camera);   // khung nhìn quá nặng: tạm ẩn chunk chi tiết xa camera
+      c.setInteractingDpr(true);
+      for (const l of c.layers.values()) l.model.setInteracting(true, c.camera, detailOpts);
       if (measure.isArmed) measure.handleLeave();
-    } else for (const l of c.layers.values()) l.model.updateDetail(c.camera);   // zoom bằng con lăn gọi begin liên tục
+    } else for (const l of c.layers.values()) l.model.updateDetail(c.camera, detailOpts);   // zoom bằng con lăn gọi begin liên tục
     if (autoEndMs != null) {
       idleTimer = window.setTimeout(endInteraction, autoEndMs);
     }

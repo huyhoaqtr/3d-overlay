@@ -193,16 +193,27 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   const c = engine.ctx;
   ctx = c;
 
+  let interactingDpr = false;
   const fitSize = () => {
     const w = host.clientWidth, h = host.clientHeight;
-    // tỉ lệ điểm ảnh đổi (kéo cửa sổ sang màn hình khác, zoom trình duyệt) -> dựng lại bộ đệm canvas cho nét
-    const pr = Math.min(window.devicePixelRatio, maxPixelRatio);
-    const prChanged = pr !== gl.getPixelRatio();
+    // tỉ lệ điểm ảnh đổi (kéo cửa sổ sang màn hình khác, zoom trình duyệt, hoặc dynamic resolution khi điều hướng)
+    const basePr = Math.min(window.devicePixelRatio, maxPixelRatio);
+    const pr = interactingDpr && c.perf.dynamicResolution
+      ? Math.min(basePr, Math.max(0.5, c.perf.interactingPixelRatio))
+      : basePr;
+    const prChanged = Math.abs(pr - gl.getPixelRatio()) > 1e-3;
+    const sizeChanged = c.size[0] !== w || c.size[1] !== h;
     if (prChanged) gl.setPixelRatio(pr);
-    if (w > 0 && h > 0 && (prChanged || c.size[0] !== w || c.size[1] !== h)) {
+    if (w > 0 && h > 0 && (prChanged || sizeChanged)) {
       gl.setSize(w, h, false);
-      engine.resize(w, h);
+      if (sizeChanged) engine.resize(w, h);
     }
+  };
+  c.setInteractingDpr = (on: boolean) => {
+    if (interactingDpr === on) return;
+    interactingDpr = on;
+    fitSize();
+    c.invalidate();
   };
 
   // --- áp tuỳ chọn (cùng thứ tự các effect của <Viewer> React trước đây)

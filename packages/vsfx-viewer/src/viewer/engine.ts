@@ -13,8 +13,8 @@ import { createExplode } from './explode';
 import { createModifyTool } from './modify/modifyTool';
 import { createSectionTool } from './section/sectionTool';
 import { createCursorManager } from './cursors';
+import { DEFAULT_PERFORMANCE_OPTIONS, type ViewerCallbacks, type ViewerCamera, type ViewerContext, type ViewerHandle } from './types';
 import type { SelectionApi } from './selectionApi';
-import type { ViewerCallbacks, ViewerCamera, ViewerContext, ViewerHandle } from './types';
 import { createViewAnimations } from './viewAnimations';
 import { createWheelZoom } from './wheelZoom';
 
@@ -74,6 +74,8 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     capGroup: rig.capGroup,
     envMap: rig.envMap,
     selectionStyle: {},
+    perf: { ...DEFAULT_PERFORMANCE_OPTIONS },
+    setInteractingDpr: () => {},
     cursors: createCursorManager(gl.domElement),
   } as unknown as ViewerContext;   // các trường còn lại (invalidate, measure, snapView…) gán ngay bên dưới
 
