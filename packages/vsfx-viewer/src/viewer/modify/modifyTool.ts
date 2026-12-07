@@ -129,9 +129,10 @@ export function createModifyTool(
       }
     };
   }
-  tcHelper.visible = false;
   c.scene.add(tcHelper);
   tc.attach(pivot);
+  tc.enabled = false;
+  tcHelper.visible = false;
 
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();

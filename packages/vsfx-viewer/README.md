@@ -125,6 +125,8 @@ client.terminate();
 
 ## Dùng với React
 
+Xem hướng dẫn đầy đủ (cài đặt, đọc file bằng `VsfxWorkerClient`, hook quản lý nhiều layer, props, lệnh qua `ref`, 2D sheet, Next.js, xử lý lỗi) tại [docs/react.md](./docs/react.md).
+
 ```tsx
 import { useRef } from 'react';
 import { Viewer, type ViewerHandle, type ViewLayer } from 'vsfx-viewer/react';
