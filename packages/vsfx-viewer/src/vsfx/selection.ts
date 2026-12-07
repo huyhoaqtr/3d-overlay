@@ -127,12 +127,45 @@ export class SelectionController {
       if (buildBvh) this.model.ensureProtoBvh();
       best = firstValid(raycaster.intersectObjects(inst, false), null);
     }
+    const dbgBatches: unknown[] = [];
+    const instBest = best ? { id: best.id, handle: this.model.entityHandles[best.id], name: this.model.entityNames[best.id], d: +best.distance.toFixed(3) } : null;
     // phần nướng: batch gần trước (theo điểm vào hộp bao); hết khi batch kế tiếp bắt đầu xa hơn giao điểm tốt nhất -> chỉ dựng BVH cho batch cần
-    for (const { b, t } of this.model.batchesAlongRay(raycaster.ray, buildBvh)) {
-      if (best && t > best.distance) break;
+    const along = this.model.batchesAlongRay(raycaster.ray, buildBvh);
+    for (const { b, t } of along) {
+      if (best && t > best.distance) {
+        dbgBatches.push({ kind: b.kind, t: +t.toFixed(3), breakBestD: +best.distance.toFixed(3) });
+        break;
+      }
       this.model.ensureBatchBvh(b);
-      const r = firstValid(raycaster.intersectObject(b.mesh, false), b);
+      const rawHits = raycaster.intersectObject(b.mesh, false);
+      const r = firstValid(rawHits, b);
+      dbgBatches.push({
+        kind: b.kind,
+        t: +t.toFixed(3),
+        rawHits: rawHits.slice(0, 3).map(h => {
+          const eid = h.faceIndex != null ? this.model.entityAt(b, h.faceIndex) : null;
+          return {
+            d: +h.distance.toFixed(3),
+            fi: h.faceIndex,
+            eid,
+            h: eid != null ? this.model.entityHandles[eid] : null,
+            hid: eid != null ? this.model.isHidden(eid) : null,
+            unsel: eid != null ? this.model.isUnselectable(eid) : null,
+          };
+        }),
+        picked: r ? { id: r.id, h: this.model.entityHandles[r.id], d: +r.distance.toFixed(3) } : null,
+      });
       if (r && (!best || r.distance < best.distance)) best = r;
+    }
+    if (buildBvh) {
+      console.log('[pick-debug]', {
+        firstHitOnly: (raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly,
+        ray: { o: raycaster.ray.origin.toArray().map(n => +n.toFixed(3)), dir: raycaster.ray.direction.toArray().map(n => +n.toFixed(4)) },
+        instBest,
+        alongCount: along.length,
+        batches: dbgBatches,
+        final: best ? { id: best.id, h: this.model.entityHandles[best.id], name: this.model.entityNames[best.id], d: +best.distance.toFixed(3) } : null,
+      });
     }
     // Đường gấp khúc (kiểu 05) mỏng nên bắt bằng dung sai theo PIXEL: Three chỉ nhận ngưỡng theo đơn vị world, nên lấy ngưỡng
     // rộng rồi lọc lại theo khoảng cách từ điểm trúng tới tia so với kích thước 1 pixel tại khoảng cách đó.

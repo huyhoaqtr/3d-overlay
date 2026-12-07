@@ -1,6 +1,6 @@
 import React from 'react';
 import type { SelectionInfo } from 'vsfx-viewer';
-import { EyeOffIcon, IsolateIcon, InfoIcon, CloseIcon } from '../ui/Icons';
+import { EyeOffIcon, IsolateIcon, CloseIcon } from '../ui/Icons';
 
 interface SelectionHUDProps {
   selection: SelectionInfo;
@@ -70,12 +70,6 @@ export const SelectionHUD: React.FC<SelectionHUDProps> = ({
         <button className="hud-btn" onClick={onClearColor} title="Xóa màu đã tô">
           <span>Xóa màu</span>
         </button>
-
-        <button className="hud-btn" onClick={onOpenProperties} title="Xem thuộc tính">
-          <InfoIcon size={14} />
-          <span>Thuộc tính</span>
-        </button>
-
         <button className="hud-btn-close" onClick={onClear} title="Bỏ chọn (Esc)">
           <CloseIcon size={13} />
         </button>

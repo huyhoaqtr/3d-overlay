@@ -240,6 +240,8 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
 
   const onDown = (e: PointerEvent) => {
     if (c.modify.isDragging()) { down = null; return; }
+    // Chuột chỉ có 1 con trỏ: dọn pointerId cũ nếu bị kẹt do pointerup ở ngoài canvas
+    if (e.pointerType === 'mouse') activePointers.clear();
     activePointers.add(e.pointerId);
     controlsLastY = e.clientY;
     if (activePointers.size > 1) {
@@ -568,12 +570,18 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     ndc.set((x / rect.width) * 2 - 1, -(y / rect.height) * 2 + 1);
     raycaster.setFromCamera(ndc, c.camera);
     const clipPlanes = renderer.clippingPlanes;
-    (raycaster as THREE.Raycaster & { firstHitOnly: boolean }).firstHitOnly = !clipPlanes.length;
+    const rc = raycaster as THREE.Raycaster & { firstHitOnly: boolean };
+    // Tắt firstHitOnly khi pick để BVH không dừng ở tam giác ẩn/superseded/unselectable nằm phía trước trong cùng batch rồi bỏ qua luôn vật hiện phía sau
+    rc.firstHitOnly = false;
     let best: { l: LayerState; id: number; distance: number } | null = null;
-    for (const l of c.layers.values()) {
-      if (!l.holder.visible) continue;
-      const h = l.selection.hitTest(raycaster, clipPlanes);
-      if (h && (!best || h.distance < best.distance)) best = { l, id: h.id, distance: h.distance };
+    try {
+      for (const l of c.layers.values()) {
+        if (!l.holder.visible) continue;
+        const h = l.selection.hitTest(raycaster, clipPlanes);
+        if (h && (!best || h.distance < best.distance)) best = { l, id: h.id, distance: h.distance };
+      }
+    } finally {
+      rc.firstHitOnly = true;
     }
     return best;
   };
@@ -659,12 +667,32 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
     }
   };
 
+  const onWindowPointerEnd = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      controlsDragKind = null;
+      if (!orbitDrag?.active && !panDrag?.active) c.cursors.setActiveDrag(null);
+    }
+  };
+  const onWindowBlur = () => {
+    activePointers.clear();
+    down = null;
+    cubeCtlDown = null;
+    controlsDragKind = null;
+    cancelOrbitDrag();
+    cancelPanDrag();
+    c.cursors.setActiveDrag(null);
+  };
+
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointerup', onUp);
   dom.addEventListener('pointercancel', onCancel);
   dom.addEventListener('dblclick', onDblClick);
   dom.addEventListener('pointermove', onMove, { capture: true });
   dom.addEventListener('pointerleave', onLeave);
+  window.addEventListener('pointerup', onWindowPointerEnd);
+  window.addEventListener('pointercancel', onWindowPointerEnd);
+  window.addEventListener('blur', onWindowBlur);
 
   return {
     begin,
@@ -680,6 +708,9 @@ export function createInteraction(c: ViewerContext, selection: SelectionApi): In
       dom.removeEventListener('dblclick', onDblClick);
       dom.removeEventListener('pointermove', onMove, { capture: true } as EventListenerOptions);
       dom.removeEventListener('pointerleave', onLeave);
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
+      window.removeEventListener('blur', onWindowBlur);
       if (boxEl.parentNode) boxEl.parentNode.removeChild(boxEl);
       controls.removeEventListener('start', onControlsStart);
       controls.removeEventListener('end', onControlsEnd);
