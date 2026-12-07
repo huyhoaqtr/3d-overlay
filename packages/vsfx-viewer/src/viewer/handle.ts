@@ -92,6 +92,16 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
       }
       c.invalidate();
     },
+    setZoomSpeed: speed => {
+      const c = getCtx();
+      if (!c) return;
+      const s = Math.max(0.05, Number.isFinite(speed) ? speed : 1);
+      c.zoomSpeed = s;
+      c.controls.zoomSpeed = s;
+    },
+    setFirstPersonInvertLook: invert => {
+      getCtx()?.firstPerson.setInvertLook(invert);
+    },
     fitToView: () => {
       const c = getCtx();
       if (c) fitView(c);

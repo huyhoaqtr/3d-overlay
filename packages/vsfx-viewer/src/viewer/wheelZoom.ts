@@ -3,9 +3,6 @@ import { updateCameraNear, updatePanSpeed } from './cameraUtils';
 import type { Interaction } from './interaction';
 import type { ViewerContext } from './types';
 
-/** Hệ số tốc độ zoom con lăn (1 = gốc). */
-const ZOOM_SPEED = 3;
-
 /**
  * Zoom bằng con lăn. Orthographic: đổi `zoom`, bám theo con trỏ. Perspective: zoom theo con trỏ chuẩn CAD/BIM — raycast tới
  * bề mặt dưới chuột, cho phép đi xuyên qua tường/vỏ ống khi đã vào sát. Ở 1st Person không zoom (di chuyển bằng WASD).
@@ -63,7 +60,8 @@ export function createWheelZoom(c: ViewerContext, interaction: Interaction) {
     }
 
     const isZoomIn = e.deltaY < 0;
-    const zoomFactor = Math.min(Math.max(Math.abs(e.deltaY) / 100, 0.1), 2.0) * ZOOM_SPEED;
+    const zoomSpeed = Math.max(0.05, Number.isFinite(c.zoomSpeed) ? c.zoomSpeed : 1);
+    const zoomFactor = Math.min(Math.max(Math.abs(e.deltaY) / 100, 0.1), 2.0) * zoomSpeed;
     if ((c.camera as THREE.OrthographicCamera).isOrthographicCamera) {
       const scale = Math.pow(1.15, zoomFactor);
       const o = c.camera as THREE.OrthographicCamera;

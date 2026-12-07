@@ -5,7 +5,7 @@ import type { ViewerCamera, ViewerContext } from './types';
 export function setSheetControls(c: ViewerContext, sheet: boolean) {
   const ctl = c.controls;
   ctl.enableRotate = !sheet;
-  ctl.mouseButtons = { LEFT: sheet ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };   // chuột phải không pan (pan qua lệnh Pan)
+  ctl.mouseButtons = { LEFT: sheet ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
   ctl.touches = { ONE: sheet ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   ctl.screenSpacePanning = true;
 }

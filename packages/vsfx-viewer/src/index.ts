@@ -31,6 +31,7 @@ export type {
 export { DEFAULT_PERFORMANCE_OPTIONS } from './viewer/types';
 export type {
   CameraSnapshot,
+  FirstPersonInvertLook,
   ModifyChange,
   ModifyMode,
   ModifyState,

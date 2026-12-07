@@ -10,7 +10,7 @@ import { createViewerHandle } from './handle';
 import { syncLayers } from './layerSync';
 import { applyNavMode } from './navMode';
 import { createSelectionApi } from './selectionApi';
-import type { ViewerCallbacks, ViewerContext, ViewerHandle, ViewLayer } from './types';
+import type { FirstPersonInvertLook, ViewerCallbacks, ViewerContext, ViewerHandle, ViewLayer } from './types';
 
 /** Tuỳ chọn hiển thị / điều hướng của khung nhìn; đổi sau bằng các hàm `set…` của `VsfxViewer`. */
 export interface ViewerOptions extends ViewerCallbacks {
@@ -48,6 +48,10 @@ export interface ViewerOptions extends ViewerCallbacks {
   axesPosition?: OverlayPosition;
   /** màu highlight đối tượng đang chọn: `{ fillColor, fillOpacity, edgeColor }` (mặc định cam '#ff9800', phủ 0.35) */
   selectionStyle?: SelectionStyle;
+  /** hệ số tốc độ zoom (1 = mặc định) */
+  zoomSpeed?: number;
+  /** đảo chiều xoay góc nhìn khi kéo chuột ở chế độ First Person (mặc định `false`) */
+  firstPersonInvertLook?: FirstPersonInvertLook;
 }
 
 /** Tuỳ chọn của `VsfxViewer.open`. */
@@ -131,6 +135,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     fpsPosition,
     axesPosition,
     selectionStyle,
+    zoomSpeed = 1,
+    firstPersonInvertLook = false,
     ...rest
   } = options;
   const opts = {
@@ -273,6 +279,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   applyFpsPosition(fpsPosition);
   applyAxesPosition(axesPosition);
   applySelectionStyle(selectionStyle);
+  handle.setZoomSpeed?.(zoomSpeed);
+  handle.setFirstPersonInvertLook?.(firstPersonInvertLook);
 
   // --- vòng lặp khung hình: theo dõi kích thước phần tử chứa, engine chỉ dựng khi `state.dirty`
   let raf = 0;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { setActiveCamera } from '../cameraUtils';
-import type { ViewerCamera, ViewerContext } from '../types';
+import type { FirstPersonInvertLook, ViewerCamera, ViewerContext } from '../types';
 import {
   FP_EYE, FP_FOV, FP_LOOK_SENS, FP_NEAR, FP_PITCH_LIMIT, FP_POP, FP_STEP, FP_VERT_SPEED, FP_WALK_SPEED, fpScaleFor,
 } from './constants';
@@ -28,12 +28,21 @@ export interface FirstPersonController {
   drawMinimapIfDirty(): void;
   /** vẽ lại minimap (sau khi cảnh chính vừa dựng) */
   drawMinimap(): void;
+  /** đảo chiều xoay góc nhìn khi kéo chuột (`true` = đảo cả ngang/dọc) */
+  setInvertLook(invert?: FirstPersonInvertLook): void;
   dispose(): void;
 }
 
 export function createFirstPerson(c: ViewerContext): FirstPersonController {
   const { perspCamera, controls, cubeNav, renderer } = c;
   const dom = renderer.domElement;
+
+  let invertX = false;
+  let invertY = false;
+  const setInvertLook = (invert: FirstPersonInvertLook = false) => {
+    if (typeof invert === 'boolean') { invertX = invert; invertY = invert; }
+    else { invertX = !!invert.x; invertY = !!invert.y; }
+  };
 
   const fp = {
     speedMul: 1,
@@ -167,8 +176,8 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     if (!fp.dragging || e.pointerId !== fp.lookPointerId) return;
     const dx = e.clientX - fp.lx, dy = e.clientY - fp.ly;
     fp.lx = e.clientX; fp.ly = e.clientY;
-    fp.yaw += dx * FP_LOOK_SENS;
-    fp.pitch = THREE.MathUtils.clamp(fp.pitch + dy * FP_LOOK_SENS, -FP_PITCH_LIMIT, FP_PITCH_LIMIT);
+    fp.yaw += (invertX ? 1 : -1) * dx * FP_LOOK_SENS;
+    fp.pitch = THREE.MathUtils.clamp(fp.pitch + (invertY ? 1 : -1) * dy * FP_LOOK_SENS, -FP_PITCH_LIMIT, FP_PITCH_LIMIT);
     applyView();
   };
   const onPointerUp = (e: PointerEvent) => {
@@ -434,6 +443,7 @@ export function createFirstPerson(c: ViewerContext): FirstPersonController {
     exit,
     step,
     moveForward,
+    setInvertLook,
     drawMinimapIfDirty: minimap.drawIfDirty,
     drawMinimap: minimap.draw,
     dispose() {

@@ -19,7 +19,7 @@ interface CompareWorkspaceProps {
   /** Trả về hàm tải buffer .vsfx theo tên file trong danh sách samples (file trên server ODA) */
   fetchSample: (name: string) => () => Promise<ArrayBuffer>;
   initialModelA?: CompareInitialModel | null;
-  viewOptions: ViewOptions;
+  viewOptions: ViewOptions & { zoomSpeed?: number };
   onExit: () => void;
 }
 
@@ -439,6 +439,7 @@ export const CompareWorkspace: React.FC<CompareWorkspaceProps> = ({
           edges={viewOptions.edges}
           light={viewOptions.light}
           contrast={viewOptions.contrast}
+          zoomSpeed={viewOptions.zoomSpeed}
           navCommand={navCommand}
           onLayerSize={(_k, size) => setPaneA(p => ({ ...p, size }))}
           onSelect={info => handleSelect('A', info)}
@@ -469,6 +470,7 @@ export const CompareWorkspace: React.FC<CompareWorkspaceProps> = ({
           edges={viewOptions.edges}
           light={viewOptions.light}
           contrast={viewOptions.contrast}
+          zoomSpeed={viewOptions.zoomSpeed}
           navCommand={navCommand}
           onLayerSize={(_k, size) => setPaneB(p => ({ ...p, size }))}
           onSelect={info => handleSelect('B', info)}

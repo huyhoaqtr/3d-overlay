@@ -10,7 +10,7 @@ const HANDLE_METHODS = [
   'deleteSelectedMeasure', 'clearAllMeasures', 'resetTools',
   'setModifyMode', 'setModifyNav', 'setModifyPosition', 'setModifyRotation', 'setModifyScale',
   'duplicateSelected', 'deleteSelectedEntities', 'modifyUndo', 'modifyRedo', 'clearModifyChanges', 'getModifyChanges',
-  'setPerformanceOptions',
+  'setPerformanceOptions', 'setZoomSpeed', 'setFirstPersonInvertLook',
 ] as const satisfies readonly (keyof ViewerHandle)[];
 
 /**
@@ -38,6 +38,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     axesPosition,
     selectionStyle,
     performance,
+    zoomSpeed = 1,
+    firstPersonInvertLook = true,
     measureUnit = 'm',
     measurePrecision = 'Auto',
     onLayerSize,
@@ -103,6 +105,11 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     viewer?.setViewCubeTheme(light ? 'light' : 'dark');
   }, [viewer, light]);
   useEffect(() => { viewer?.setContrast(contrast); }, [viewer, contrast]);
+  useEffect(() => { viewer?.setZoomSpeed?.(zoomSpeed); }, [viewer, zoomSpeed]);
+  const fpInvertKey = typeof firstPersonInvertLook === 'boolean'
+    ? firstPersonInvertLook
+    : `${!!firstPersonInvertLook?.x}:${!!firstPersonInvertLook?.y}`;
+  useEffect(() => { viewer?.setFirstPersonInvertLook?.(firstPersonInvertLook); }, [viewer, fpInvertKey]);
   useEffect(() => { viewer?.setLayers(layers); }, [viewer, layers]);
   useEffect(() => { viewer?.setHighlight(highlightKey); }, [viewer, highlightKey]);
   useEffect(() => { viewer?.setEdges(edges); }, [viewer, edges]);

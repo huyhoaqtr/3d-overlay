@@ -22,6 +22,7 @@ export interface DisplayOptions extends ViewOptions {
   axesPosition: OverlayPosition;
   selectionStyle: DemoSelectionStyle;
   performance: Required<PerformanceOptions>;
+  zoomSpeed: number;
 }
 
 export type ActiveTab = 'views' | 'sheets' | 'viewpoints' | 'overlay' | 'modelBrowser' | 'properties' | 'settings' | null;

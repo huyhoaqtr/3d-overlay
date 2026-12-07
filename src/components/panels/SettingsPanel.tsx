@@ -303,6 +303,38 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
       <div className="panel-section">
         <div className="section-title">
+          <span>ĐIỀU HƯỚNG (NAVIGATION)</span>
+        </div>
+
+        <div className="slider-control-group">
+          <div className="slider-header">
+            <span className="control-label">Tốc độ zoom:</span>
+            <span className="slider-value">{options.zoomSpeed.toFixed(2)}x</span>
+          </div>
+          <input
+            type="range"
+            min={0.25}
+            max={5}
+            step={0.25}
+            value={options.zoomSpeed}
+            className="panel-range-slider"
+            onChange={e => onOptionsChange({ ...options, zoomSpeed: Number(e.target.value) })}
+          />
+          <div className="slider-footer">
+            <span className="slider-hint">Áp dụng cho cuộn chuột và công cụ Zoom</span>
+            <button
+              className="slider-reset-btn"
+              onClick={() => onOptionsChange({ ...options, zoomSpeed: 1 })}
+              title="Đặt lại tốc độ mặc định (1.00x)"
+            >
+              Mặc định
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="panel-section">
+        <div className="section-title">
           <span>HIỆU NĂNG ĐIỀU HƯỚNG (MODEL LỚN)</span>
         </div>
 

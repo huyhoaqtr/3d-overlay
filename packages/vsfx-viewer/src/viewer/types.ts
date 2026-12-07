@@ -17,6 +17,9 @@ import type { ModifyTool } from './modify/modifyTool';
 
 export type ModifyMode = 'translate' | 'rotate' | 'scale';
 
+/** Đảo chiều xoay góc nhìn khi kéo chuột ở chế độ First Person (`true` = đảo cả ngang/dọc; mặc định `false`). */
+export type FirstPersonInvertLook = boolean | { x?: boolean; y?: boolean };
+
 /** Tuỳ chọn tối ưu hiệu năng khi điều hướng (orbit / pan / zoom / 1st person) cho model lớn. */
 export interface PerformanceOptions {
   /** Hạ tạm DPR (pixel ratio) khi đang điều hướng để giảm tải GPU trên màn hình độ phân giải cao. */
@@ -145,6 +148,10 @@ export interface ViewerHandle {
   clearModifyChanges?(): void;
   getModifyChanges?(): ModifyChange[];
   setPerformanceOptions?(opts: PerformanceOptions): void;
+  /** đặt hệ số tốc độ zoom (1 = mặc định) */
+  setZoomSpeed?(speed: number): void;
+  /** đảo chiều xoay góc nhìn khi kéo chuột ở chế độ First Person (mặc định `false`) */
+  setFirstPersonInvertLook?(invert: FirstPersonInvertLook): void;
 }
 
 /** Props của component `<Viewer>` (`vsfx-viewer/react`). */
@@ -179,6 +186,10 @@ export interface ViewerProps {
   selectionStyle?: SelectionStyle;
   /** tuỳ chọn tối ưu hiệu năng khi điều hướng model lớn */
   performance?: PerformanceOptions;
+  /** hệ số tốc độ zoom (1 = mặc định) */
+  zoomSpeed?: number;
+  /** đảo chiều xoay góc nhìn khi kéo chuột ở chế độ First Person (mặc định `false`) */
+  firstPersonInvertLook?: FirstPersonInvertLook;
   measureUnit?: MeasureUnit;
   measurePrecision?: MeasurePrecision;
   /** kích thước (m) của từng layer, theo trục file (dài, rộng, cao) */
@@ -311,6 +322,8 @@ export interface ViewerContext {
   selectionStyle: SelectionStyle;
   /** cấu hình tối ưu hiệu năng khi điều hướng */
   perf: Required<PerformanceOptions>;
+  /** hệ số tốc độ zoom (con lăn chuột + công cụ Zoom) */
+  zoomSpeed: number;
   /** bật/tắt DPR thấp tạm thời khi đang điều hướng */
   setInteractingDpr: (on: boolean) => void;
   /** dựng lại nắp mặt cắt; `interactive` = đang kéo mặt cắt (nắp quá lớn trên máy ít RAM thì tạm ẩn, dựng khi thả) */

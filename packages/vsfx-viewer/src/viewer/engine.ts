@@ -75,6 +75,7 @@ export function createViewerEngine(opts: ViewerEngineOptions): ViewerEngine {
     envMap: rig.envMap,
     selectionStyle: {},
     perf: { ...DEFAULT_PERFORMANCE_OPTIONS },
+    zoomSpeed: 1,
     setInteractingDpr: () => {},
     cursors: createCursorManager(gl.domElement),
   } as unknown as ViewerContext;   // các trường còn lại (invalidate, measure, snapView…) gán ngay bên dưới
