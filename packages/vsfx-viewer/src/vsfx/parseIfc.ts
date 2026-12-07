@@ -116,7 +116,7 @@ export function parseIfc(raw: Uint8Array, shells: Shell[], nodes: IfcNode[], pre
   const nodeAt = (p: number) => lastLE(nodes, p, n => n.off);
 
   // Mỗi header -> một "phần" gồm các shell đứng sau nó (tới header/node kế tiếp).
-  const isSub = (n: string) => n === '' || n.endsWith('::IfcShapeRepresentation');
+  const isSub = (n: string) => n === '' || n === 'IfcShapeRepresentation' || n.endsWith('::IfcShapeRepresentation');
   const top: TopEntity[] = [];
   /** part có độ đục node gần 0 -> độ đục gốc (để trả lại khi part không có tấm kính nào, xem dưới) */
   const weakAlpha = new Map<Part, number>();
