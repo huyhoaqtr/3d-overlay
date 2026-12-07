@@ -174,6 +174,11 @@ export interface InstGroup {
   sphere: THREE.Sphere;
   /** mọi instance đều đang ẩn -> tắt hẳn draw call */
   empty?: boolean;
+  /** bán kính boundingBox local của 1 instance mẫu (dùng cho LOD theo kích thước màn hình) */
+  protoRadius?: number;
+  /** LOD hộp bao 12 tam giác dùng chung `attr` (tạo lười khi bật instancedLod) */
+  lodMesh?: THREE.InstancedMesh;
+  lodActive?: boolean;
 }
 
 /** Đoạn hình học của một entity: đoạn trong batch nướng, hoặc (có `inst`) cả part của mẫu đặt bằng ma trận instance `inst.index` của nhóm. */
@@ -643,6 +648,8 @@ export class SceneModel {
   private edgesOn = true;
   private interacting = false;
   private hideEdgesOnInteract = false;
+  private instancedLodOn = false;
+  private lodCheckedAt = 0;
   private progressiveRestoring = false;
   private adaptiveBudget = 8_000_000;
   /** chunk chi tiết đang tạm ẩn (chỉ trong lúc điều hướng) */
@@ -916,9 +923,94 @@ export class SceneModel {
     }
     for (const g of this.instGroups) {
       const on = !drop?.has(g) && !g.empty;
-      for (const m of g.meshes) m.visible = on;
-      g.lines.forEach((l, k) => { l.visible = on && showEdges && g.parts[k].range!.eCount > 0; });
+      const useLod = on && this.instancedLodOn && !!g.lodActive && !!g.lodMesh;
+      for (const m of g.meshes) m.visible = on && !useLod;
+      g.lines.forEach((l, k) => { l.visible = on && !useLod && showEdges && g.parts[k].range!.eCount > 0; });
+      if (g.lodMesh) g.lodMesh.visible = useLod;
     }
+  }
+
+  private static readonly LOD_MIN_TRIS = 60;
+
+  private ensureLodMesh(g: InstGroup) {
+    if (g.lodMesh || g.protoRadius === 0) return;
+    let tris = 0;
+    const pBox = new THREE.Box3();
+    for (const pb of g.parts) {
+      tris += triVertCount(pb.range!) / 3;
+      const geo = pb.mesh.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      if (geo.boundingBox) pBox.union(geo.boundingBox);
+    }
+    if (tris < SceneModel.LOD_MIN_TRIS || pBox.isEmpty()) {
+      g.protoRadius = 0;
+      return;
+    }
+    const sz = pBox.getSize(new THREE.Vector3());
+    const ctr = pBox.getCenter(new THREE.Vector3());
+    g.protoRadius = sz.length() * 0.5;
+    const boxGeo = new THREE.BoxGeometry(Math.max(1e-3, sz.x), Math.max(1e-3, sz.y), Math.max(1e-3, sz.z));
+    boxGeo.translate(ctr.x, ctr.y, ctr.z);
+    boxGeo.computeBoundingBox();
+    boxGeo.computeBoundingSphere();
+    const srcMat = (g.meshes.find((_, k) => g.parts[k].kind !== 'glass')?.material ?? g.meshes[0]?.material) as THREE.MeshLambertMaterial | undefined;
+    const lodMat = new THREE.MeshLambertMaterial({
+      color: srcMat?.color ? srcMat.color.clone() : 0xb0b0b0,
+      flatShading: true,
+    });
+    this.mats.push(lodMat);
+    const lod = new THREE.InstancedMesh(boxGeo, lodMat, g.entityIds.length);
+    lod.instanceMatrix = g.attr;
+    lod.boundingSphere = g.meshes[0]?.boundingSphere?.clone() ?? null;
+    lod.boundingBox = g.meshes[0]?.boundingBox?.clone() ?? null;
+    lod.raycast = () => { };
+    lod.matrixAutoUpdate = false;
+    lod.visible = false;
+    g.lodMesh = lod;
+    this.group.add(lod);
+  }
+
+  /** Chuyển các nhóm `InstancedMesh` phức tạp ở xa camera sang hộp bao 12 tam giác. */
+  updateInstancedLod(camera: THREE.Camera, enabled: boolean, minPx = 24, viewportHeight = 800) {
+    if (!this.instGroups.length) return;
+    if (!enabled) {
+      if (!this.instancedLodOn) return;
+      this.instancedLodOn = false;
+      for (const g of this.instGroups) g.lodActive = false;
+      this.applyVisibility();
+      return;
+    }
+    const now = performance.now();
+    if (this.instancedLodOn && now - this.lodCheckedAt < 100) return;
+    this.lodCheckedAt = now;
+    this.instancedLodOn = true;
+
+    camera.updateMatrixWorld();
+    this.group.updateMatrixWorld();
+    const eye = camera.getWorldPosition(new THREE.Vector3());
+    const vpH = viewportHeight || 800;
+    const persp = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? (camera as THREE.PerspectiveCamera) : null;
+    const ortho = !persp && (camera as THREE.OrthographicCamera).isOrthographicCamera ? (camera as THREE.OrthographicCamera) : null;
+    const perspScale = persp ? vpH / (2 * Math.tan(THREE.MathUtils.degToRad(persp.fov) * 0.5)) : 0;
+    const orthoScale = ortho ? (vpH * ortho.zoom) / Math.max(1e-6, ortho.top - ortho.bottom) : 0;
+    const worldScale = this.group.matrixWorld.getMaxScaleOnAxis();
+
+    let changed = false;
+    for (const g of this.instGroups) {
+      if (g.empty) continue;
+      if (g.protoRadius === undefined) this.ensureLodMesh(g);
+      if (!g.lodMesh || !g.protoRadius) continue;
+      this._sphere.copy(g.sphere).applyMatrix4(this.group.matrixWorld);
+      const dist = Math.max(1e-4, this._sphere.center.distanceTo(eye) - this._sphere.radius * 0.5);
+      const rWorld = g.protoRadius * worldScale;
+      const px = persp ? (rWorld * 2 * perspScale) / dist : rWorld * 2 * orthoScale;
+      const wantLod = px < minPx;
+      if (wantLod !== !!g.lodActive) {
+        g.lodActive = wantLod;
+        changed = true;
+      }
+    }
+    if (changed) this.applyVisibility();
   }
 
   /** Điều chỉnh độ mờ cạnh theo khoảng cách zoom để tránh bệt đen khi nhìn xa hoặc cạnh dày đặc. */
@@ -1540,6 +1632,7 @@ export class SceneModel {
     for (const g of this.instGroups) {
       for (const l of g.lines) l.geometry.dispose();
       for (const m of g.meshes) m.dispose();
+      if (g.lodMesh) { g.lodMesh.geometry.dispose(); g.lodMesh.dispose(); }
       for (const pb of g.parts) {
         if (seen.has(pb)) continue;
         seen.add(pb);

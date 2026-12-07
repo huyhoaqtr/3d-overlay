@@ -35,6 +35,10 @@ export interface PerformanceOptions {
   frameBudgetMs?: number;
   /** Sắp xếp vẽ vật liệu đục từ gần tới xa để tận dụng Early-Z trên GPU. */
   frontToBackSort?: boolean;
+  /** Chuyển các nhóm `InstancedMesh` có mẫu phức tạp ở xa camera sang hộp bao đơn giản (12 tam giác). */
+  instancedLod?: boolean;
+  /** Ngưỡng kích thước màn hình (px) của 1 instance để chuyển sang LOD hộp bao (mặc định 24). */
+  instancedLodPx?: number;
 }
 
 export const DEFAULT_PERFORMANCE_OPTIONS: Required<PerformanceOptions> = {
@@ -46,6 +50,8 @@ export const DEFAULT_PERFORMANCE_OPTIONS: Required<PerformanceOptions> = {
   progressiveRendering: false,
   frameBudgetMs: 16,
   frontToBackSort: false,
+  instancedLod: false,
+  instancedLodPx: 24,
 };
 export interface ModifyChange {
   kind: 'transform' | 'duplicate' | 'delete';

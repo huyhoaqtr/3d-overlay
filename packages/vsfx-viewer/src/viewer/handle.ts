@@ -84,6 +84,9 @@ export function createViewerHandle(getCtx: () => ViewerContext | null, selection
           ? (a, b) => (a.groupOrder - b.groupOrder) || (a.renderOrder - b.renderOrder) || (a.z - b.z) || (a.material.id - b.material.id) || (a.id - b.id)
           : null,
       );
+      if (!c.perf.instancedLod) {
+        for (const l of c.layers.values()) l.model.updateInstancedLod(c.camera, false, c.perf.instancedLodPx, c.size[1]);
+      }
       c.invalidate();
     },
     fitToView: () => {

@@ -52,6 +52,9 @@ export function createFrameTick(c: ViewerContext, callbacks: () => ViewerCallbac
     for (const l of c.layers.values()) {
       if (l.model.updateResidency(c.camera, l.holder.visible, SceneModel.GPU_BUDGET / shown)) morePaging = true;
       if (c.perf.progressiveRendering && l.model.stepProgressiveRestore()) morePaging = true;
+      if (l.holder.visible && c.perf.instancedLod) {
+        l.model.updateInstancedLod(c.camera, true, c.perf.instancedLodPx, c.size[1]);
+      }
     }
     const r0 = performance.now();
     renderer.render(scene, c.camera);

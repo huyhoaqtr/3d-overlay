@@ -423,6 +423,36 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             />
           </label>
 
+          <label className="setting-toggle-row">
+            <div className="setting-text">
+              <span className="setting-label">LOD hộp bao (InstancedMesh ở xa)</span>
+              <span className="setting-desc">Thay các đối tượng lặp phức tạp ở xa bằng hộp bao 12 tam giác</span>
+            </div>
+            <input
+              type="checkbox"
+              className="custom-toggle"
+              checked={perf.instancedLod}
+              onChange={() => setPerf({ instancedLod: !perf.instancedLod })}
+            />
+          </label>
+          {perf.instancedLod && (
+            <div className="slider-control-group">
+              <div className="slider-header">
+                <span className="control-label">Ngưỡng chuyển LOD:</span>
+                <span className="slider-value">{perf.instancedLodPx} px</span>
+              </div>
+              <input
+                type="range"
+                min={8}
+                max={64}
+                step={2}
+                value={perf.instancedLodPx}
+                className="panel-range-slider"
+                onChange={e => setPerf({ instancedLodPx: Number(e.target.value) })}
+              />
+            </div>
+          )}
+
           <div className="slider-footer">
             <span className="slider-hint">Áp dụng tức thì khi xoay, pan, zoom</span>
             <button
