@@ -187,33 +187,29 @@ export function createModifyTool(
     });
   };
 
+  const highlightMat = new THREE.MeshBasicMaterial({
+    color: HIGHLIGHT_COLOR,
+    transparent: true,
+    opacity: 0.35,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const sharedMats = new Map<string, THREE.Material>();
+
   const setItemHighlight = (item: ModifiedItem, on: boolean) => {
-    for (const h of item.highlights) {
-      h.parent?.remove(h);
-      const m = h as THREE.Mesh;
-      m.geometry.dispose();
-      (m.material as THREE.Material).dispose();
-    }
+    for (const h of item.highlights) h.parent?.remove(h);
     item.highlights = [];
     if (!on) return;
-    const mat = new THREE.MeshBasicMaterial({
-      color: HIGHLIGHT_COLOR,
-      transparent: true,
-      opacity: 0.35,
-      depthTest: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
     for (const src of item.meshes) {
-      const ov = new THREE.Mesh(src.geometry.clone(), mat.clone());
+      const ov = new THREE.Mesh(src.geometry, highlightMat);
       ov.raycast = () => { };
       item.group.add(ov);
       item.highlights.push(ov);
     }
-    mat.dispose();
   };
 
   const updatePivotFromSelection = () => {
@@ -269,26 +265,31 @@ export function createModifyTool(
     if (!rawParts.length) return null;
 
     const s = l.holder.scale.x;
-    const box = new THREE.Box3();
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     const scaledParts = rawParts.map(p => {
       const verts = new Float32Array(p.verts.length);
-      for (let i = 0; i < p.verts.length; i++) {
-        verts[i] = p.verts[i] * s;
+      for (let i = 0; i + 2 < p.verts.length; i += 3) {
+        const x = p.verts[i] * s, y = p.verts[i + 1] * s, z = p.verts[i + 2] * s;
+        verts[i] = x; verts[i + 1] = y; verts[i + 2] = z;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
       }
       const edges = new Float32Array(p.edges.length);
-      for (let i = 0; i < p.edges.length; i++) {
-        edges[i] = p.edges[i] * s;
-      }
-      for (let i = 0; i + 2 < verts.length; i += 3) {
-        box.expandByPoint(new THREE.Vector3(verts[i], verts[i + 1], verts[i + 2]));
-      }
-      for (let i = 0; i + 2 < edges.length; i += 3) {
-        box.expandByPoint(new THREE.Vector3(edges[i], edges[i + 1], edges[i + 2]));
+      for (let i = 0; i + 2 < p.edges.length; i += 3) {
+        const x = p.edges[i] * s, y = p.edges[i + 1] * s, z = p.edges[i + 2] * s;
+        edges[i] = x; edges[i + 1] = y; edges[i + 2] = z;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
       }
       return { ...p, verts, edges };
     });
 
-    const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    const center = minX <= maxX
+      ? new THREE.Vector3((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
+      : new THREE.Vector3();
     const group = new THREE.Group();
     group.position.copy(center);
 
@@ -305,27 +306,31 @@ export function createModifyTool(
         g.setAttribute('position', new THREE.BufferAttribute(p.verts, 3));
         if (p.colors) g.setAttribute('color', new THREE.BufferAttribute(p.colors, 3, p.colorsNormalized));
         if (p.kind === 'glass') g.computeVertexNormals();
-        g.computeBoundingSphere();
         const srcMat = p.material as THREE.MeshLambertMaterial & THREE.MeshStandardMaterial;
-        const mat = p.kind === 'glass'
-          ? new THREE.MeshStandardMaterial({
-              color: srcMat.color?.clone() ?? 0xffffff,
-              emissive: srcMat.emissive?.clone() ?? 0x000000,
-              side: THREE.DoubleSide,
-              transparent: true,
-              opacity: srcMat.opacity ?? 0.5,
-              roughness: srcMat.roughness ?? 0.3,
-              metalness: srcMat.metalness ?? 0,
-              depthWrite: false,
-            })
-          : new THREE.MeshLambertMaterial({
-              ...(p.colors ? { vertexColors: true } : { color: srcMat.color?.clone() ?? 0xffffff }),
-              side: THREE.DoubleSide,
-              flatShading: true,
-              polygonOffset: true,
-              polygonOffsetFactor: 1,
-              polygonOffsetUnits: 1,
-            });
+        const matKey = `${p.kind}:${srcMat.uuid}:${p.colors ? 1 : 0}`;
+        let mat = sharedMats.get(matKey);
+        if (!mat) {
+          mat = p.kind === 'glass'
+            ? new THREE.MeshStandardMaterial({
+                color: srcMat.color?.clone() ?? 0xffffff,
+                emissive: srcMat.emissive?.clone() ?? 0x000000,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: srcMat.opacity ?? 0.5,
+                roughness: srcMat.roughness ?? 0.3,
+                metalness: srcMat.metalness ?? 0,
+                depthWrite: false,
+              })
+            : new THREE.MeshLambertMaterial({
+                ...(p.colors ? { vertexColors: true } : { color: srcMat.color?.clone() ?? 0xffffff }),
+                side: THREE.DoubleSide,
+                flatShading: true,
+                polygonOffset: true,
+                polygonOffsetFactor: 1,
+                polygonOffsetUnits: 1,
+              });
+          sharedMats.set(matKey, mat);
+        }
         const m = new THREE.Mesh(g, mat);
         group.add(m);
         meshes.push(m);
@@ -333,14 +338,18 @@ export function createModifyTool(
       if (p.edges.length) {
         const eg = new THREE.BufferGeometry();
         eg.setAttribute('position', new THREE.BufferAttribute(p.edges, 3));
-        eg.computeBoundingSphere();
         const srcEdgeMat = p.edgeMaterial as THREE.LineBasicMaterial;
-        const edgeMat = new THREE.LineBasicMaterial({
-          color: srcEdgeMat.color?.clone() ?? 0x1a1a1a,
-          transparent: srcEdgeMat.transparent,
-          opacity: srcEdgeMat.opacity,
-          depthWrite: srcEdgeMat.depthWrite,
-        });
+        const edgeKey = `edge:${srcEdgeMat.uuid}`;
+        let edgeMat = sharedMats.get(edgeKey);
+        if (!edgeMat) {
+          edgeMat = new THREE.LineBasicMaterial({
+            color: srcEdgeMat.color?.clone() ?? 0x1a1a1a,
+            transparent: srcEdgeMat.transparent,
+            opacity: srcEdgeMat.opacity,
+            depthWrite: srcEdgeMat.depthWrite,
+          });
+          sharedMats.set(edgeKey, edgeMat);
+        }
         const lines = new THREE.LineSegments(eg, edgeMat);
         lines.raycast = () => { };
         group.add(lines);
@@ -348,7 +357,7 @@ export function createModifyTool(
     }
 
     c.world.add(group);
-    group.updateMatrixWorld(true);
+    group.updateMatrix();
     const uid = `mod_${nextUid++}`;
     const item: ModifiedItem = {
       uid,
@@ -367,7 +376,7 @@ export function createModifyTool(
   };
 
   /** Chuyển các entity gốc đang chọn sang ModifiedItem (ẩn bản gốc) để biến đổi trực tiếp. */
-  const ensureExtracted = (): ModifiedItem[] => {
+  const ensureExtracted = (skipPivotUpdate = false): ModifiedItem[] => {
     const extracted: ModifiedItem[] = [];
     internalSync = true;
     try {
@@ -389,7 +398,7 @@ export function createModifyTool(
       internalSync = false;
     }
     if (extracted.length) {
-      updatePivotFromSelection();
+      if (!skipPivotUpdate) updatePivotFromSelection();
       onSelectionChange();
     }
     return extracted;
@@ -483,6 +492,151 @@ export function createModifyTool(
 
   let pendingExtracted: ModifiedItem[] = [];
   let pendingBefore: ItemTransform[] | null = null;
+  let dragProxy: THREE.Group | null = null;
+  const DRAG_PROXY_THRESHOLD = 20;
+
+  const destroyDragProxy = () => {
+    if (!dragProxy) return;
+    dragProxy.parent?.remove(dragProxy);
+    const disposed = new Set<THREE.BufferGeometry>();
+    dragProxy.traverse(obj => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
+        if (!disposed.has(obj.geometry)) {
+          disposed.add(obj.geometry);
+          obj.geometry.dispose();
+        }
+      }
+    });
+    dragProxy = null;
+    for (const uid of selectedUids) {
+      const it = items.get(uid);
+      if (it) it.group.visible = true;
+    }
+  };
+
+  const buildDragProxy = () => {
+    destroyDragProxy();
+    if (selectedUids.size <= DRAG_PROXY_THRESHOLD) return;
+    pivot.updateMatrix();
+    const invPivot = pivot.matrix.clone().invert();
+    const relM = new THREE.Matrix4();
+
+    type MeshBucket = { mat: THREE.Material; verts: number; hasColor: boolean; pos: Float32Array; col: Float32Array | null; offset: number };
+    type EdgeBucket = { mat: THREE.Material; verts: number; pos: Float32Array; offset: number };
+    const meshBuckets = new Map<THREE.Material, MeshBucket>();
+    const edgeBuckets = new Map<THREE.Material, EdgeBucket>();
+
+    // Pass 1: đếm tổng số đỉnh theo từng material
+    for (const uid of selectedUids) {
+      const it = items.get(uid);
+      if (!it) continue;
+      for (const child of it.group.children) {
+        if (it.highlights.includes(child)) continue;
+        if (child instanceof THREE.Mesh) {
+          const pos = child.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+          if (!pos?.count) continue;
+          const mat = child.material as THREE.Material;
+          let b = meshBuckets.get(mat);
+          if (!b) { b = { mat, verts: 0, hasColor: false, pos: null!, col: null, offset: 0 }; meshBuckets.set(mat, b); }
+          b.verts += pos.count;
+          if (child.geometry.getAttribute('color')) b.hasColor = true;
+        } else if (child instanceof THREE.LineSegments) {
+          const pos = child.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+          if (!pos?.count) continue;
+          const mat = child.material as THREE.Material;
+          let b = edgeBuckets.get(mat);
+          if (!b) { b = { mat, verts: 0, pos: null!, offset: 0 }; edgeBuckets.set(mat, b); }
+          b.verts += pos.count;
+        }
+      }
+    }
+
+    for (const b of meshBuckets.values()) {
+      b.pos = new Float32Array(b.verts * 3);
+      if (b.hasColor) b.col = new Float32Array(b.verts * 3);
+    }
+    for (const b of edgeBuckets.values()) b.pos = new Float32Array(b.verts * 3);
+
+    // Pass 2: biến đổi đỉnh về hệ local của pivot và gộp vào buffer
+    for (const uid of selectedUids) {
+      const it = items.get(uid);
+      if (!it) continue;
+      it.group.updateMatrix();
+      relM.multiplyMatrices(invPivot, it.group.matrix);
+      const e = relM.elements;
+      const e0 = e[0], e1 = e[1], e2 = e[2], e4 = e[4], e5 = e[5], e6 = e[6];
+      const e8 = e[8], e9 = e[9], e10 = e[10], e12 = e[12], e13 = e[13], e14 = e[14];
+
+      for (const child of it.group.children) {
+        if (it.highlights.includes(child)) continue;
+        if (child instanceof THREE.Mesh) {
+          const posAttr = child.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+          if (!posAttr?.count) continue;
+          const b = meshBuckets.get(child.material as THREE.Material)!;
+          const src = posAttr.array as Float32Array;
+          const dst = b.pos;
+          let o = b.offset * 3;
+          for (let i = 0, n = posAttr.count * 3; i < n; i += 3) {
+            const x = src[i], y = src[i + 1], z = src[i + 2];
+            dst[o++] = e0 * x + e4 * y + e8 * z + e12;
+            dst[o++] = e1 * x + e5 * y + e9 * z + e13;
+            dst[o++] = e2 * x + e6 * y + e10 * z + e14;
+          }
+          if (b.col) {
+            const colAttr = child.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+            const cDst = b.col;
+            let co = b.offset * 3;
+            if (colAttr) {
+              const scale = colAttr.normalized ? 1 / 65535 : 1;
+              const cSrc = colAttr.array;
+              for (let i = 0, n = posAttr.count * 3; i < n; i++) cDst[co++] = cSrc[i] * scale;
+            } else {
+              for (let i = 0, n = posAttr.count * 3; i < n; i++) cDst[co++] = 1;
+            }
+          }
+          b.offset += posAttr.count;
+        } else if (child instanceof THREE.LineSegments) {
+          const posAttr = child.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+          if (!posAttr?.count) continue;
+          const b = edgeBuckets.get(child.material as THREE.Material)!;
+          const src = posAttr.array as Float32Array;
+          const dst = b.pos;
+          let o = b.offset * 3;
+          for (let i = 0, n = posAttr.count * 3; i < n; i += 3) {
+            const x = src[i], y = src[i + 1], z = src[i + 2];
+            dst[o++] = e0 * x + e4 * y + e8 * z + e12;
+            dst[o++] = e1 * x + e5 * y + e9 * z + e13;
+            dst[o++] = e2 * x + e6 * y + e10 * z + e14;
+          }
+          b.offset += posAttr.count;
+        }
+      }
+      it.group.visible = false;
+    }
+
+    const proxy = new THREE.Group();
+    for (const b of meshBuckets.values()) {
+      if (!b.verts) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(b.pos, 3));
+      if (b.col) g.setAttribute('color', new THREE.BufferAttribute(b.col, 3));
+      const m = new THREE.Mesh(g, b.mat);
+      m.raycast = () => { };
+      const hl = new THREE.Mesh(g, highlightMat);
+      hl.raycast = () => { };
+      proxy.add(m, hl);
+    }
+    for (const b of edgeBuckets.values()) {
+      if (!b.verts) continue;
+      const eg = new THREE.BufferGeometry();
+      eg.setAttribute('position', new THREE.BufferAttribute(b.pos, 3));
+      const l = new THREE.LineSegments(eg, b.mat);
+      l.raycast = () => { };
+      proxy.add(l);
+    }
+    pivot.add(proxy);
+    dragProxy = proxy;
+  };
 
   let tcDragging = false;
   const syncGizmoCursor = () => {
@@ -502,10 +656,15 @@ export function createModifyTool(
     tcDragging = dragging;
     c.controls.enabled = !dragging && !c.state.fpActive;
     if (dragging) {
-      pendingExtracted = ensureExtracted();
+      pendingExtracted = ensureExtracted(true);
       pendingBefore = captureSelectedTransforms();
       snapshotSelected();
+      buildDragProxy();
     } else {
+      if (dragProxy) {
+        applyPivotDelta();
+        destroyDragProxy();
+      }
       if (pendingBefore) {
         const after = captureSelectedTransforms();
         if (!transformsEqual(pendingBefore, after)) {
@@ -521,7 +680,14 @@ export function createModifyTool(
   });
 
   tc.addEventListener('objectChange', () => {
-    applyPivotDelta();
+    if (mode === 'scale') {
+      pivot.scale.set(
+        Math.max(1e-4, pivot.scale.x),
+        Math.max(1e-4, pivot.scale.y),
+        Math.max(1e-4, pivot.scale.z),
+      );
+    }
+    if (!dragProxy) applyPivotDelta();
     emitState();
     c.invalidate();
   });
@@ -543,21 +709,21 @@ export function createModifyTool(
       if (child instanceof THREE.Mesh) {
         const m = new THREE.Mesh(
           child.geometry.clone(),
-          (child.material as THREE.Material).clone(),
+          child.material,
         );
         group.add(m);
         meshes.push(m);
       } else if (child instanceof THREE.LineSegments) {
         const l = new THREE.LineSegments(
           child.geometry.clone(),
-          (child.material as THREE.Material).clone(),
+          child.material,
         );
         l.raycast = () => { };
         group.add(l);
       }
     }
     c.world.add(group);
-    group.updateMatrixWorld(true);
+    group.updateMatrix();
     const box = new THREE.Box3().setFromObject(group);
     const size = box.isEmpty() ? new THREE.Vector3(1, 1, 1) : box.getSize(new THREE.Vector3());
     group.position.x += Math.min(2, Math.max(0.25, size.x * 0.15));
@@ -587,12 +753,8 @@ export function createModifyTool(
   const removeModifiedItem = (item: ModifiedItem) => {
     detachItem(item);
     for (const child of item.group.children) {
-      if (child instanceof THREE.Mesh) {
+      if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
         child.geometry.dispose();
-        (child.material as THREE.Material).dispose();
-      } else if (child instanceof THREE.LineSegments) {
-        child.geometry.dispose();
-        (child.material as THREE.Material).dispose();
       }
     }
   };
@@ -723,9 +885,9 @@ export function createModifyTool(
       const before = captureSelectedTransforms();
       snapshotSelected();
       pivot.scale.set(
-        Math.abs(sx) < 1e-4 ? 1e-4 : sx,
-        Math.abs(sy) < 1e-4 ? 1e-4 : sy,
-        Math.abs(sz) < 1e-4 ? 1e-4 : sz,
+        Math.max(1e-4, Number.isFinite(sx) ? sx : 1),
+        Math.max(1e-4, Number.isFinite(sy) ? sy : 1),
+        Math.max(1e-4, Number.isFinite(sz) ? sz : 1),
       );
       applyPivotDelta();
       const after = captureSelectedTransforms();
@@ -1153,6 +1315,9 @@ export function createModifyTool(
     dispose() {
       this.clearAll();
       for (const m of helperMats) m.dispose();
+      for (const m of sharedMats.values()) m.dispose();
+      sharedMats.clear();
+      highlightMat.dispose();
       tc.dispose();
       c.scene.remove(tcHelper);
       c.world.remove(pivot);

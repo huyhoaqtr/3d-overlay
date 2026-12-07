@@ -42,6 +42,9 @@ body,
   font-family: var(--font-sans);
   background: var(--bg-app);
   color: var(--text-main);
+}
+
+.viewer {
   user-select: none;
 }
 

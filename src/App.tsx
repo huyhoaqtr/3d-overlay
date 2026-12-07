@@ -42,7 +42,7 @@ import { LoadingOverlay } from './components/viewport/LoadingOverlay';
 import { OverlayPanel, type LayerView, type LoadStatus } from './components/panels/OverlayPanel';
 import { deleteOdaFile, downloadOdaVsfx, listOdaFiles, listOdaModels, listOdaViewpoints, startOdaConversion, triggerBlobDownload, uploadOdaFile, uploadOdaFileVersion, type OdaFile, type OdaModelInfo, type OdaStatus } from './oda/odaApi';
 import { clearIfcCache, ensureIfcCached } from './oda/ifcCache';
-import { applyModifyChangesToIfc } from './oda/ifcSave';
+import { saveModifiedIfcInWorker } from './oda/ifcSaveClient';
 import { useOdaUploads } from './oda/useOdaUploads';
 import { useOdaDownloads } from './oda/useOdaDownloads';
 
@@ -636,7 +636,7 @@ export default function App() {
     try {
       onProgress(0, 'building');
       const buf = await ensureIfcCached(activeIfcFileId, primaryName);
-      const { data, applied, skipped } = await applyModifyChangesToIfc(buf, changes);
+      const { data, applied, skipped } = await saveModifiedIfcInWorker(buf, changes);
       const blob = new Blob([data as BlobPart], { type: 'application/octet-stream' });
 
       if (destination === 'download') {

@@ -32,8 +32,8 @@ interface ModifyToolbarProps {
 
 const AXES = ['X', 'Y', 'Z'] as const;
 
-const NumField: React.FC<{ axis: string; value: number; step: number; digits: number; disabled: boolean; onCommit: (v: number) => void }> = ({
-  axis, value, step, digits, disabled, onCommit,
+const NumField: React.FC<{ axis: string; value: number; step: number; digits: number; min?: number; disabled: boolean; onCommit: (v: number) => void }> = ({
+  axis, value, step, digits, min, disabled, onCommit,
 }) => {
   const [text, setText] = useState(value.toFixed(digits));
   const [editing, setEditing] = useState(false);
@@ -41,7 +41,11 @@ const NumField: React.FC<{ axis: string; value: number; step: number; digits: nu
   const commit = () => {
     setEditing(false);
     const v = Number(text);
-    if (Number.isFinite(v)) onCommit(v); else setText(value.toFixed(digits));
+    if (Number.isFinite(v)) {
+      const clamped = min !== undefined ? Math.max(min, v) : v;
+      setText(clamped.toFixed(digits));
+      onCommit(clamped);
+    } else setText(value.toFixed(digits));
   };
   return (
     <label className={`modify-field axis-${axis.toLowerCase()}`}>
@@ -49,6 +53,7 @@ const NumField: React.FC<{ axis: string; value: number; step: number; digits: nu
       <input
         type="number"
         step={step}
+        min={min}
         value={text}
         disabled={disabled}
         onFocus={() => setEditing(true)}
@@ -114,7 +119,7 @@ export const ModifyToolbar: React.FC<ModifyToolbarProps> = ({
         <div className="section-sub-toolbar modify-sub-toolbar">
           <div className={`modify-fields${disabled ? ' disabled' : ''}`}>
             {AXES.map((axis, i) => (
-              <NumField key={`${mode}-${axis}`} axis={axis} value={v[i]} step={step} digits={digits} disabled={disabled} onCommit={val => commit(i, val)} />
+              <NumField key={`${mode}-${axis}`} axis={axis} value={v[i]} step={step} digits={digits} min={mode === 'scale' ? 0.001 : undefined} disabled={disabled} onCommit={val => commit(i, val)} />
             ))}
             <span className="modify-unit">{unit}</span>
           </div>

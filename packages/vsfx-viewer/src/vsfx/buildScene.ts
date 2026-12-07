@@ -1079,7 +1079,7 @@ export class SceneModel {
         }
       }
       out.push({
-        verts: verts.slice(),
+        verts,
         edges: edges.slice(),
         kind: p.batch.kind,
         material,
